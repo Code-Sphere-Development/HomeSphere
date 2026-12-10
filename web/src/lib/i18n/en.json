@@ -155,7 +155,9 @@
     "locked": "locked",
     "unlocked": "unlocked",
     "playing": "playing",
-    "paused": "paused"
+    "paused": "paused",
+    "idle": "idle",
+    "active": "running"
   },
   "controls": {
     "slider_value": "{percent} %",
@@ -448,7 +450,8 @@
       "sunset": "Sunset",
       "civil_dusk": "Civil dusk",
       "nautical_dusk": "Nautical dusk",
-      "astronomical_dusk": "Astronomical dusk"
+      "astronomical_dusk": "Astronomical dusk",
+      "finished": "Finished"
     },
     "sources": {
       "manual": "by hand",
@@ -1740,7 +1743,37 @@
       "assign_title": "Assign \"{name}\" to a user",
       "assign_hint": "The presence is then named after the user; the user's phones count automatically.",
       "no_free_user": "All users already have a presence.",
-      "sources": "Sources"
+      "sources": "Sources",
+      "numbers": "Numbers",
+      "numbers_intro": "Numbers are virtual devices with a minimum, maximum, step and unit (like input_number): comfort and setback temperatures, thresholds, counters. Set them like any device and compare them in automations; the value survives a restart.",
+      "number_create": "Create number",
+      "number_edit": "Edit number",
+      "number_none": "No numbers yet.",
+      "number_hint": "Values outside min and max are refused, others are rounded to the step. Changing the bounds moves the current value into the new range.",
+      "confirm_delete_number": "The number \"{name}\" and its device are deleted. Automations that use it then report a missing reference.",
+      "range": "Range",
+      "min": "Minimum",
+      "max": "Maximum",
+      "step": "Step",
+      "unit": "Unit",
+      "timers": "Timers",
+      "timers_intro": "A timer counts a duration down (start, pause, cancel, finish) and survives a restart. Automations start it, react to \"Timer runs out\" and ask for its state. As a device it has a state (idle, running, paused) and a \"finished\" event.",
+      "timer_create": "Create timer",
+      "timer_edit": "Edit timer",
+      "timer_none": "No timers yet.",
+      "timer_hint": "The duration applies to the next start; a running timer keeps its end. An automation can give another duration when starting.",
+      "confirm_delete_timer": "The timer \"{name}\" and its device are deleted; a running timer ends without finishing. Automations that use it then report a missing reference.",
+      "duration": "Duration",
+      "timer_idle": "idle",
+      "timer_active": "running",
+      "timer_paused": "paused",
+      "remaining": "{time} left",
+      "start": "Start",
+      "resume": "Resume",
+      "pause": "Pause",
+      "cancel_timer": "Cancel",
+      "finish": "Finish",
+      "refresh": "Refresh"
     },
     "mqtt": {
       "title": "MQTT broker",
@@ -3030,7 +3063,20 @@
       "offset_min": "Offset (minutes)",
       "match": "Title contains (optional)",
       "calendar_ids": "Calendars (none: all visible)",
-      "channels": "Channels"
+      "channels": "Channels",
+      "id": "ID",
+      "ids": "IDs",
+      "automation_ids": "Automations",
+      "enabled": "Action",
+      "timer_id": "Timer",
+      "action": "Action",
+      "timer_duration": "Duration",
+      "area_id": "Room",
+      "step": "Step (percentage points)",
+      "topic": "Topic",
+      "payload": "Payload",
+      "qos": "Delivery (QoS)",
+      "format": "Format"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -3041,7 +3087,7 @@
       "too_many": "Too many blocks (at most 100).",
       "security_not_allowed": "Security relevant: the rule needs the permission \"May control security-relevant devices\" (administrators only).",
       "pin_protected": "Protected by a PIN: automations never control it.",
-      "owner_not_admin": "Platform problems are only available to rules owned by an administrator. Choose an administrator as owner.",
+      "owner_not_admin": "This is only available to rules owned by an administrator (platform problems, switching or asking about automations). Choose an administrator as owner.",
       "owner_no_right": "The rule's owner lacks the required level on this task list (triggers: view, action: edit)."
     },
     "trigger_types": {
@@ -3056,7 +3102,8 @@
       "availability": "Device becomes (un)available",
       "task_due": "Task due",
       "task_completed": "Task completed",
-      "calendar_event": "Event starts / ends"
+      "calendar_event": "Event starts / ends",
+      "timer_finished": "Timer runs out"
     },
     "condition_types": {
       "state": "Device state",
@@ -3069,7 +3116,10 @@
       "or": "Any of them (or)",
       "not": "Not",
       "script": "Script",
-      "calendar_active": "Event in progress"
+      "calendar_active": "Event in progress",
+      "trigger": "Trigger",
+      "automation_active": "Automation is switched on",
+      "timer": "Timer state"
     },
     "action_types": {
       "command": "Control a device",
@@ -3081,7 +3131,11 @@
       "choose": "Choose between cases",
       "script": "Script",
       "stop": "Stop",
-      "task_create": "Create task"
+      "task_create": "Create task",
+      "automation": "Switch an automation on/off",
+      "timer": "Control a timer",
+      "brightness_step": "Change brightness (relative)",
+      "mqtt_publish": "Publish an MQTT message"
     },
     "before": "before",
     "after": "after",
@@ -3255,7 +3309,25 @@
       "offset_hours_after": "{n} hours after",
       "offset_hours_one_after": "1 hour after",
       "group_one": "one recipient group",
-      "groups": "{n} recipient groups"
+      "groups": "{n} recipient groups",
+      "trigger_is": "started by {ids}",
+      "switch_on": "switch automation {names} on",
+      "switch_off": "switch automation {names} off",
+      "switch_toggle": "toggle automation {names}",
+      "automation_on": "automation {names} is on",
+      "automation_off": "automation {names} is off",
+      "unknown_automation": "(unknown automation)",
+      "timer_finished": "timer {timer} runs out",
+      "timer_is": "timer {timer} {state}",
+      "timer_start": "start timer {timer}{duration}",
+      "timer_pause": "pause timer {timer}",
+      "timer_cancel": "cancel timer {timer}",
+      "timer_finish": "finish timer {timer}",
+      "unknown_timer": "(unknown timer)",
+      "brightness_step": "brightness {delta}: {target}",
+      "room_lights": "all lights in {room}",
+      "unknown_room": "(unknown room)",
+      "mqtt_publish": "publish MQTT message to {topic}"
     },
     "trace": {
       "title": "Run log",
@@ -3302,7 +3374,7 @@
       "reason": {
         "owner_missing": "owner no longer exists",
         "owner_disabled": "owner is disabled",
-        "owner_not_admin": "platform problems only for rules of administrators (owner is no active administrator)",
+        "owner_not_admin": "only for rules of administrators (owner is no active administrator)",
         "no_right": "owner has no right for this",
         "device_disabled": "device is disabled",
         "security_not_allowed": "security relevant, rule not permitted",
@@ -3327,7 +3399,12 @@
         "already_right": "already in the right state, nothing sent",
         "not_predictable": "result not predictable",
         "not_reported": "state not reported",
-        "on_undetermined": "counted as set in the condition's setting"
+        "on_undetermined": "counted as set in the condition's setting",
+        "self": "a rule does not switch itself",
+        "rate_limited": "switched by automations too often (loop protection)",
+        "no_target": "no light the owner may control",
+        "reserved_topic": "topic of the core or a plugin: rules do not publish there",
+        "not_dimmable": "light reports no brightness (not dimmable)"
       },
       "type": {
         "command": "Control a device",
@@ -3361,7 +3438,13 @@
         "task_completed": "Task completed",
         "task_create": "Create task",
         "calendar_event": "Event starts / ends",
-        "calendar_active": "Event in progress"
+        "calendar_active": "Event in progress",
+        "automation": "Switch automation",
+        "automation_active": "Automation on/off",
+        "timer_finished": "Timer finished",
+        "timer": "Timer",
+        "brightness_step": "Change brightness",
+        "mqtt_publish": "MQTT message"
       }
     },
     "status": {
@@ -3463,7 +3546,7 @@
     "trigger_capability": "The message refers to the device that triggered the rule",
     "trigger_capability_hint": "The device that triggered the run is added to the message; it is delivered only to recipients who may see it.",
     "capability_ids_hint": "Messages about devices go only to recipients who may at least view these devices.",
-    "notify_body_hint": "{device} is replaced by the name of the triggering device.",
+    "notify_body_hint": "Placeholders such as {device} (name of the triggering device) or {value} (reported value with unit) are filled in when sending; the list is below. Anyone who may not see the device shown does not get the message.",
     "notify_key_hint": "Equal keys within 10 minutes are merged.",
     "wait_for": "Wait for",
     "timeout_hint": "0 = no time limit.",
@@ -3566,7 +3649,75 @@
       "telegram": "Telegram",
       "signal": "Signal",
       "alexa": "Alexa"
-    }
+    },
+    "trigger_id_hint": "Optional, free text, unique within the rule (at most 64 characters). A \"Trigger\" condition and scripts (ctx.trigger.id) use it to tell which trigger started the rule.",
+    "trigger_condition_hint": "True if one of the chosen triggers started the run.",
+    "trigger_condition_empty": "No trigger has an ID yet: set it under \"Advanced\" of the trigger above.",
+    "switch_mode": {
+      "on": "Switch on",
+      "off": "Switch off",
+      "toggle": "Toggle"
+    },
+    "switch_state": {
+      "on": "is on",
+      "off": "is off"
+    },
+    "no_automations": "There are no other automations yet.",
+    "switch_hint": "Only for rules of administrators, as only administrators edit rules. Every change is logged. A rule never switches itself; a rule switched by automations more than 10 times in 10 minutes is refused until then (loop protection). Switching off cancels the rule's running runs.",
+    "automation_active_hint": "True if every one of the automations is switched on (or off). Only for rules of administrators. A state rule checks it only when something else changes.",
+    "placeholders": "Placeholders",
+    "placeholders_hint": "Valid in the title and the text. What is no value or missing becomes \"?\". Inserted values are never read as placeholders again. A placeholder that shows a device limits the recipients to those who may see it.",
+    "placeholder_insert": "Insert {name}",
+    "placeholder_state_id": "capability",
+    "placeholder": {
+      "device": "name of the triggering device",
+      "capability": "name of the triggering capability",
+      "area": "the device's room",
+      "value": "reported value with unit, in the instance language (21.5 °C, open)",
+      "time": "time of the trigger (HH:MM, time zone of the instance)",
+      "date": "date of the trigger",
+      "trigger_id": "id of the trigger",
+      "state": "value of another capability (only if the rule owner may see it)"
+    },
+    "timer_actions": {
+      "start": "Start (or resume)",
+      "pause": "Pause",
+      "cancel": "Cancel (without finishing)",
+      "finish": "Finish now (as if run out)"
+    },
+    "timer_states": {
+      "idle": "is idle",
+      "active": "is running",
+      "paused": "is paused"
+    },
+    "no_timers": "There are no timers yet (Administration › Helpers).",
+    "timer_finished_hint": "Fires when the timer runs out or is finished with \"Finish now\", not when it is cancelled. A timer that ran out while the core was off reports after the start.",
+    "timer_duration_hint": "Empty: the timer's own duration. A paused timer continues with the time left unless a duration is given.",
+    "timer_action_hint": "The rule owner needs control on the timer.",
+    "availability_for_hint": "Empty: at once. Otherwise the trigger fires only if the device stays in this state that long.",
+    "health_for_hint": "Empty: at once. Otherwise the trigger fires only if the problem stays open that long (not for mass outage and unconfirmed commands).",
+    "target": {
+      "device": "Device or group",
+      "lights": "Light or light group",
+      "room_lights": "All lights of a room"
+    },
+    "no_areas": "There are no rooms yet (Administration › Rooms).",
+    "step_hint": "Positive is brighter, negative darker (−100 to 100). Each light starts from its own brightness; below 0 it turns off, a light that is off counts as 0.",
+    "brightness_step_hint": "For a group or a room each light is handled on its own. The rule owner needs control on each light; lights he may only see are skipped, others are not mentioned.",
+    "qos": {
+      "0": "0: at most once",
+      "1": "1: at least once",
+      "2": "2: exactly once"
+    },
+    "format": {
+      "text": "Text",
+      "json": "JSON"
+    },
+    "retain": "Keep as retained (new subscribers get it at once; an empty payload clears it)",
+    "mqtt_topic_hint": "A concrete topic, without # and +, not starting with $ and not below the topics of plugins (e.g. zigbee2mqtt/…) or of the core (smarthome/…). Placeholders work in the payload only.",
+    "mqtt_payload_hint": "Placeholders are filled in (list below). At most 64 KiB.",
+    "mqtt_payload_json_hint": "Valid JSON; placeholders must sit inside a string (\"{value}\"), their values are escaped for JSON.",
+    "mqtt_hint": "Only for rules of administrators and only with the permission \"May control security relevant devices\": a message can steer devices behind a PIN or security protection. It goes to the core's MQTT broker (Administration › MQTT) and bypasses the accounts' access rules; topics of plugins and of the core are blocked. If the broker is not running the step fails."
   },
   "haimport": {
     "title": "HA import",
@@ -3639,7 +3790,9 @@
       "incomplete_condition": "The condition can only be translated in part and would make the rule looser: {detail}",
       "too_many_entities": "Too many entities in one field ({detail}).",
       "too_many_gaps": "Further gaps are not listed one by one.",
-      "source_bad_id": "The automation's ID in Home Assistant contains characters that are not allowed; it cannot be imported."
+      "source_bad_id": "The automation's ID in Home Assistant contains characters that are not allowed; it cannot be imported.",
+      "unknown_trigger_id": "The trigger condition names an id no imported trigger has (it can never match): {detail}",
+      "self_reference": "The automation switches itself (or asks about itself): a rule never switches itself, the part is left out: {detail}"
     },
     "dash": {
       "tab": "Dashboards",

@@ -163,6 +163,22 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 			res.t = triOf(match(v, n.To))
 		}
 		return res
+	case "timer":
+		capID, err := r.e.timerCapability(ctx, n.TimerID)
+		if err != nil {
+			return condResult{t: triUndetermined, reason: ReasonMissing}
+		}
+		st, res, ok := r.readState(ctx, capID)
+		if !ok {
+			return res
+		}
+		v, ok := modeValue(st)
+		if !ok {
+			return condResult{t: triUndetermined, capID: capID, reason: ReasonNoValue}
+		}
+		res.value = v
+		res.t = triOf(match(v, n.To))
+		return res
 	case "presence":
 		capID, err := r.e.presenceCapability(ctx, n.PersonID)
 		if err != nil {
@@ -206,8 +222,14 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 		return condResult{t: triOf(now.Before(ev) == (n.When == "before")), value: ev.Format("15:04")}
 	case "script":
 		return r.scriptCondition(ctx, n)
+	case "trigger":
+		// Which trigger started the run: false without an ID (a trigger
+		// that has none, a state rule's evaluation).
+		return condResult{t: triOf(r.trig.ID != "" && slices.Contains(n.IDs, r.trig.ID)), value: r.trig.ID}
 	case "calendar_active":
 		return r.calendarActive(ctx, n, now)
+	case "automation_active":
+		return r.automationActive(ctx, n)
 	default:
 		return condResult{t: triUndetermined, reason: ReasonUnsupported}
 	}
@@ -283,6 +305,10 @@ func (e *Engine) conditionCaps(ctx context.Context, n *Node, out map[string]bool
 		out[n.CapabilityID] = true
 	case "mode":
 		if id, err := e.modeCapability(ctx, n.ModeID); err == nil {
+			out[id] = true
+		}
+	case "timer":
+		if id, err := e.timerCapability(ctx, n.TimerID); err == nil {
 			out[id] = true
 		}
 	case "presence":

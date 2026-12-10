@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"smarthome/internal/automations"
@@ -33,6 +34,23 @@ type Cap struct {
 // (reported by the HA bridge) it is.
 type Resolver interface {
 	Resolve(entityID string) (Cap, bool)
+}
+
+// AutomationResolver is implemented by a Resolver that also knows the rules
+// the HA automations (entities automation.*) became: automation.turn_on,
+// turn_off, toggle and states of automation entities are translated for the
+// ones it resolves (an automation not imported yet cannot be named).
+type AutomationResolver interface {
+	// ResolveAutomation returns the ID of the platform rule that the HA
+	// automation entity was imported as.
+	ResolveAutomation(entityID string) (string, bool)
+}
+
+// SelfResolver is implemented by a Resolver that knows which HA automation
+// entity is being translated: a rule never switches itself, so calls on that
+// entity are a gap of their own.
+type SelfResolver interface {
+	SelfEntity() string
 }
 
 // ResolverFunc is a Resolver as a function.
@@ -100,6 +118,18 @@ type translator struct {
 	skipped bool
 	// gapCapped: the gap list reached maxGaps.
 	gapCapped bool
+
+	// Trigger IDs: while the rule's own triggers are translated
+	// (registering), the HA id of each is mapped to the platform trigger
+	// IDs it became (HA ids need not be unique, platform ones are);
+	// condition: trigger reads the map afterwards.
+	// referenced are the trigger ids named by condition: trigger anywhere in
+	// the configuration; a trigger without id: gets its list index as id in
+	// HA ("0", "1", …), which only matters if something names it.
+	referenced  map[string]bool
+	registering bool
+	trigIDs     map[string][]string
+	usedIDs     map[string]bool
 }
 
 func (t *translator) add(g Gap) {
@@ -230,7 +260,11 @@ func Translate(cfg json.RawMessage, r Resolver) (automations.Automation, []Gap) 
 
 	var def automations.EventDefinition
 	def.Version = automations.DefinitionVersion
+	t.referenced = map[string]bool{}
+	collectTriggerRefs(root, t.referenced)
+	t.registering, t.trigIDs, t.usedIDs = true, map[string][]string{}, map[string]bool{}
 	def.Triggers = t.triggers(trigs, trigKey, 1)
+	t.registering = false
 	def.Conditions, _ = t.conditions(conds, condKey, 1, true)
 	def.Actions = t.actions(acts, actKey, 1)
 	if def.Conditions == nil {
@@ -542,6 +576,28 @@ func clockParts(v any) (h, m int, sec float64, ok bool) {
 	return h, m, sec, true
 }
 
+// isSelf reports whether entityID is the automation being translated.
+func (t *translator) isSelf(entityID string) bool {
+	sr, ok := t.res.(SelfResolver)
+	return ok && sr.SelfEntity() != "" && sr.SelfEntity() == entityID
+}
+
+// resolveAutomation looks up the rule an HA automation entity was imported
+// as; one that is not (yet) imported is reported like an unknown entity.
+func (t *translator) resolveAutomation(entityID, path string) (string, bool) {
+	if t.isSelf(entityID) {
+		t.gap(path, CodeSelfReference, entityID)
+		return "", false
+	}
+	if ar, ok := t.res.(AutomationResolver); ok {
+		if id, found := ar.ResolveAutomation(entityID); found {
+			return id, true
+		}
+	}
+	t.gap(path, CodeUnknownEntity, entityID+": import this automation first")
+	return "", false
+}
+
 // resolve looks the entity up; an unknown one is reported at path.
 func (t *translator) resolve(entityID, path string) (Cap, bool) {
 	c, ok := t.res.Resolve(entityID)
@@ -589,9 +645,84 @@ func (t *translator) triggers(list []any, key string, depth int) []automations.N
 			t.note(path, CodeDisabledNode, "trigger is disabled in HA")
 			continue
 		}
-		out = append(out, t.trigger(m, path, depth)...)
+		nodes := t.trigger(m, path, depth)
+		if t.registering {
+			t.tagTriggers(m, nodes, path, i)
+		}
+		out = append(out, nodes...)
 	}
 	return out
+}
+
+// collectTriggerRefs adds the ids named by condition: trigger nodes anywhere
+// in v to refs.
+func collectTriggerRefs(v any, refs map[string]bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		if x["condition"] == "trigger" {
+			for _, raw := range asList(x["id"]) {
+				if id, ok := triggerHAID(map[string]any{"id": raw}); ok {
+					refs[id] = true
+				}
+			}
+		}
+		for _, e := range x {
+			collectTriggerRefs(e, refs)
+		}
+	case []any:
+		for _, e := range x {
+			collectTriggerRefs(e, refs)
+		}
+	}
+}
+
+// triggerHAID reads the id of a HA trigger: a text or a number.
+func triggerHAID(m map[string]any) (string, bool) {
+	switch x := m["id"].(type) {
+	case string:
+		return x, true
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64), true
+	}
+	return "", false
+}
+
+// validTriggerID mirrors the platform's rule for a trigger id.
+func validTriggerID(s string) bool {
+	return s != "" && s == strings.TrimSpace(s) && utf8.RuneCountInString(s) <= automations.MaxTriggerIDLen &&
+		!strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// tagTriggers gives the platform triggers a HA trigger became its id. HA ids
+// are shared freely between triggers; platform ids are unique within a rule,
+// so later ones get a numeric suffix (the trigger condition accepts all of
+// them).
+func (t *translator) tagTriggers(m map[string]any, nodes []automations.Node, path string, index int) {
+	haID, has := triggerHAID(m)
+	if !has {
+		// HA's default id of a trigger is its index in the list; it is
+		// taken only if a condition names it.
+		if def := strconv.Itoa(index); t.referenced[def] {
+			haID, has = def, true
+		}
+	}
+	if !has || len(nodes) == 0 {
+		return
+	}
+	if !validTriggerID(haID) {
+		t.note(path+".id", CodeBadValue, "trigger id is not usable: "+clip(haID, 80))
+		return
+	}
+	for i := range nodes {
+		id := haID
+		for k := 2; t.usedIDs[id]; k++ {
+			suffix := "-" + strconv.Itoa(k)
+			id = string([]rune(haID)[:min(utf8.RuneCountInString(haID), automations.MaxTriggerIDLen-len(suffix))]) + suffix
+		}
+		t.usedIDs[id] = true
+		nodes[i].ID = id
+		t.trigIDs[haID] = append(t.trigIDs[haID], id)
+	}
 }
 
 func (t *translator) trigger(m map[string]any, path string, depth int) []automations.Node {
@@ -738,11 +869,11 @@ func (t *translator) stateTrigger(m map[string]any, path string) []automations.N
 		case c.Type == "event":
 			t.gap(path, CodeUnsupportedOption, id+": state of an event entity")
 		case attr == "" && toV == "unavailable":
-			if forSecs > 0 || fromV != nil {
-				t.gap(path, CodeUnsupportedOption, "unavailable with for/from")
+			if fromV != nil {
+				t.gap(path, CodeUnsupportedOption, "unavailable with from")
 				continue
 			}
-			out = append(out, t.one(path, automations.Node{Type: "availability", CapabilityID: c.ID, To: "unavailable"})...)
+			out = append(out, t.one(path, automations.Node{Type: "availability", CapabilityID: c.ID, To: "unavailable", ForSeconds: forSecs})...)
 		case toV == nil:
 			out = append(out, t.one(path, automations.Node{Type: "state", CapabilityID: c.ID})...)
 		default:

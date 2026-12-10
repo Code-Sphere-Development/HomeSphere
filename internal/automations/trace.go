@@ -72,6 +72,17 @@ const (
 	ReasonEventsLost     = "events_lost"
 	ReasonSinceUnknown   = "since_unknown"
 	ReasonTimeout        = "timeout"
+	// ReasonSelf: a rule tried to switch itself (an automation action).
+	ReasonSelf = "self"
+	// ReasonNotDimmable: a light that reports no brightness while on.
+	ReasonNotDimmable = "not_dimmable"
+	// ReasonNoTarget: an action aimed at the lights of a room (or a group)
+	// found none the rule's owner may control.
+	ReasonNoTarget = "no_target"
+	// ReasonReservedTopic: an MQTT topic of the core or a plugin.
+	ReasonReservedTopic = "reserved_topic"
+	// ReasonRateLimited: a rule was switched too often by automations (a loop).
+	ReasonRateLimited = "rate_limited"
 )
 
 // Step is one evaluated condition or executed action of a run.

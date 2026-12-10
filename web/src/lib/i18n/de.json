@@ -155,7 +155,9 @@
     "locked": "verriegelt",
     "unlocked": "entriegelt",
     "playing": "spielt",
-    "paused": "pausiert"
+    "paused": "pausiert",
+    "idle": "bereit",
+    "active": "läuft"
   },
   "controls": {
     "slider_value": "{percent} %",
@@ -448,7 +450,8 @@
       "sunset": "Sonnenuntergang",
       "civil_dusk": "Bürgerliche Abenddämmerung",
       "nautical_dusk": "Nautische Abenddämmerung",
-      "astronomical_dusk": "Astronomische Abenddämmerung"
+      "astronomical_dusk": "Astronomische Abenddämmerung",
+      "finished": "Abgelaufen"
     },
     "sources": {
       "manual": "von Hand",
@@ -1740,7 +1743,37 @@
       "assign_title": "„{name}“ einem Benutzer zuordnen",
       "assign_hint": "Die Anwesenheit wird danach nach dem Benutzer benannt; die Handys des Benutzers zählen automatisch dazu.",
       "no_free_user": "Alle Benutzer haben schon eine Anwesenheit.",
-      "sources": "Quellen"
+      "sources": "Quellen",
+      "numbers": "Zahlen",
+      "numbers_intro": "Zahlen sind virtuelle Geräte mit Mindest- und Höchstwert, Schrittweite und Einheit (wie input_number): Komfort- und Absenktemperaturen, Schwellen, Zähler. Sie lassen sich wie jedes Gerät setzen und in Automationen vergleichen; der Wert bleibt nach einem Neustart erhalten.",
+      "number_create": "Zahl anlegen",
+      "number_edit": "Zahl bearbeiten",
+      "number_none": "Noch keine Zahlen.",
+      "number_hint": "Werte außerhalb von Min und Max werden abgelehnt, andere auf die Schrittweite gerundet. Beim Ändern der Grenzen rückt der aktuelle Wert in den neuen Bereich.",
+      "confirm_delete_number": "Die Zahl „{name}“ und ihr Gerät werden gelöscht. Automationen, die sie verwenden, melden danach einen fehlenden Verweis.",
+      "range": "Bereich",
+      "min": "Minimum",
+      "max": "Maximum",
+      "step": "Schrittweite",
+      "unit": "Einheit",
+      "timers": "Timer",
+      "timers_intro": "Ein Timer zählt eine Dauer herunter (starten, pausieren, abbrechen, beenden) und übersteht einen Neustart. Automationen starten ihn, reagieren auf „Timer läuft ab“ und fragen seinen Zustand ab. Als Gerät hat er einen Zustand (bereit, läuft, pausiert) und ein Ereignis „abgelaufen“.",
+      "timer_create": "Timer anlegen",
+      "timer_edit": "Timer bearbeiten",
+      "timer_none": "Noch keine Timer.",
+      "timer_hint": "Die Dauer gilt für den nächsten Start; ein laufender Timer behält sein Ende. Eine Automation kann beim Starten eine andere Dauer angeben.",
+      "confirm_delete_timer": "Der Timer „{name}“ und sein Gerät werden gelöscht; ein laufender Timer endet ohne Ablauf. Automationen, die ihn verwenden, melden danach einen fehlenden Verweis.",
+      "duration": "Dauer",
+      "timer_idle": "bereit",
+      "timer_active": "läuft",
+      "timer_paused": "pausiert",
+      "remaining": "noch {time}",
+      "start": "Starten",
+      "resume": "Fortsetzen",
+      "pause": "Pausieren",
+      "cancel_timer": "Abbrechen",
+      "finish": "Beenden",
+      "refresh": "Aktualisieren"
     },
     "mqtt": {
       "title": "MQTT-Broker",
@@ -3030,7 +3063,20 @@
       "offset_min": "Versatz (Minuten)",
       "match": "Titel enthält (optional)",
       "calendar_ids": "Kalender (keine: alle sichtbaren)",
-      "channels": "Kanäle"
+      "channels": "Kanäle",
+      "id": "Kennung",
+      "ids": "Kennungen",
+      "automation_ids": "Automationen",
+      "enabled": "Aktion",
+      "timer_id": "Timer",
+      "action": "Aktion",
+      "timer_duration": "Dauer",
+      "area_id": "Raum",
+      "step": "Schritt (Prozentpunkte)",
+      "topic": "Topic",
+      "payload": "Inhalt",
+      "qos": "Zustellung (QoS)",
+      "format": "Format"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -3041,7 +3087,7 @@
       "too_many": "Zu viele Bausteine (höchstens 100).",
       "security_not_allowed": "Sicherheitsrelevant: Die Regel braucht dafür die Freigabe „Darf sicherheitsrelevante Geräte steuern“ (nur Administratoren).",
       "pin_protected": "Durch eine PIN geschützt: Automationen steuern das nie.",
-      "owner_not_admin": "Plattform-Probleme sind nur für Regeln von Administratoren verfügbar. Wähle einen Administrator als Besitzer.",
+      "owner_not_admin": "Das ist nur für Regeln von Administratoren verfügbar (Plattform-Probleme, Automationen schalten oder abfragen). Wähle einen Administrator als Besitzer.",
       "owner_no_right": "Der Besitzer der Regel hat auf diese Aufgabenliste nicht das nötige Recht (Auslöser: Ansehen, Aktion: Bearbeiten)."
     },
     "trigger_types": {
@@ -3056,7 +3102,8 @@
       "availability": "Gerät wird (nicht) erreichbar",
       "task_due": "Aufgabe fällig",
       "task_completed": "Aufgabe erledigt",
-      "calendar_event": "Termin beginnt / endet"
+      "calendar_event": "Termin beginnt / endet",
+      "timer_finished": "Timer läuft ab"
     },
     "condition_types": {
       "state": "Gerätezustand",
@@ -3069,7 +3116,10 @@
       "or": "Eine davon (oder)",
       "not": "Nicht",
       "script": "Skript",
-      "calendar_active": "Termin läuft"
+      "calendar_active": "Termin läuft",
+      "trigger": "Auslöser",
+      "automation_active": "Automation ist an",
+      "timer": "Timer-Zustand"
     },
     "action_types": {
       "command": "Gerät steuern",
@@ -3081,7 +3131,11 @@
       "choose": "Fallunterscheidung",
       "script": "Skript",
       "stop": "Beenden",
-      "task_create": "Aufgabe anlegen"
+      "task_create": "Aufgabe anlegen",
+      "automation": "Automation ein-/ausschalten",
+      "timer": "Timer steuern",
+      "brightness_step": "Helligkeit ändern (relativ)",
+      "mqtt_publish": "MQTT-Nachricht senden"
     },
     "before": "davor",
     "after": "danach",
@@ -3255,7 +3309,25 @@
       "offset_hours_after": "{n} Stunden nachher",
       "offset_hours_one_after": "1 Stunde nachher",
       "group_one": "eine Empfängergruppe",
-      "groups": "{n} Empfängergruppen"
+      "groups": "{n} Empfängergruppen",
+      "trigger_is": "ausgelöst durch {ids}",
+      "switch_on": "Automation {names} einschalten",
+      "switch_off": "Automation {names} ausschalten",
+      "switch_toggle": "Automation {names} umschalten",
+      "automation_on": "Automation {names} ist an",
+      "automation_off": "Automation {names} ist aus",
+      "unknown_automation": "(unbekannte Automation)",
+      "timer_finished": "Timer {timer} abläuft",
+      "timer_is": "Timer {timer} {state}",
+      "timer_start": "Timer {timer} starten{duration}",
+      "timer_pause": "Timer {timer} pausieren",
+      "timer_cancel": "Timer {timer} abbrechen",
+      "timer_finish": "Timer {timer} beenden",
+      "unknown_timer": "(unbekannter Timer)",
+      "brightness_step": "Helligkeit {delta}: {target}",
+      "room_lights": "alle Lichter in {room}",
+      "unknown_room": "(unbekannter Raum)",
+      "mqtt_publish": "MQTT-Nachricht an {topic}"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -3302,7 +3374,7 @@
       "reason": {
         "owner_missing": "Besitzer existiert nicht mehr",
         "owner_disabled": "Besitzer ist deaktiviert",
-        "owner_not_admin": "Plattform-Probleme nur für Regeln von Administratoren (Besitzer ist kein aktiver Administrator)",
+        "owner_not_admin": "nur für Regeln von Administratoren (Besitzer ist kein aktiver Administrator)",
         "no_right": "Besitzer hat dafür kein Recht",
         "device_disabled": "Gerät ist deaktiviert",
         "security_not_allowed": "sicherheitsrelevant, Regel nicht freigegeben",
@@ -3327,7 +3399,12 @@
         "already_right": "Zustand schon richtig, nichts gesendet",
         "not_predictable": "Ergebnis nicht vorhersehbar",
         "not_reported": "Zustand nicht gemeldet",
-        "on_undetermined": "als unbestimmt gewertet laut Einstellung"
+        "on_undetermined": "als unbestimmt gewertet laut Einstellung",
+        "self": "eine Regel schaltet sich nicht selbst",
+        "rate_limited": "zu oft von Automationen geschaltet (Schleifenschutz)",
+        "no_target": "kein Licht, das der Besitzer steuern darf",
+        "reserved_topic": "Topic von Kern oder Plugin: dahin sendet keine Regel",
+        "not_dimmable": "Licht meldet keine Helligkeit (nicht dimmbar)"
       },
       "type": {
         "command": "Gerät steuern",
@@ -3361,7 +3438,13 @@
         "task_completed": "Aufgabe erledigt",
         "task_create": "Aufgabe anlegen",
         "calendar_event": "Termin beginnt / endet",
-        "calendar_active": "Termin läuft"
+        "calendar_active": "Termin läuft",
+        "automation": "Automation schalten",
+        "automation_active": "Automation an/aus",
+        "timer_finished": "Timer abgelaufen",
+        "timer": "Timer",
+        "brightness_step": "Helligkeit ändern",
+        "mqtt_publish": "MQTT-Nachricht"
       }
     },
     "status": {
@@ -3463,7 +3546,7 @@
     "trigger_capability": "Meldung bezieht sich auf das auslösende Gerät",
     "trigger_capability_hint": "Das Gerät, das die Regel ausgelöst hat, wird der Meldung hinzugefügt; zugestellt wird nur an Empfänger, die es sehen dürfen.",
     "capability_ids_hint": "Meldungen zu Geräten gehen nur an Empfänger, die diese Geräte mindestens sehen dürfen.",
-    "notify_body_hint": "{device} wird durch den Namen des auslösenden Geräts ersetzt.",
+    "notify_body_hint": "Platzhalter wie {device} (Name des auslösenden Geräts) oder {value} (gemeldeter Wert mit Einheit) werden beim Senden ersetzt; die Liste steht darunter. Wer das gezeigte Gerät nicht sehen darf, bekommt die Meldung nicht.",
     "notify_key_hint": "Gleiche Schlüssel innerhalb von 10 Minuten werden zusammengefasst.",
     "wait_for": "Warten auf",
     "timeout_hint": "0 = ohne Zeitlimit.",
@@ -3566,7 +3649,75 @@
       "telegram": "Telegram",
       "signal": "Signal",
       "alexa": "Alexa"
-    }
+    },
+    "trigger_id_hint": "Optional, frei wählbar und je Regel eindeutig (höchstens 64 Zeichen). Eine Bedingung „Auslöser“ und Skripte (ctx.trigger.id) erkennen daran, welcher Auslöser die Regel gestartet hat.",
+    "trigger_condition_hint": "Wahr, wenn einer der gewählten Auslöser den Lauf gestartet hat.",
+    "trigger_condition_empty": "Noch kein Auslöser hat eine Kennung: Trage sie oben unter „Erweitert“ des Auslösers ein.",
+    "switch_mode": {
+      "on": "Einschalten",
+      "off": "Ausschalten",
+      "toggle": "Umschalten"
+    },
+    "switch_state": {
+      "on": "ist an",
+      "off": "ist aus"
+    },
+    "no_automations": "Es gibt noch keine weiteren Automationen.",
+    "switch_hint": "Nur für Regeln von Administratoren, so wie auch nur Administratoren Regeln bearbeiten. Jede Änderung steht im Protokoll. Eine Regel schaltet sich nie selbst; eine Regel, die durch Automationen öfter als 10-mal in 10 Minuten geschaltet wird, wird bis dahin abgelehnt (Schleifenschutz). Ausschalten bricht laufende Läufe der Regel ab.",
+    "automation_active_hint": "Wahr, wenn jede der Automationen an (bzw. aus) ist. Nur für Regeln von Administratoren. Eine Zustandsregel prüft das nur, wenn sich sonst etwas ändert.",
+    "placeholders": "Platzhalter",
+    "placeholders_hint": "Gelten in Titel und Text. Was kein Wert ist oder fehlt, wird zu „?“. Eingesetzte Werte werden nie noch einmal als Platzhalter gelesen. Ein Platzhalter, der ein Gerät zeigt, begrenzt die Empfänger auf die, die es sehen dürfen.",
+    "placeholder_insert": "{name} einfügen",
+    "placeholder_state_id": "Fähigkeit",
+    "placeholder": {
+      "device": "Name des auslösenden Geräts",
+      "capability": "Name der auslösenden Fähigkeit",
+      "area": "Raum des Geräts",
+      "value": "gemeldeter Wert mit Einheit, in der Sprache der Instanz (21,5 °C, offen)",
+      "time": "Uhrzeit des Auslösers (HH:MM, Zeitzone der Instanz)",
+      "date": "Datum des Auslösers",
+      "trigger_id": "Kennung des Auslösers",
+      "state": "Wert einer anderen Fähigkeit (nur, wenn der Besitzer der Regel sie sehen darf)"
+    },
+    "timer_actions": {
+      "start": "Starten (oder fortsetzen)",
+      "pause": "Pausieren",
+      "cancel": "Abbrechen (ohne Ablauf)",
+      "finish": "Sofort beenden (wie abgelaufen)"
+    },
+    "timer_states": {
+      "idle": "ist nicht gestartet",
+      "active": "läuft",
+      "paused": "ist pausiert"
+    },
+    "no_timers": "Es gibt noch keine Timer (Verwaltung › Helfer).",
+    "timer_finished_hint": "Feuert, wenn der Timer abläuft oder per „Sofort beenden“ beendet wird, nicht beim Abbrechen. Ein Timer, der bei ausgeschaltetem Kern ablief, meldet sich nach dem Start.",
+    "timer_duration_hint": "Leer: die Dauer des Timers. Ein pausierter Timer läuft ohne Angabe mit der Restzeit weiter.",
+    "timer_action_hint": "Der Besitzer der Regel braucht auf dem Timer das Recht Steuern.",
+    "availability_for_hint": "Leer: sofort. Sonst feuert der Auslöser erst, wenn das Gerät so lange in diesem Zustand bleibt.",
+    "health_for_hint": "Leer: sofort. Sonst feuert der Auslöser erst, wenn das Problem so lange offen bleibt (nicht für Massenausfall und unbestätigte Befehle).",
+    "target": {
+      "device": "Gerät oder Gruppe",
+      "lights": "Licht oder Lichtgruppe",
+      "room_lights": "Alle Lichter eines Raums"
+    },
+    "no_areas": "Es gibt noch keine Räume (Verwaltung › Räume).",
+    "step_hint": "Positiv heller, negativ dunkler (−100 bis 100). Jedes Licht geht von seiner eigenen Helligkeit aus; unter 0 geht es aus, ein ausgeschaltetes zählt als 0.",
+    "brightness_step_hint": "Bei einer Gruppe oder einem Raum geht jedes Licht für sich. Der Besitzer der Regel braucht auf jedem Licht das Recht Steuern; Lichter, die er nur sehen darf, werden übersprungen, andere nicht erwähnt.",
+    "qos": {
+      "0": "0: höchstens einmal",
+      "1": "1: mindestens einmal",
+      "2": "2: genau einmal"
+    },
+    "format": {
+      "text": "Text",
+      "json": "JSON"
+    },
+    "retain": "Als „retained“ speichern (neue Abonnenten bekommen sie sofort; ein leerer Inhalt löscht sie)",
+    "mqtt_topic_hint": "Ein konkretes Topic, ohne # und +, nicht mit $ beginnend und nicht unter den Topics von Plugins (z. B. zigbee2mqtt/…) oder des Kerns (smarthome/…). Platzhalter gelten nur im Inhalt.",
+    "mqtt_payload_hint": "Platzhalter werden eingesetzt (Liste unten). Höchstens 64 KiB.",
+    "mqtt_payload_json_hint": "Gültiges JSON; Platzhalter müssen innerhalb eines Strings stehen („{value}“), ihre Werte werden für JSON maskiert.",
+    "mqtt_hint": "Nur für Regeln von Administratoren und nur mit der Freigabe „Darf sicherheitsrelevante Geräte steuern“: eine Nachricht kann Geräte steuern, die hinter PIN oder Sicherheitsschutz liegen. Sie geht an den MQTT-Broker des Kerns (Verwaltung › MQTT) und umgeht die Zugriffsregeln der Konten; Topics der Plugins und des Kerns sind gesperrt. Läuft der Broker nicht, schlägt der Schritt fehl."
   },
   "haimport": {
     "title": "HA-Import",
@@ -3639,7 +3790,9 @@
       "incomplete_condition": "Die Bedingung ist nur teilweise übersetzbar und würde die Regel lockerer machen: {detail}",
       "too_many_entities": "Zu viele Entitäten in einem Feld ({detail}).",
       "too_many_gaps": "Weitere Lücken werden nicht einzeln aufgeführt.",
-      "source_bad_id": "Die ID der Automation in Home Assistant enthält unzulässige Zeichen; ein Import ist nicht möglich."
+      "source_bad_id": "Die ID der Automation in Home Assistant enthält unzulässige Zeichen; ein Import ist nicht möglich.",
+      "unknown_trigger_id": "Die Bedingung „Auslöser“ nennt eine Kennung, die kein übernommener Auslöser trägt (sie kann nie zutreffen): {detail}",
+      "self_reference": "Die Automation schaltet sich selbst (oder fragt sich selbst ab): eine Regel schaltet sich nie selbst, der Teil entfällt: {detail}"
     },
     "dash": {
       "tab": "Dashboards",

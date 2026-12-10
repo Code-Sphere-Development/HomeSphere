@@ -118,6 +118,8 @@ func (t *translator) condition(raw any, path string, depth int) (*automations.No
 		return leaf(t.sunCondition(m, path))
 	case "device":
 		return leaf(t.deviceCondition(m, path))
+	case "trigger":
+		return leaf(t.triggerCondition(m, path))
 	case "and", "or":
 		list := asList(m["conditions"])
 		if len(list) == 0 {
@@ -197,6 +199,14 @@ func (t *translator) stateCondition(m map[string]any, path string) *automations.
 	attr := str(m, "attribute")
 	var per []automations.Node
 	for _, id := range ids {
+		if strings.HasPrefix(id, "automation.") {
+			n := t.automationState(id, vals, attr, forSecs, path)
+			if n == nil {
+				return nil // a conjunct is lost: incomplete
+			}
+			per = append(per, *n)
+			continue
+		}
 		c, ok := t.resolve(id, path+".entity_id")
 		if !ok {
 			return nil // a conjunct is lost: incomplete
@@ -220,6 +230,39 @@ func (t *translator) stateCondition(m map[string]any, path string) *automations.
 	}
 	n, _ := t.group("and", path, per)
 	return n
+}
+
+// automationState: the state of an imported automation entity ("on": the
+// rule is switched on) becomes automation_active. Only one state (on or
+// off) without attribute or duration can be read; nil if not translatable.
+func (t *translator) automationState(id string, vals []any, attr string, forSecs int, path string) *automations.Node {
+	if attr != "" || forSecs > 0 {
+		t.gap(path, CodeUnsupportedOption, id+": automation state with attribute or for")
+		return nil
+	}
+	on := func(v any) (bool, bool) {
+		switch x := v.(type) {
+		case bool:
+			return x, true
+		case string:
+			return x == "on", x == "on" || x == "off"
+		}
+		return false, false
+	}
+	want, ok := on(vals[0])
+	for _, v := range vals[1:] {
+		w, ok2 := on(v)
+		ok = ok && ok2 && w == want
+	}
+	if !ok {
+		t.gap(path+".state", CodeBadValue, id+": only on or off")
+		return nil
+	}
+	rule, found := t.resolveAutomation(id, path+".entity_id")
+	if !found || !t.emit(path) {
+		return nil
+	}
+	return &automations.Node{Type: "automation_active", AutomationIDs: []string{rule}, Enabled: &want}
 }
 
 func (t *translator) numericCondition(m map[string]any, path string) *automations.Node {
@@ -380,6 +423,35 @@ func (t *translator) sunCondition(m map[string]any, path string) *automations.No
 		return nil
 	}
 	return n
+}
+
+// triggerCondition: condition: trigger with one id or a list holds when one
+// of the named triggers started the run. An id no translated trigger carries
+// (the trigger was left out, or never existed) can never match and is
+// dropped from the list; without any usable id the condition is incomplete.
+func (t *translator) triggerCondition(m map[string]any, path string) *automations.Node {
+	var ids []string
+	for i, raw := range asList(m["id"]) {
+		haID, ok := triggerHAID(map[string]any{"id": raw})
+		if !ok || haID == "" {
+			t.gap(fmt.Sprintf("%s.id", path), CodeBadValue, fmt.Sprint(m["id"]))
+			return nil
+		}
+		platform := t.trigIDs[haID]
+		if len(platform) == 0 {
+			t.note(fmt.Sprintf("%s.id[%d]", path, i), CodeUnknownTriggerID, haID)
+			continue
+		}
+		ids = append(ids, platform...)
+	}
+	if len(ids) == 0 {
+		t.gap(path, CodeUnknownTriggerID, fmt.Sprint(m["id"]))
+		return nil
+	}
+	if !t.emit(path) {
+		return nil
+	}
+	return &automations.Node{Type: "trigger", IDs: ids}
 }
 
 func (t *translator) deviceCondition(m map[string]any, path string) *automations.Node {

@@ -11,9 +11,12 @@
     num,
     str,
     strings,
+    TIMER_STATES,
     WEEKDAYS,
     type Node
   } from '$lib/automations';
+  import AutomationPicker from './AutomationPicker.svelte';
+  import TimerPicker from './TimerPicker.svelte';
   import CalendarFilter from './CalendarFilter.svelte';
   import Field from './Field.svelte';
   import ScriptField from './ScriptField.svelte';
@@ -42,7 +45,16 @@
   const items = $derived(list(node, 'items'));
   const mode = $derived(env.modes.find((m) => m.id === node.mode_id));
   const undetermined = $derived(node.on_undetermined === true ? 'true' : node.on_undetermined === false ? 'false' : '');
-  const typeChoices = $derived(CONDITION_TYPES.filter((ty) => depth < MAX_DEPTH || !['and', 'or', 'not'].includes(ty)));
+  const typeChoices = $derived(
+    CONDITION_TYPES.filter((ty) => (depth < MAX_DEPTH || !['and', 'or', 'not'].includes(ty)) && (ty !== 'trigger' || env.ruleKind === 'event' || node.type === 'trigger'))
+  );
+  const pickedIds = $derived(strings(node, 'ids'));
+  function toggleTriggerId(id: string, on: boolean) {
+    const ids = pickedIds.filter((x) => x !== id);
+    if (on) ids.push(id);
+    // Keep the order the triggers have in the rule.
+    node.ids = [...env.triggerIds.filter((x) => ids.includes(x)), ...ids.filter((x) => !env.triggerIds.includes(x))];
+  }
 
   const setType = (e: Event) => {
     const ty = (e.currentTarget as HTMLSelectElement).value;
@@ -158,6 +170,31 @@
     </div>
   {:else if node.type === 'script'}
     <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source_condition')} issues={at('source')} />
+  {:else if node.type === 'timer'}
+    <div class="ae-grid">
+      <TimerPicker bind:node {path} />
+      <Field label={t('automations.fields.to_cond')} issues={at('to')}>
+        <select value={str(node, 'to')} onchange={(e) => (node.to = e.currentTarget.value)}>
+          {#each TIMER_STATES as s (s)}<option value={s}>{t(`automations.timer_states.${s}`)}</option>{/each}
+        </select>
+      </Field>
+    </div>
+  {:else if node.type === 'automation_active'}
+    <AutomationPicker bind:node {path} />
+    <p class="meta">{t('automations.automation_active_hint')}</p>
+  {:else if node.type === 'trigger'}
+    <fieldset class="choices">
+      <legend>{t('automations.fields.ids')}</legend>
+      {#each env.triggerIds as id (id)}
+        <label><input type="checkbox" checked={pickedIds.includes(id)} onchange={(e) => toggleTriggerId(id, e.currentTarget.checked)} /> {id}</label>
+      {/each}
+      {#each pickedIds.filter((id) => !env.triggerIds.includes(id)) as id (id)}
+        <label><input type="checkbox" checked onchange={(e) => toggleTriggerId(id, e.currentTarget.checked)} /> {t('automations.unknown_option', { id })}</label>
+      {/each}
+    </fieldset>
+    {#each at('ids') as i (i.code)}<span class="error" role="alert">{t(`automations.errors.${i.code}`, { field: t('automations.fields.ids') })}</span>{/each}
+    {#if env.triggerIds.length === 0}<p class="meta">{t('automations.trigger_condition_empty')}</p>{/if}
+    <p class="meta">{t('automations.trigger_condition_hint')}</p>
   {:else if node.type === 'calendar_active'}
     <CalendarFilter bind:node {path} />
     <p class="meta">{t('automations.calendar_active_hint')}</p>
@@ -172,7 +209,7 @@
     {#each at('items') as i (i.code)}<span class="error" role="alert">{t(`automations.errors.${i.code}`, { field: t('automations.fields.items') })}</span>{/each}
   {/if}
 
-  {#if ['state', 'mode', 'presence'].includes(node.type)}
+  {#if ['state', 'mode', 'presence', 'timer'].includes(node.type)}
     <details class="ae-adv" open={node.on_undetermined !== undefined}>
       <summary>{t('automations.advanced')}</summary>
       <Field label={t('automations.fields.on_undetermined')} hint={t('automations.on_undetermined_hint')}>

@@ -327,6 +327,10 @@ func New(cfg Config) (*App, error) {
 	// The core's own helper devices (modes) are commanded by the helpers
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
+	a.helpers.Locale = func(ctx context.Context) string {
+		l, _ := a.settings.GetString(ctx, plugins.SettingLocale)
+		return l
+	}
 	// The HomeSphere app's devices (iPhones) are the other core-owned source.
 	a.mobile = mobile.New(db, a.devices, a.grants, a.settings)
 	a.mobile.Presence = a.helpers // a registered phone counts for its user's presence
@@ -389,6 +393,11 @@ func New(cfg Config) (*App, error) {
 		return len(cals) > 0
 	})
 	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto, a.calendarAuto))
+	// Rules do not publish MQTT messages below the topics of plugins (their
+	// mqtt_topics, whether enabled or not) or of the core.
+	a.automations.UseTopicGuard(func(ctx context.Context, topic string) error {
+		return automations.CheckReservedTopic(topic, a.host.ReservedMQTTTopics(ctx))
+	})
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.
 	a.notifier = notify.New(notify.Config{DB: db, Users: a.identity, Access: a.devices, Bus: a.bus,
@@ -426,6 +435,14 @@ func New(cfg Config) (*App, error) {
 		Helpers:  a.helpers,
 		Users:    policy.NewIdentityLookup(a.identity),
 		Geo:      geo,
+		Audit:    a.audit,
+		MQTT:     a.mqtt,
+		// Asked again at run time: plugins can come after a rule was saved.
+		TopicGuard: a.automations,
+		Locale: func(ctx context.Context) string {
+			l, _ := a.settings.GetString(ctx, plugins.SettingLocale)
+			return l
+		},
 		// Task and calendar triggers, the task_create action and the
 		// calendar_active condition.
 		TriggerSources: []automations.TriggerSource{a.taskAuto, a.calendarAuto},
@@ -985,6 +1002,11 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return err
 	}
 	defer a.autoEngine.Close()
+	// Timers that ran out while the core was down finish now, so the rules
+	// listening for them see it.
+	if err := a.helpers.ResumeTimers(context.Background()); err != nil {
+		return err
+	}
 	// The task history older than tasks.history_days is pruned daily;
 	// task reminders run while the notifier is up (stopped before it);
 	// the task triggers of automations fire while the engine runs.

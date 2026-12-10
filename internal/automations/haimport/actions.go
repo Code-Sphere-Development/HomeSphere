@@ -217,6 +217,12 @@ func (t *translator) serviceCall(m map[string]any, svc, path string, depth int) 
 	if domain == "notify" || (domain == "persistent_notification" && service == "create") {
 		return t.notify(svc, data, path)
 	}
+	if domain == "automation" {
+		return t.automationCall(m, service, data, path)
+	}
+	if domain == "mqtt" && service == "publish" {
+		return t.mqttPublish(data, path)
+	}
 	var ids []string
 	if domain == "script" && service != "turn_on" && service != "turn_off" && service != "toggle" && service != "reload" {
 		// script.<name> waits for the script to finish; a started script
@@ -288,13 +294,76 @@ func (t *translator) serviceCall(m map[string]any, svc, path string, depth int) 
 		}
 		for _, cmd := range cmds {
 			n := automations.Node{Type: "command", CapabilityID: c.ID, Name: cmd.name}
-			if len(cmd.args) > 0 {
+			if cmd.name == "brightness_step" {
+				// Relative brightness is an action of its own.
+				v, _ := cmd.args["value"].(float64)
+				n = automations.Node{Type: "brightness_step", CapabilityID: c.ID, Step: int(v)}
+			} else if len(cmd.args) > 0 {
 				n.Args, _ = json.Marshal(cmd.args)
 			}
 			out = append(out, t.one(path, n)...)
 		}
 	}
 	return out
+}
+
+// mqttPublish: an MQTT message can steer devices behind a plugin, so it needs
+// the permission for security relevant actions, which an import never gives
+// a rule: the call is a gap, the administrator adds the action by hand.
+func (t *translator) mqttPublish(_ map[string]any, path string) []automations.Node {
+	t.gap(path, CodeSecurity, "mqtt.publish: add the action by hand (it needs allow_security)")
+	return nil
+}
+
+// automationCall: automation.turn_on, turn_off and toggle on imported
+// automations become the switching action. HA's turn_off stops the actions
+// the target is running unless stop_actions is false; switching a rule off
+// always ends its runs, so false cannot be kept and the call is left out.
+func (t *translator) automationCall(m map[string]any, service string, data map[string]any, path string) []automations.Node {
+	var n automations.Node
+	yes, no := true, false
+	switch service {
+	case "turn_on":
+		n.Enabled = &yes
+	case "turn_off":
+		n.Enabled = &no
+		if v, has := data["stop_actions"]; has {
+			if b, isBool := v.(bool); !isBool || !b {
+				t.gap(path+".data.stop_actions", CodeUnsupportedOption, "stop_actions: false")
+				return nil
+			}
+		}
+	case "toggle":
+		n.Toggle = true
+	default:
+		t.gap(path, CodeUnsupportedSvc, "automation."+service)
+		return nil
+	}
+	for k := range data {
+		if k != "entity_id" && k != "stop_actions" {
+			t.gap(path+".data."+k, CodeIgnoredData, k)
+			return nil
+		}
+	}
+	ids := t.targetEntities(m, data, path)
+	if len(ids) == 0 {
+		t.gap(path, CodeUnsupportedSvc, "automation."+service+": no entity target")
+		return nil
+	}
+	for _, id := range ids {
+		if !strings.HasPrefix(id, "automation.") {
+			t.gap(path, CodeUnsupportedSvc, "automation."+service+" on "+id)
+			continue
+		}
+		if rule, ok := t.resolveAutomation(id, path); ok {
+			n.AutomationIDs = append(n.AutomationIDs, rule)
+		}
+	}
+	if len(n.AutomationIDs) == 0 {
+		return nil
+	}
+	n.Type = "automation"
+	return t.one(path, n)
 }
 
 func (t *translator) runHandler(h serviceHandler, data map[string]any) ([]serviceCmd, map[string]bool, error) {

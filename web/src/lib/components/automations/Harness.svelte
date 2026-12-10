@@ -4,7 +4,7 @@
   import ActionEditor from './ActionEditor.svelte';
   import ConditionEditor from './ConditionEditor.svelte';
   import TriggerEditor from './TriggerEditor.svelte';
-  import { byName, EditorEnv, setEnv, type CalendarRef, type PersonRef, type TaskListRef, type UserRef, type TaskRef } from './env.svelte';
+  import { byName, EditorEnv, setEnv, type AutomationRef, type AreaRef, type TimerRef, type CalendarRef, type PersonRef, type TaskListRef, type UserRef, type TaskRef } from './env.svelte';
 
   let {
     kind,
@@ -15,7 +15,12 @@
     users = [{ id: 'u1', display_name: 'Anna', is_admin: false, disabled: false }],
     taskLists = [],
     tasks = {},
-    calendars = []
+    calendars = [],
+    automations = [],
+    timers = [],
+    areas = [],
+    triggerIds = [],
+    ruleKind = 'event'
   }: {
     kind: 'trigger' | 'condition' | 'action';
     initial: Node;
@@ -26,6 +31,11 @@
     taskLists?: TaskListRef[];
     tasks?: Record<string, TaskRef[]>;
     calendars?: CalendarRef[];
+    automations?: AutomationRef[];
+    timers?: TimerRef[];
+    areas?: AreaRef[];
+    triggerIds?: string[];
+    ruleKind?: 'event' | 'state';
   } = $props();
 
   const env = new EditorEnv();
@@ -43,6 +53,19 @@
   env.tasks = tasks;
   // svelte-ignore state_referenced_locally
   env.calendars = byName(calendars, (c) => c.name);
+  // svelte-ignore state_referenced_locally
+  env.automations = byName(automations, (a) => a.name);
+  env.loaded.automations = true;
+  // svelte-ignore state_referenced_locally
+  env.timers = byName(timers, (x) => x.name);
+  env.loaded.timers = true;
+  // svelte-ignore state_referenced_locally
+  env.areas = areas;
+  env.loaded.areas = true;
+  // svelte-ignore state_referenced_locally
+  env.triggerIds = triggerIds;
+  // svelte-ignore state_referenced_locally
+  env.ruleKind = ruleKind;
   setEnv(env);
   // svelte-ignore state_referenced_locally
   let node = $state<Node>(JSON.parse(JSON.stringify(initial)));

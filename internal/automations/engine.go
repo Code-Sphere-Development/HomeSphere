@@ -72,6 +72,11 @@ type Devices interface {
 // Helpers is what the engine uses of *helpers.Service.
 type Helpers interface {
 	Mode(ctx context.Context, id string) (helpers.Mode, error)
+	Timer(ctx context.Context, id string) (helpers.Timer, error)
+	StartTimer(ctx context.Context, id string, seconds int) (helpers.Timer, error)
+	PauseTimer(ctx context.Context, id string) (helpers.Timer, error)
+	CancelTimer(ctx context.Context, id string) (helpers.Timer, error)
+	FinishTimer(ctx context.Context, id string) (helpers.Timer, error)
 }
 
 // TriggerSource is an extension point for triggers not driven by the event
@@ -147,6 +152,16 @@ type EngineDeps struct {
 	// WaterSensors, if set, lists the water sensor capabilities; it feeds
 	// the automation_sensor_uncovered health problem.
 	WaterSensors func(ctx context.Context) []string
+	// Audit, if set, records the rules an automation action switched.
+	Audit Auditor
+	// MQTT, if set, carries out mqtt_publish actions (without it they fail
+	// as unsupported).
+	MQTT MQTTPublisher
+	// TopicGuard, if set, refuses topics rules may not publish to.
+	TopicGuard TopicGuard
+	// Locale, if set, gives the instance's language ("de" or "en") for the
+	// values that message placeholders insert; default de.
+	Locale func(ctx context.Context) string
 }
 
 // Engine runs the enabled rules that are not paused: for event rules it
@@ -225,6 +240,12 @@ type Engine struct {
 	// occurrences per rule and trigger (see refuseHealth).
 	refusedMu sync.Mutex
 	refusedAt map[string]time.Time
+
+	// switches are the recent switches of rules by automation actions, per
+	// switched rule (see allowSwitch).
+	switchMu    sync.Mutex
+	switches    map[string][]time.Time
+	switchLocks map[string]*sync.Mutex
 }
 
 // Stats are the engine's counters. BusDropped counts bus events the engine
@@ -264,7 +285,7 @@ func NewEngine(deps EngineDeps) *Engine {
 // recordSkippedTrigger writes the trace of a sun trigger occurrence that
 // cannot happen (no location, polar day or night).
 func (e *Engine) recordSkippedTrigger(a Automation, idx int, n Node, reason string, at time.Time) {
-	info := TriggerInfo{Type: n.Type, Index: idx, Event: n.Event, At: at}
+	info := TriggerInfo{Type: n.Type, Index: idx, ID: n.ID, Event: n.Event, At: at}
 	steps := []Step{{Path: fmt.Sprintf("triggers[%d]", idx), Type: n.Type, Result: ResultSkipped, Reason: reason, At: at}}
 	e.record(Trace{AutomationID: a.ID, StartedAt: at, FinishedAt: &at, Trigger: mustJSON(info),
 		Steps: mustJSON(steps), Result: ResultSkipped, Error: reason})
@@ -626,6 +647,13 @@ func (e *Engine) compile(ctx context.Context, a Automation) (*ruleRT, error) {
 				continue
 			}
 			t.capID = id
+		case "timer_finished":
+			id, err := e.timerEventCapability(ctx, n.TimerID)
+			if err != nil {
+				slog.Warn("automations: timer trigger without capability", "automation", a.ID, "timer", n.TimerID, "err", err)
+				continue
+			}
+			t.capID = id
 		case "presence":
 			id, err := e.presenceCapability(ctx, n.PersonID)
 			if err != nil {
@@ -647,6 +675,16 @@ func (e *Engine) compile(ctx context.Context, a Automation) (*ruleRT, error) {
 
 func (e *Engine) modeCapability(ctx context.Context, modeID string) (string, error) {
 	return e.deps.Devices.CapabilityBySource(ctx, devices.HelpersPluginID, helpers.ExternalID(modeID))
+}
+
+// timerCapability is the state capability of timer id, timerEventCapability
+// its event capability (the one that emits "finished").
+func (e *Engine) timerCapability(ctx context.Context, id string) (string, error) {
+	return e.deps.Devices.CapabilityBySource(ctx, devices.HelpersPluginID, helpers.TimerExternalID(id))
+}
+
+func (e *Engine) timerEventCapability(ctx context.Context, id string) (string, error) {
+	return e.deps.Devices.CapabilityBySource(ctx, devices.HelpersPluginID, helpers.TimerEventExternalID(id))
 }
 
 func (e *Engine) presenceCapability(ctx context.Context, personID string) (string, error) {
@@ -791,6 +829,13 @@ func (e *Engine) handle(ctx context.Context, ev events.Event) {
 			for _, rt := range rts {
 				rt.onHealth(h, at)
 			}
+		} else if h, ok := healthResolvedOf(p); ok {
+			e.mu.Lock()
+			rts := append([]*ruleRT(nil), e.health...)
+			e.mu.Unlock()
+			for _, rt := range rts {
+				rt.onHealthResolved(h)
+			}
 		}
 	}
 }
@@ -853,9 +898,25 @@ func (e *Engine) DryRunRule(ctx context.Context, a Automation, trig *TriggerInfo
 	var info TriggerInfo
 	if trig != nil {
 		info = *trig
+		// A simulated trigger may name the trigger by its ID (then the
+		// index follows) or by its index (then the ID follows).
+		if info.ID != "" {
+			found := false
+			for i, n := range def.Triggers {
+				if n.ID == info.ID {
+					info.Index, found = i, true
+					break
+				}
+			}
+			if !found {
+				return Trace{}, fail(CodeUnknownRef, "trigger.id", "no trigger of the rule has the id %q", info.ID)
+			}
+		} else if info.Index >= 0 && info.Index < len(def.Triggers) {
+			info.ID = def.Triggers[info.Index].ID
+		}
 	} else if len(def.Triggers) > 0 {
 		n := def.Triggers[0]
-		info = TriggerInfo{Type: n.Type, CapabilityID: n.CapabilityID, To: n.To, Kind: n.Kind}
+		info = TriggerInfo{Type: n.Type, ID: n.ID, CapabilityID: n.CapabilityID, To: n.To, Kind: n.Kind}
 		if len(n.Events) > 0 {
 			info.Event = n.Events[0]
 		}

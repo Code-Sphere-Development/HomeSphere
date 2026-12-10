@@ -32,9 +32,10 @@ type ruleRT struct {
 	mu        sync.Mutex
 	running   []*run
 	queue     []TriggerInfo
-	forTimers map[int]*forTimer // pending for_seconds per trigger index
-	stops     []func()          // TriggerSource watches
-	drops     *dropBatch        // occurrences dropped during the current run(s)
+	forTimers map[int]*forTimer    // pending for_seconds per trigger index
+	healthFor map[string]*forTimer // pending for_seconds of health triggers, per problem (see healthKey)
+	stops     []func()             // TriggerSource watches
+	drops     *dropBatch           // occurrences dropped during the current run(s)
 	closed    bool
 }
 
@@ -45,6 +46,15 @@ type run struct {
 	inbox     chan events.Event // nil if the rule has no wait action
 	dropped   atomic.Uint64     // events lost because the inbox was full
 	cancelled atomic.Bool       // by run mode restart or a reload
+}
+
+// triggerID is the ID of trigger idx of the rule's definition ("" if it has
+// none or idx is out of range).
+func (rt *ruleRT) triggerID(idx int) string {
+	if idx < 0 || idx >= len(rt.def.Triggers) {
+		return ""
+	}
+	return rt.def.Triggers[idx].ID
 }
 
 // armSources hands the time-based triggers to the trigger sources.
@@ -81,6 +91,10 @@ func (rt *ruleRT) close() {
 		ft.t.Stop()
 		delete(rt.forTimers, idx)
 	}
+	for key, ft := range rt.healthFor {
+		ft.t.Stop()
+		delete(rt.healthFor, key)
+	}
 	stops := rt.stops
 	rt.stops = nil
 	rt.queue = nil
@@ -104,6 +118,7 @@ func (rt *ruleRT) fire(info TriggerInfo) {
 	if info.At.IsZero() {
 		info.At = rt.e.deps.Clock.Now()
 	}
+	info.ID = rt.triggerID(info.Index)
 	rt.mu.Lock()
 	if rt.closed {
 		rt.mu.Unlock()

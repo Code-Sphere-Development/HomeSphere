@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"smarthome/internal/devices"
 	"smarthome/internal/health"
+	"smarthome/internal/mqtt"
 )
 
 const (
@@ -38,6 +40,17 @@ const (
 type CapInfo struct {
 	SecurityRelevant bool
 	RequirePIN       bool
+	// Type is the capability type ("light"); "" if the RefChecker does not
+	// tell (the type is then not checked).
+	Type string
+	// Group is true for a group capability.
+	Group bool
+}
+
+// AreaChecker is implemented by a RefChecker that knows the rooms (areas).
+// A RefChecker without it treats every area as unknown (fail closed).
+type AreaChecker interface {
+	AreaExists(ctx context.Context, id string) (bool, error)
 }
 
 // RefChecker tells whether referenced objects exist (deleted or merged ones
@@ -48,6 +61,19 @@ type RefChecker interface {
 	DeviceExists(ctx context.Context, id string) (bool, error)
 	ModeExists(ctx context.Context, id string) (bool, error)
 	PersonExists(ctx context.Context, id string) (bool, error)
+}
+
+// TimerChecker is implemented by a RefChecker that knows the timer helpers.
+// A RefChecker without it treats every timer as unknown (fail closed).
+type TimerChecker interface {
+	TimerExists(ctx context.Context, id string) (bool, error)
+}
+
+// AutomationChecker tells whether a rule exists. Service implements it; a
+// RefChecker with it is asked as well. Without either, every rule is
+// unknown (fail closed).
+type AutomationChecker interface {
+	AutomationExists(ctx context.Context, id string) (bool, error)
 }
 
 // OwnerChecker is implemented by a RefChecker that knows the owners. A
@@ -79,11 +105,12 @@ var weekdays = map[string]bool{"mon": true, "tue": true, "wed": true, "thu": tru
 var (
 	triggerTypes = map[string]bool{"state": true, "event": true, "time": true, "sun": true, "interval": true,
 		"mode": true, "presence": true, "health": true, "availability": true,
-		"task_due": true, "task_completed": true, "calendar_event": true}
+		"task_due": true, "task_completed": true, "calendar_event": true, "timer_finished": true}
 	conditionTypes = map[string]bool{"state": true, "mode": true, "presence": true, "time_window": true,
-		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true, "calendar_active": true}
+		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true, "calendar_active": true,
+		"trigger": true, "automation_active": true, "timer": true}
 	actionTypes = map[string]bool{"command": true, "set_mode": true, "notify": true, "delay": true, "wait": true,
-		"if": true, "choose": true, "script": true, "stop": true, "task_create": true}
+		"if": true, "choose": true, "script": true, "stop": true, "task_create": true, "automation": true, "timer": true, "brightness_step": true, "mqtt_publish": true}
 	compareOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true, "ge": true, "le": true}
 )
 
@@ -96,7 +123,16 @@ func Validate(a Automation, refs RefChecker) error {
 
 // ValidateContext is Validate with the context for the reference lookups.
 func ValidateContext(ctx context.Context, a Automation, refs RefChecker) error {
-	v := &validator{ctx: ctx, refs: refs, a: a, caps: map[string]capLookup{}, exists: map[string]bool{}}
+	return validateRule(ctx, a, refs, nil)
+}
+
+// validateRule is ValidateContext with the lookup of rules (nil: refs, if
+// it implements AutomationChecker).
+func validateRule(ctx context.Context, a Automation, refs RefChecker, autos AutomationChecker) error {
+	if autos == nil {
+		autos, _ = refs.(AutomationChecker)
+	}
+	v := &validator{ctx: ctx, refs: refs, a: a, autos: autos, caps: map[string]capLookup{}, exists: map[string]bool{}}
 	if err := v.rule(); err != nil {
 		return err
 	}
@@ -112,11 +148,15 @@ type capLookup struct {
 type validator struct {
 	ctx    context.Context
 	refs   RefChecker
+	autos  AutomationChecker
 	a      Automation
 	err    error
 	nodes  int
 	caps   map[string]capLookup
 	exists map[string]bool // "kind:id" -> exists
+	// triggerIDs are the IDs of the event rule's triggers (nil in a state
+	// rule, which has no triggers).
+	triggerIDs map[string]bool
 }
 
 func fail(code, path, format string, args ...any) *Error {
@@ -236,8 +276,10 @@ func (v *validator) eventDefinition() error {
 	if len(d.Actions) == 0 {
 		return fail(CodeMissingField, "actions", "at least one action is required")
 	}
+	v.triggerIDs = map[string]bool{}
 	for i := range d.Triggers {
 		v.trigger(&d.Triggers[i], fmt.Sprintf("triggers[%d]", i), 1)
+		v.triggerID(&d.Triggers[i], fmt.Sprintf("triggers[%d].id", i))
 	}
 	for i := range d.Conditions {
 		v.condition(&d.Conditions[i], fmt.Sprintf("conditions[%d]", i), 1)
@@ -280,6 +322,10 @@ func (v *validator) target(n *Node, path string) {
 	}
 	if n.Type != "command" {
 		v.bad(CodeUnknownType, path, "a target must be a command")
+		return
+	}
+	if n.AreaID != "" {
+		v.bad(CodeInvalidValue, path+".area_id", "the target of a state rule is a single capability")
 		return
 	}
 	v.count(path, 1)
@@ -406,11 +452,28 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 		if n.DeviceID != "" && !v.exist("device", n.DeviceID, v.refs.DeviceExists) {
 			v.refFail(path+".device_id", "device", n.DeviceID)
 		}
+		v.forSeconds(n, path)
+		// Only a problem that is resolved again can be waited on.
+		if n.ForSeconds > 0 && (n.Kind == health.KindMassOutage || n.Kind == devices.HealthCommandUnconfirmed) {
+			v.bad(CodeInvalidValue, path+".for_seconds", "health kind %q is never resolved; for_seconds cannot wait on it", n.Kind)
+		}
+	case "timer_finished":
+		v.timerRef(n.TimerID, path+".timer_id")
+	case "timer":
+		v.timerRef(n.TimerID, path+".timer_id")
+		switch to, _ := n.To.(string); to {
+		case "idle", "active", "paused":
+		case "":
+			v.bad(CodeMissingField, path+".to", "to is required (idle, active or paused)")
+		default:
+			v.bad(CodeInvalidValue, path+".to", "to must be idle, active or paused")
+		}
 	case "availability":
 		v.capRef(n.CapabilityID, path+".capability_id")
 		if to, _ := n.To.(string); to != "available" && to != "unavailable" {
 			v.bad(CodeInvalidValue, path+".to", "to must be available or unavailable")
 		}
+		v.forSeconds(n, path)
 	case "task_due", "task_completed":
 		v.taskFilter(n, path)
 	case "calendar_event":
@@ -438,6 +501,108 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 		v.weekdayList(n.Weekdays, path)
 	case "script":
 		v.script(n, path)
+	case "trigger":
+		v.triggerCondition(n, path)
+	case "automation_active":
+		if n.Toggle {
+			v.bad(CodeInvalidValue, path+".toggle", "toggle applies to the automation action only")
+		}
+		v.automationTargets(n, path, false)
+	}
+}
+
+// automationTargets checks the rules a node names (automation action:
+// self is refused, the rule's owner must be an administrator, as for
+// editing rules; the automation_active condition reads them as an
+// administrator as well, but may ask about itself).
+func (v *validator) automationTargets(n *Node, path string, action bool) {
+	if v.err != nil {
+		return
+	}
+	switch {
+	case len(n.AutomationIDs) == 0:
+		v.bad(CodeMissingField, path+".automation_ids", "at least one rule is required")
+		return
+	case len(n.AutomationIDs) > MaxAutomationIDs:
+		v.bad(CodeInvalidValue, path+".automation_ids", "at most %d rules", MaxAutomationIDs)
+		return
+	}
+	seen := map[string]bool{}
+	for i, id := range n.AutomationIDs {
+		p := fmt.Sprintf("%s.automation_ids[%d]", path, i)
+		switch {
+		case id == "":
+			v.bad(CodeInvalidValue, p, "rule id is empty")
+		case seen[id]:
+			v.bad(CodeInvalidValue, p, "rule %q is named twice", id)
+		case action && id == v.a.ID:
+			v.bad(CodeInvalidValue, p, "a rule cannot switch itself")
+		case !v.automationExists(id):
+			v.refFail(p, "automation", id)
+		}
+		seen[id] = true
+	}
+	v.adminOwner(path, "switching rules and reading their state is limited to administrators")
+}
+
+func (v *validator) automationExists(id string) bool {
+	if v.autos == nil {
+		return false
+	}
+	return v.exist("automation", id, v.autos.AutomationExists)
+}
+
+// triggerID checks the optional ID of a trigger of the rule: a short
+// readable text, unique within the rule.
+func (v *validator) triggerID(n *Node, path string) {
+	if n.ID == "" {
+		return
+	}
+	switch {
+	case n.ID != strings.TrimSpace(n.ID) || strings.ContainsFunc(n.ID, unicode.IsControl):
+		v.bad(CodeInvalidValue, path, "a trigger id has no leading or trailing blanks and no control characters")
+	case utf8.RuneCountInString(n.ID) > MaxTriggerIDLen:
+		v.bad(CodeInvalidValue, path, "a trigger id is at most %d characters long", MaxTriggerIDLen)
+	case v.triggerIDs[n.ID]:
+		v.bad(CodeInvalidValue, path, "trigger id %q is used twice; ids are unique within a rule", n.ID)
+	default:
+		v.triggerIDs[n.ID] = true
+	}
+}
+
+// triggerCondition checks a trigger condition: only event rules have
+// triggers, and every ID must belong to one of them.
+func (v *validator) triggerCondition(n *Node, path string) {
+	switch {
+	case v.triggerIDs == nil:
+		v.bad(CodeInvalidValue, path, "the trigger condition needs an event rule; a state rule has no triggers")
+	case len(n.IDs) == 0:
+		v.bad(CodeMissingField, path+".ids", "at least one trigger id is required")
+	case len(n.IDs) > MaxTriggerIDs:
+		v.bad(CodeInvalidValue, path+".ids", "at most %d trigger ids", MaxTriggerIDs)
+	default:
+		for i, id := range n.IDs {
+			if !v.triggerIDs[id] {
+				v.bad(CodeUnknownRef, fmt.Sprintf("%s.ids[%d]", path, i), "no trigger of the rule has the id %q", id)
+			}
+		}
+	}
+}
+
+// forSeconds checks the duration an availability or health trigger waits.
+func (v *validator) forSeconds(n *Node, path string) {
+	if n.ForSeconds < 0 || n.ForSeconds > maxSeconds {
+		v.bad(CodeInvalidValue, path+".for_seconds", "for_seconds must be between 0 and %d", maxSeconds)
+	}
+}
+
+func (v *validator) timerRef(id, path string) {
+	if id == "" {
+		v.bad(CodeMissingField, path, "timer_id is required")
+		return
+	}
+	if tc, ok := v.refs.(TimerChecker); !ok || !v.exist("timer", id, tc.TimerExists) {
+		v.refFail(path, "timer", id)
 	}
 }
 
@@ -507,8 +672,8 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.bad(CodeUnknownType, path, "unknown action type %q", n.Type)
 		return
 	}
-	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" {
-		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command and set_mode only")
+	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" && n.Type != "automation" && n.Type != "timer" && n.Type != "brightness_step" && n.Type != "mqtt_publish" {
+		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command, set_mode, automation, timer, brightness_step and mqtt_publish only")
 	}
 	if n.ContinueOnTimeout != nil && n.Type != "wait" {
 		v.bad(CodeInvalidValue, path+".continue_on_timeout", "continue_on_timeout applies to wait only")
@@ -522,7 +687,10 @@ func (v *validator) action(n *Node, path string, depth int) {
 			v.bad(CodeMissingField, path+".value", "value is required")
 		}
 	case "notify":
-		// The notification shape belongs to the notification service.
+		// The notification shape belongs to the notification service;
+		// {state:<id>} in the text must name an existing capability.
+		v.statePlaceholders(n.Title, path+".title")
+		v.statePlaceholders(n.Body, path+".body")
 	case "delay":
 		if n.Seconds < 1 || n.Seconds > maxSeconds {
 			v.bad(CodeInvalidValue, path+".seconds", "seconds must be between 1 and %d", maxSeconds)
@@ -574,8 +742,53 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.script(n, path)
 	case "task_create":
 		v.taskCreate(n, path)
+	case "automation":
+		v.automationAction(n, path)
+	case "brightness_step":
+		v.brightnessStep(n, path)
+	case "mqtt_publish":
+		v.mqttPublish(n, path)
+	case "timer":
+		v.timerRef(n.TimerID, path+".timer_id")
+		switch n.Action {
+		case "start":
+			if n.Seconds < 0 || n.Seconds > maxSeconds {
+				v.bad(CodeInvalidValue, path+".seconds", "seconds must be between 0 and %d (0: the timer's own duration)", maxSeconds)
+			}
+		case "pause", "cancel", "finish":
+			if n.Seconds != 0 {
+				v.bad(CodeInvalidValue, path+".seconds", "seconds applies to start only")
+			}
+		case "":
+			v.bad(CodeMissingField, path+".action", "action is required (start, pause, cancel or finish)")
+		default:
+			v.bad(CodeInvalidValue, path+".action", "action must be start, pause, cancel or finish")
+		}
 	case "stop":
 	}
+}
+
+// statePlaceholders checks the capabilities {state:<id>} placeholders in a
+// message text name.
+func (v *validator) statePlaceholders(text, path string) {
+	for _, m := range statePlaceholderRe.FindAllStringSubmatch(text, -1) {
+		if _, ok := v.capability(m[1]); !ok {
+			v.refFail(path, "capability", m[1])
+			return
+		}
+	}
+}
+
+// automationAction checks an automation action: the rules and exactly one of
+// enabled (on or off) and toggle.
+func (v *validator) automationAction(n *Node, path string) {
+	switch {
+	case n.Toggle && n.Enabled != nil:
+		v.bad(CodeInvalidValue, path+".toggle", "toggle and enabled exclude each other")
+	case !n.Toggle && n.Enabled == nil:
+		v.bad(CodeMissingField, path+".enabled", "enabled (true or false) or toggle is required")
+	}
+	v.automationTargets(n, path, true)
 }
 
 // taskFilter checks the optional filters of a task trigger: the rule's
@@ -729,15 +942,115 @@ func (v *validator) until(n *Node, path string, depth int) {
 		v.condition(n, path, depth)
 		return
 	}
-	if n.Type == "task_due" || n.Type == "task_completed" || n.Type == "calendar_event" {
+	if n.Type == "task_due" || n.Type == "task_completed" || n.Type == "calendar_event" || n.Type == "timer_finished" {
 		// Waits follow the device events only.
 		v.bad(CodeInvalidValue, path, "a wait cannot await %s", n.Type)
+		return
+	}
+	if n.ForSeconds != 0 {
+		// A wait awaits the occurrence itself, not for a duration.
+		v.bad(CodeInvalidValue, path+".for_seconds", "a wait cannot await for a duration")
 		return
 	}
 	v.trigger(n, path, depth)
 }
 
+// lightCommands are the commands of a light: what a command on all lights of
+// a room may be.
+var lightCommands = func() map[string]bool {
+	m := map[string]bool{}
+	for _, c := range devices.Commands(devices.CapLight) {
+		m[c.Name] = true
+	}
+	return m
+}()
+
+func (v *validator) areaRef(id, path string) {
+	if id == "" {
+		v.bad(CodeMissingField, path, "area_id is required")
+		return
+	}
+	if ac, ok := v.refs.(AreaChecker); !ok || !v.exist("area", id, ac.AreaExists) {
+		v.refFail(path, "area", id)
+	}
+}
+
+// mqttPublish checks an mqtt_publish action: for rules of administrators, a
+// concrete topic, a payload in the chosen format (a JSON payload must be
+// valid JSON with every placeholder inside a string) and a QoS.
+func (v *validator) mqttPublish(n *Node, path string) {
+	v.adminOwner(path, "publishing MQTT messages is limited to administrators")
+	if n.Topic == "" {
+		v.bad(CodeMissingField, path+".topic", "topic is required")
+	} else if err := mqtt.ValidPublishTopic(n.Topic); err != nil {
+		v.bad(CodeInvalidValue, path+".topic", "%s", err.Error())
+	} else if g, ok := v.autos.(TopicGuard); ok {
+		if err := g.CheckPublishTopic(v.ctx, n.Topic); err != nil {
+			v.bad(CodeInvalidValue, path+".topic", "%s", err.Error())
+		}
+	} else if err := CheckReservedTopic(n.Topic, nil); err != nil {
+		v.bad(CodeInvalidValue, path+".topic", "%s", err.Error())
+	}
+	if !v.a.AllowSecurity {
+		v.bad(CodeSecurityNotAllow, path, "publishing MQTT messages can steer devices behind a plugin; the rule needs allow_security")
+	}
+	if len(n.Payload) > mqtt.MaxPublishPayload {
+		v.bad(CodeInvalidValue, path+".payload", "payload is longer than %d bytes", mqtt.MaxPublishPayload)
+	}
+	if n.QoS < 0 || n.QoS > mqtt.MaxPublishQoS {
+		v.bad(CodeInvalidValue, path+".qos", "qos must be 0, 1 or 2")
+	}
+	v.statePlaceholders(n.Payload, path+".payload")
+	switch n.Format {
+	case "", PayloadText:
+	case PayloadJSON:
+		if !json.Valid([]byte(placeholderRe.ReplaceAllString(n.Payload, "x"))) {
+			v.bad(CodeInvalidValue, path+".payload", "a JSON payload must be valid JSON, with every placeholder inside a string")
+		}
+	default:
+		v.bad(CodeInvalidValue, path+".format", "format must be text or json")
+	}
+}
+
+// brightnessStep checks a brightness_step action: a step, and a light (or
+// light group) or a room.
+func (v *validator) brightnessStep(n *Node, path string) {
+	if n.Step == 0 || n.Step < -MaxBrightnessStep || n.Step > MaxBrightnessStep {
+		v.bad(CodeInvalidValue, path+".step", "step must be between -%d and %d, not 0", MaxBrightnessStep, MaxBrightnessStep)
+	}
+	switch {
+	case n.AreaID != "" && n.CapabilityID != "":
+		v.bad(CodeInvalidValue, path+".area_id", "capability_id and area_id exclude each other")
+	case n.AreaID != "":
+		v.areaRef(n.AreaID, path+".area_id")
+	default:
+		// A light, or a group (a group of lights and switches has the type
+		// switch; its lights are the ones that step at run time). A plain
+		// socket is no light.
+		if info, ok := v.capabilityGuard(n.CapabilityID, path+".capability_id"); ok && info.Type != "" &&
+			info.Type != string(devices.CapLight) && !(info.Group && info.Type == string(devices.CapSwitch)) {
+			v.bad(CodeInvalidValue, path+".capability_id", "brightness_step needs a light or a group of lights, not %s", info.Type)
+		}
+	}
+}
+
 func (v *validator) command(n *Node, path string) {
+	if n.AreaID != "" {
+		// All lights of a room: only what a light accepts.
+		switch {
+		case n.CapabilityID != "":
+			v.bad(CodeInvalidValue, path+".area_id", "capability_id and area_id exclude each other")
+		case n.Name == "":
+			v.bad(CodeMissingField, path+".name", "command name is required")
+		case !lightCommands[n.Name]:
+			v.bad(CodeInvalidValue, path+".name", "a command on the lights of a room must be a light command, not %q", n.Name)
+		}
+		if a := bytes.TrimSpace(n.Args); len(a) > 0 && !bytes.Equal(a, []byte("null")) && a[0] != '{' {
+			v.bad(CodeInvalidValue, path+".args", "args must be an object")
+		}
+		v.areaRef(n.AreaID, path+".area_id")
+		return
+	}
 	if n.CapabilityID == "" {
 		v.bad(CodeMissingField, path+".capability_id", "capability_id is required")
 		return
@@ -748,16 +1061,27 @@ func (v *validator) command(n *Node, path string) {
 	if a := bytes.TrimSpace(n.Args); len(a) > 0 && !bytes.Equal(a, []byte("null")) && a[0] != '{' {
 		v.bad(CodeInvalidValue, path+".args", "args must be an object")
 	}
-	info, ok := v.capability(n.CapabilityID)
+	v.capabilityGuard(n.CapabilityID, path+".capability_id")
+}
+
+// capabilityGuard checks a capability a rule commands: it exists, is not PIN
+// protected, and is security relevant only for a rule that is allowed to.
+func (v *validator) capabilityGuard(id, path string) (CapInfo, bool) {
+	if id == "" {
+		v.bad(CodeMissingField, path, "capability_id is required")
+		return CapInfo{}, false
+	}
+	info, ok := v.capability(id)
 	if !ok {
-		v.refFail(path+".capability_id", "capability", n.CapabilityID)
-		return
+		v.refFail(path, "capability", id)
+		return CapInfo{}, false
 	}
 	if info.RequirePIN {
-		v.bad(CodePinProtected, path+".capability_id", "capability %s is protected by a PIN; rules never command it", n.CapabilityID)
+		v.bad(CodePinProtected, path, "capability %s is protected by a PIN; rules never command it", id)
 	} else if info.SecurityRelevant && !v.a.AllowSecurity {
-		v.bad(CodeSecurityNotAllow, path+".capability_id", "capability %s is security relevant; the rule needs allow_security", n.CapabilityID)
+		v.bad(CodeSecurityNotAllow, path, "capability %s is security relevant; the rule needs allow_security", id)
 	}
+	return info, true
 }
 
 // Reference lookups, memoised per Validate call. A lookup error ends
@@ -825,7 +1149,7 @@ func (v *validator) exist(kind, id string, f func(context.Context, string) (bool
 // (state, mode, presence), so a wait on it is re-checked on changes.
 func readsCapability(n *Node) bool {
 	switch n.Type {
-	case "state", "mode", "presence":
+	case "state", "mode", "presence", "timer":
 		return true
 	case "and", "or", "not":
 		for i := range n.Items {

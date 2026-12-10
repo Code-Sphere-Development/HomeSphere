@@ -160,7 +160,14 @@ func (r *runner) actions(ctx context.Context, list []Node, path string) bool {
 
 func (r *runner) action(ctx context.Context, n *Node, path string) bool {
 	switch n.Type {
+	case "mqtt_publish":
+		return !r.mqttPublish(ctx, n, path) && !n.ContinueOnError
+	case "brightness_step":
+		return !r.brightnessStep(ctx, n, path) && !n.ContinueOnError
 	case "command":
+		if n.AreaID != "" {
+			return !r.areaCommand(ctx, n, path) && !n.ContinueOnError
+		}
 		args, err := decodeArgs(n.Args)
 		if err != nil {
 			r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonInvalid, CapabilityID: n.CapabilityID, Error: err.Error()})
@@ -220,6 +227,10 @@ func (r *runner) action(ctx context.Context, n *Node, path string) bool {
 		return !r.script(ctx, n, path) && !n.ContinueOnError
 	case "task_create":
 		return !r.taskCreate(ctx, n, path)
+	case "automation":
+		return !r.automationAction(ctx, n, path) && !n.ContinueOnError
+	case "timer":
+		return !r.timerAction(ctx, n, path) && !n.ContinueOnError
 	default:
 		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonUnsupported})
 	}
@@ -396,49 +407,6 @@ func (r *runner) setMode(ctx context.Context, n *Node, path string) bool {
 		return false
 	}
 	return r.command(ctx, path, n.Type, capID, cmd)
-}
-
-// devicePlaceholder in a message's title or body stands for the name of the
-// device that triggered the run.
-const devicePlaceholder = "{device}"
-
-// triggerDeviceName is the name of the device of the capability that
-// triggered the run; "" without a triggering capability. Only a capability
-// can restrict who gets the message (see expandPlaceholders), so a trigger
-// naming just a device gives no name.
-func (r *runner) triggerDeviceName(ctx context.Context) string {
-	if r.trig.CapabilityID == "" {
-		return ""
-	}
-	c, err := r.e.deps.Devices.GetCapability(ctx, r.trig.CapabilityID)
-	if err != nil || c.DeviceID == "" {
-		return ""
-	}
-	d, err := r.e.deps.Devices.GetDevice(ctx, c.DeviceID)
-	if err != nil {
-		return ""
-	}
-	return d.Name
-}
-
-// expandPlaceholders fills {device} in title and body; without a triggering
-// device it becomes "?" (the message stays readable).
-func (r *runner) expandPlaceholders(ctx context.Context, msg *Notification) {
-	if !strings.Contains(msg.Title, devicePlaceholder) && !strings.Contains(msg.Body, devicePlaceholder) {
-		return
-	}
-	name := r.triggerDeviceName(ctx)
-	if name == "" {
-		name = "?"
-	} else if !slices.Contains(msg.CapabilityIDs, r.trig.CapabilityID) {
-		// The name is only for recipients who may see the device: the
-		// message refers to the triggering capability, so it reaches only
-		// those (the notification service checks view on every referenced
-		// capability).
-		msg.CapabilityIDs = append(slices.Clone(msg.CapabilityIDs), r.trig.CapabilityID)
-	}
-	msg.Title = strings.ReplaceAll(msg.Title, devicePlaceholder, name)
-	msg.Body = strings.ReplaceAll(msg.Body, devicePlaceholder, name)
 }
 
 func (r *runner) notify(ctx context.Context, n *Node, path string) Step {

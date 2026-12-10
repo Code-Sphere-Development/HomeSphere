@@ -130,6 +130,20 @@ type haResolver struct {
 	reg   *devices.Registry
 	cache map[string]*haimport.Cap
 	err   error
+	// rules maps the entity of an HA automation to the platform rule it
+	// was imported as (for automation.turn_on/off and automation states).
+	rules map[string]string
+	// self is the entity of the automation being translated.
+	self string
+}
+
+// SelfEntity implements haimport.SelfResolver.
+func (r *haResolver) SelfEntity() string { return r.self }
+
+// ResolveAutomation implements haimport.AutomationResolver.
+func (r *haResolver) ResolveAutomation(entityID string) (string, bool) {
+	id, ok := r.rules[entityID]
+	return id, ok
 }
 
 func (r *haResolver) Resolve(entityID string) (haimport.Cap, bool) {
@@ -181,7 +195,12 @@ func (s *server) haTranslate(ctx context.Context, list []haAutomation, owner str
 			imported[a.OriginRef] = a.ID
 		}
 	}
-	res := &haResolver{ctx: ctx, reg: s.deps.Devices, cache: map[string]*haimport.Cap{}}
+	res := &haResolver{ctx: ctx, reg: s.deps.Devices, cache: map[string]*haimport.Cap{}, rules: map[string]string{}}
+	for _, h := range list {
+		if rule := imported[h.ID]; rule != "" && h.EntityID != "" {
+			res.rules[h.EntityID] = rule
+		}
+	}
 	items := make([]haItem, 0, len(list))
 	for _, h := range list {
 		it := haItem{ID: h.ID, EntityID: h.EntityID, Alias: strings.TrimSpace(h.Alias), HAEnabled: h.Enabled,
@@ -210,6 +229,7 @@ func (s *server) haTranslate(ctx context.Context, list []haAutomation, owner str
 			items = append(items, it)
 			continue
 		}
+		res.self = h.EntityID
 		a, gaps := haimport.Translate(h.Config, res)
 		if res.err != nil {
 			return nil, res.err

@@ -10,14 +10,18 @@ import (
 
 	"smarthome/internal/devices"
 	"smarthome/internal/health"
+	"smarthome/internal/helpers"
 	"smarthome/internal/ids"
 )
 
 // TriggerInfo describes what started a run (stored as the trace's
 // trigger). DryRun takes one as the simulated trigger.
 type TriggerInfo struct {
-	Type         string         `json:"type"`
-	Index        int            `json:"index"`
+	Type  string `json:"type"`
+	Index int    `json:"index"`
+	// ID is the ID the trigger has in the rule's definition (empty if it
+	// has none); the engine fills it in from Index.
+	ID           string         `json:"id,omitempty"`
 	CapabilityID string         `json:"capability_id,omitempty"`
 	DeviceID     string         `json:"device_id,omitempty"`
 	PluginID     string         `json:"plugin_id,omitempty"`
@@ -67,7 +71,7 @@ func (rt *ruleRT) onState(ctx context.Context, se devices.StateEvent, prev devic
 			continue
 		}
 		n := t.node
-		info := TriggerInfo{Type: n.Type, Index: t.idx, CapabilityID: se.CapabilityID, DeviceID: se.DeviceID, At: at}
+		info := TriggerInfo{Type: n.Type, Index: t.idx, ID: n.ID, CapabilityID: se.CapabilityID, DeviceID: se.DeviceID, At: at}
 		switch n.Type {
 		case "state":
 			rt.checkFor(t, cur)
@@ -85,8 +89,15 @@ func (rt *ruleRT) onState(ctx context.Context, se devices.StateEvent, prev devic
 			}
 			rt.fire(info)
 		case "availability":
+			// A pending "for" ends when the device is no longer in the
+			// state the trigger waits for.
+			rt.checkFor(t, cur)
 			if known && availabilityEdge(n, prev, cur) {
 				info.From, info.To = string(prev.Availability), string(cur.Availability)
+				if n.ForSeconds > 0 {
+					rt.armFor(ctx, t, info, nil)
+					continue
+				}
 				rt.fire(info)
 			}
 		case "mode":
@@ -109,48 +120,114 @@ func (rt *ruleRT) onState(ctx context.Context, se devices.StateEvent, prev devic
 
 func (rt *ruleRT) onDeviceEvent(ev devices.DeviceEvent, at time.Time) {
 	for _, t := range rt.triggers {
-		if t.node.Type == "event" && eventMatches(t.node, ev) {
+		switch {
+		case t.node.Type == "event" && eventMatches(t.node, ev):
 			rt.fire(TriggerInfo{Type: "event", Index: t.idx, CapabilityID: ev.CapabilityID, DeviceID: ev.DeviceID,
 				Event: ev.Event, Seq: ev.Seq, At: at})
+		case t.node.Type == "timer_finished" && t.capID == ev.CapabilityID && ev.Event == helpers.TimerEventFinished:
+			rt.fire(TriggerInfo{Type: "timer_finished", Index: t.idx, CapabilityID: ev.CapabilityID, DeviceID: ev.DeviceID,
+				Event: ev.Event, Seq: ev.Seq, At: at, Detail: map[string]any{"timer_id": t.node.TimerID}})
 		}
 	}
 }
 
 // onHealth runs on the event loop: it decides from the engine's caches and
-// leaves database work to background goroutines.
+// leaves database work to background goroutines. A trigger with for_seconds
+// waits that long for the problem to stay open (see armHealthFor).
 func (rt *ruleRT) onHealth(h healthInfo, at time.Time) {
 	for _, t := range rt.triggers {
 		if t.node.Type != "health" || !h.matches(t.node) {
 			continue
 		}
-		info := TriggerInfo{Type: "health", Index: t.idx, Kind: h.kind, CapabilityID: h.capID, DeviceID: h.devID,
-			PluginID: h.pluginID, Detail: h.detail, At: at}
-		switch {
-		case platformHealth(t.node):
-			owner, known := rt.e.ownerPeek(rt.a.OwnerUserID)
-			if !known {
-				// Not cached (cleared by a role change or lost events):
-				// decided in the background, never dropped as a miss.
-				rt.fireIfPlatformOwner(info, h)
-				continue
-			}
-			if !owner.readsPlatform() {
-				rt.refuseHealth(t.idx, h, at)
-				continue
-			}
-		case h.capID != "":
-			// Device health of a capability the owner cannot see is
-			// skipped silently (the rule must not learn about it).
-			ok, known := rt.e.viewCached(rt.a.OwnerUserID, h.capID)
-			if !known {
-				rt.fireIfVisible(info)
-				continue
-			}
-			if !ok {
-				continue
-			}
+		if t.node.ForSeconds > 0 {
+			rt.armHealthFor(t, h)
+			continue
 		}
-		rt.fire(info)
+		rt.deliverHealth(t, h, at)
+	}
+}
+
+// deliverHealth hands one health occurrence to the rule if its owner may
+// have it: platform problems only for administrators, device problems only
+// for capabilities the owner can see.
+func (rt *ruleRT) deliverHealth(t compiledTrigger, h healthInfo, at time.Time) {
+	info := TriggerInfo{Type: "health", Index: t.idx, Kind: h.kind, CapabilityID: h.capID, DeviceID: h.devID,
+		PluginID: h.pluginID, Detail: h.detail, At: at}
+	switch {
+	case platformHealth(t.node):
+		owner, known := rt.e.ownerPeek(rt.a.OwnerUserID)
+		if !known {
+			// Not cached (cleared by a role change or lost events):
+			// decided in the background, never dropped as a miss.
+			rt.fireIfPlatformOwner(info, h)
+			return
+		}
+		if !owner.readsPlatform() {
+			rt.refuseHealth(t.idx, h, at)
+			return
+		}
+	case h.capID != "":
+		// Device health of a capability the owner cannot see is
+		// skipped silently (the rule must not learn about it).
+		ok, known := rt.e.viewCached(rt.a.OwnerUserID, h.capID)
+		if !known {
+			rt.fireIfVisible(info)
+			return
+		}
+		if !ok {
+			return
+		}
+	}
+	rt.fire(info)
+}
+
+// healthKey identifies one occurrence of a problem for one trigger.
+func healthKey(idx int, h healthInfo) string {
+	return strconv.Itoa(idx) + "\x00" + h.kind + "\x00" + h.capID + "\x00" + h.devID + "\x00" + h.pluginID
+}
+
+// armHealthFor starts the for_seconds wait of a health trigger unless one is
+// pending for the same problem; when it expires without the problem having
+// been resolved, the occurrence is delivered.
+func (rt *ruleRT) armHealthFor(t compiledTrigger, h healthInfo) {
+	key := healthKey(t.idx, h)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.closed || rt.healthFor[key] != nil {
+		return
+	}
+	ft := &forTimer{}
+	d := time.Duration(t.node.ForSeconds) * time.Second
+	ft.t = rt.e.deps.Clock.AfterFunc(d, func() {
+		rt.mu.Lock()
+		if rt.closed || rt.healthFor[key] != ft {
+			rt.mu.Unlock()
+			return
+		}
+		delete(rt.healthFor, key)
+		rt.mu.Unlock()
+		rt.deliverHealth(t, h, rt.e.deps.Clock.Now())
+	})
+	if rt.healthFor == nil {
+		rt.healthFor = map[string]*forTimer{}
+	}
+	rt.healthFor[key] = ft
+}
+
+// onHealthResolved cancels the for_seconds waits of the problem that was
+// resolved.
+func (rt *ruleRT) onHealthResolved(h healthInfo) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	for _, t := range rt.triggers {
+		if t.node.Type != "health" || t.node.ForSeconds <= 0 || !h.matches(t.node) {
+			continue
+		}
+		key := healthKey(t.idx, h)
+		if ft := rt.healthFor[key]; ft != nil {
+			ft.t.Stop()
+			delete(rt.healthFor, key)
+		}
 	}
 }
 
@@ -210,7 +287,7 @@ func (rt *ruleRT) refuseHealth(idx int, h healthInfo, at time.Time) {
 	e.refusedMu.Unlock()
 	fin := at
 	tr := Trace{ID: ids.New(), AutomationID: rt.a.ID, StartedAt: at, FinishedAt: &fin,
-		Trigger: mustJSON(TriggerInfo{Type: "health", Index: idx, Kind: h.kind, At: at}),
+		Trigger: mustJSON(TriggerInfo{Type: "health", Index: idx, ID: rt.triggerID(idx), Kind: h.kind, At: at}),
 		Steps:   mustJSON([]Step{{Path: "trigger", Type: "health", Result: StepRefused, Reason: ReasonOwnerNotAdmin, At: at}}),
 		Result:  ResultRefused, Error: ReasonOwnerNotAdmin}
 	e.bg.Add(1)
@@ -265,6 +342,9 @@ func (rt *ruleRT) armFor(ctx context.Context, t compiledTrigger, info TriggerInf
 // forHolds reports whether the state reached by a state trigger still
 // holds: its to/op, or (without them) the value reached at the edge.
 func forHolds(n Node, cur devices.CapState, edgeValue any) bool {
+	if n.Type == "availability" {
+		return string(cur.Availability) == n.To
+	}
 	cv, ok := capValue(cur, n.Key)
 	if !ok {
 		return false
@@ -352,6 +432,17 @@ func healthOf(p any) (healthInfo, bool) {
 		return healthInfo{kind: v.Problem, capID: v.CapabilityID, devID: v.DeviceID, detail: d}, true
 	}
 	return healthInfo{}, false
+}
+
+// healthResolvedOf reads a resolved problem (a ProblemEvent with Opened
+// false), the end of what a health trigger with for_seconds waits for.
+func healthResolvedOf(p any) (healthInfo, bool) {
+	v, ok := p.(health.ProblemEvent)
+	if !ok || v.Opened || v.Problem.Kind == health.KindMassOutage {
+		return healthInfo{}, false
+	}
+	pr := v.Problem
+	return healthInfo{kind: pr.Kind, capID: pr.CapabilityID, devID: pr.DeviceID, pluginID: pr.PluginID}, true
 }
 
 // Values of states.

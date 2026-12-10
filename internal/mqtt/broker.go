@@ -174,7 +174,9 @@ func (b *Broker) Start(ctx context.Context) (err error) {
 	caps.MaximumClients = maxClients
 	caps.MaximumPacketSize = maxPacketSize
 	caps.MaximumSessionExpiryInterval = maxSessionExpiry
-	srv := mochi.New(&mochi.Options{Capabilities: caps, Logger: b.log})
+	// The inline client lets the core publish itself (Publish), outside the
+	// accounts' ACLs; it takes no connection and has no subscription.
+	srv := mochi.New(&mochi.Options{Capabilities: caps, Logger: b.log, InlineClient: true})
 	if err := srv.AddHook(&authHook{b: b}, nil); err != nil {
 		return err
 	}

@@ -346,6 +346,9 @@ func TestServiceCalls(t *testing.T) {
 	if len(got) == 0 {
 		t.Fatal("no actions")
 	}
+	if !strings.Contains(string(a.Definition), `{"type":"brightness_step","capability_id":"cap:light.flur","step":10}`) {
+		t.Errorf("no relative brightness action in %s", a.Definition)
+	}
 	for _, w := range []string{
 		`light.flur set_color_temp {"kelvin":2700}`, `light.flur set_brightness {"value":50}`,
 		`switch.steckdose_tv turn_off `, `climate.wohnzimmer set_mode {"mode":"heat"}`,
@@ -361,7 +364,7 @@ func TestServiceCalls(t *testing.T) {
 	for _, g := range gaps {
 		gapCodes = append(gapCodes, g.Code+"@"+g.Path)
 	}
-	for _, w := range []string{"ignored_data@actions[1].data.brightness_step_pct", "target_scope@actions[3].target.area_id",
+	for _, w := range []string{"target_scope@actions[3].target.area_id",
 		"unsupported_service@actions[3]", "invalid_value@actions[7]", "unknown_entity@actions[11]",
 		"unsupported_service@actions[12]", "unsupported_service@actions[13]"} {
 		if !slices.Contains(gapCodes, w) {

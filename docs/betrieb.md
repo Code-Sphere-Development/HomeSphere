@@ -1218,6 +1218,113 @@ Wichtig für den Betrieb:
   Dateisystem, kein Netz, bei jedem Lauf eine frische Laufzeit.
 - Änderungen von Administratoren stehen im Protokoll (`automation.*`, `mode.*`, `person.*`, `notify.*`).
 
+### Bausteine für den Umzug aus Home Assistant
+
+Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert gültig.
+
+- **Auslöser-Kennung und Bedingung „Auslöser“:** Jeder Auslöser einer Ereignisregel kann eine frei gewählte Kennung
+  tragen (Editor: „Erweitert“ am Auslöser; höchstens 64 Zeichen, je Regel eindeutig). Die Bedingung „Auslöser“
+  (`{"type":"trigger","ids":["oben","unten"]}`) ist wahr, wenn einer der genannten Auslöser den Lauf gestartet hat; sie
+  nennt nur Kennungen, die die Regel selbst vergibt (sonst `unknown_ref`), gilt nur in Ereignisregeln und lässt sich auch
+  in „Wenn / sonst“, „Fallunterscheidung“ und „Warten auf“ benutzen. Ein Auslöser ohne Kennung trifft nie zu. Skripte
+  lesen die Kennung als `ctx.trigger.id`; das Ablaufprotokoll und der Probelauf (Auslöser per Index oder `id`) tragen
+  sie ebenfalls. Beispiel:
+  `{"triggers":[{"type":"event","capability_id":"…","events":["press"],"id":"taste"},{"type":"time","at":"07:00","id":"morgens"}],"conditions":[{"type":"trigger","ids":["taste"]}]}`.
+
+- **Automationen ein- und ausschalten:** Die Aktion „Automation ein-/ausschalten“
+  (`{"type":"automation","automation_ids":["…"],"enabled":false}` oder `"toggle":true`) schaltet andere Regeln wie der
+  Schalter in der Liste; die Bedingung „Automation ist an“ (`{"type":"automation_active","automation_ids":["…"],"enabled":true}`,
+  `enabled` fehlt = an) fragt den Schalter ab (eine pausierte Regel zählt nach ihrem Schalter). Beides gibt es nur für
+  Regeln von **Administratoren** (wie das Bearbeiten von Regeln): beim Speichern `owner_not_admin`, zur Laufzeit lehnt der
+  Lauf ab, wenn der Besitzer inzwischen kein aktiver Administrator mehr ist. Jede Änderung steht im Protokoll
+  (`automation.enable` / `automation.disable`, Akteur „Automation <Name>“, Detail `by_automation`); Schalten auf den
+  schon bestehenden Zustand ändert nichts. Ausschalten bricht laufende Läufe der Zielregel ab. **Schutz gegen Schleifen:**
+  eine Regel schaltet sich nie selbst (beim Speichern `invalid_value`, zur Laufzeit abgelehnt mit Grund `self`), und eine
+  Regel, die Automationen mehr als 10-mal in 10 Minuten schalten, wird bis zum Ablauf des Fensters abgelehnt (Grund
+  `rate_limited`). Wird die Zielregel gelöscht, endet der Lauf mit `missing` (Gesundheitsproblem
+  `automation_broken_reference`). Eine Zustandsregel wertet „Automation ist an“ nur aus, wenn sich sonst etwas ändert.
+
+- **Platzhalter in Benachrichtigungen** (Titel und Text der Aktion „Benachrichtigen“, ohne Skript): `{device}` (Gerät des
+  Auslösers), `{capability}` (Fähigkeit), `{area}` (Raum des Geräts), `{value}` (gemeldeter Wert mit Einheit, in der
+  Sprache der Instanz: „21,5 °C“, „offen“; bei einem Gesundheitsproblem der aktuelle Wert, bei einer Taste der
+  Ereignisname), `{time}` (HH:MM) und `{date}` (de 24.12.2026, en 2026-12-24) des Auslösers in der Zeitzone der Instanz,
+  `{trigger_id}` sowie `{state:<Fähigkeits-ID>}` für den Wert einer beliebigen anderen Fähigkeit. Es gilt eine feste
+  Liste; alles andere in geschweiften Klammern bleibt unverändert, und ein Platzhalter, der nichts liefert, wird zu „?“.
+  **Sicherheit:** Es wird in einem Durchgang ersetzt, ein eingesetzter Wert (etwa ein Gerätename oder ein gemeldeter
+  Text) wird nie noch einmal als Platzhalter gelesen und von Steuerzeichen befreit und auf 200 Zeichen gekürzt. Jeder
+  Platzhalter, der etwas über ein Gerät zeigt, macht die Meldung zu einer Meldung über diese Fähigkeit: Sie geht nur an
+  Empfänger, die sie sehen dürfen. `{state:<ID>}` liest mit den Rechten des **Besitzers der Regel** und zeigt „?“, wo der
+  Besitzer die Fähigkeit nicht sehen darf (sie wird dann auch nicht als Bezug aufgenommen); die ID muss beim Speichern
+  existieren (`unknown_ref`). Die Platzhalter gelten auch für `ctx.notify` in Skripten. Im Editor stehen sie als Liste
+  unter dem Text („Platzhalter“) und lassen sich einfügen.
+
+- **Zahlen-Helfer** (Verwaltung → Helfer → Zahlen; wie `input_number`): Name, Minimum, Maximum, Schrittweite (Standard 1),
+  Einheit und ein Wert, der einen Neustart übersteht. Eine Zahl ist ein virtuelles Gerät mit einer Fähigkeit vom Typ
+  `number` (Befehl `set_value`); wer sie setzen darf, regeln die normalen Rechte. Werte außerhalb von Min und Max lehnt
+  der Befehl ab, andere werden auf die Schrittweite gerundet; ändert man die Grenzen, rückt der Wert in den neuen Bereich.
+  In Automationen setzt man sie mit der Aktion „Gerät steuern“ (`set_value`) und vergleicht sie mit einer Bedingung oder
+  einem Auslöser „Gerätezustand“ (`op`: `gt`, `lt`, …). Die Tabelle ist nach Name sortiert (änderbar).
+- **Timer-Helfer** (Verwaltung → Helfer → Timer; wie `timer`): Name und Dauer (1 s bis 7 Tage). Zustände `idle` (bereit),
+  `active` (läuft bis `finishes_at`), `paused` (Restzeit bleibt). Als Gerät: eine Auswahl „Zustand“ (`select_option` mit
+  `active` = starten/fortsetzen, `paused`, `idle` = abbrechen; gemeldet werden außerdem `remaining`, `duration`,
+  `finishes_at`) und ein Ereignis „abgelaufen“ (`finished`). **Aktion „Timer steuern“**
+  (`{"type":"timer","timer_id":"…","action":"start|pause|cancel|finish","seconds":90}`, `seconds` nur bei `start`, 0/leer =
+  Dauer des Timers): Starten auf einem aktiven Timer startet neu, auf einem pausierten setzt es mit der Restzeit fort (außer
+  mit `seconds`); „Abbrechen“ endet ohne Ablauf-Ereignis, „Beenden“ löst es sofort aus. Der Besitzer der Regel braucht auf
+  dem Timer **Steuern** (sonst `no_right`); die Aktion steht im Protokoll (`timer.<aktion>`, Akteur „Automation <Name>“).
+  **Auslöser „Timer läuft ab“** (`{"type":"timer_finished","timer_id":"…"}`; kein „Warten auf“) und **Bedingung
+  „Timer-Zustand“** (`{"type":"timer","timer_id":"…","to":"active"}`). **Neustart:** das Ende steht in der Datenbank; ein
+  laufender Timer läuft weiter, ein pausierter behält die Restzeit, und einer, der bei ausgeschaltetem Kern ablief, meldet
+  genau einmal „abgelaufen“. Beides geschieht erst, wenn die Automationen nach dem Start laufen (`ResumeTimers`): der Start
+  des Kerns plant keine Timer ein und meldet nichts, auch kein Ende kurz nach dem Start geht verloren. Der Ereignisname
+  des Geräts („… abgelaufen“ / „… finished“) folgt der Sprache der Instanz. In der Helfer-Tabelle zählt die Restzeit live herunter. Löschen eines laufenden Timers endet ihn ohne Ereignis.
+  Die Migration `0068_helper_numbers_timers.sql` legt nur zwei neue Tabellen an; vorhandene Daten bleiben unberührt.
+- **Dauer an Erreichbarkeit und Gesundheit:** Die Auslöser „Erreichbarkeit“ (`availability`) und „Gesundheitsproblem“
+  (`health`) haben ein optionales `for_seconds`: sie feuern erst, wenn das Gerät so lange nicht (bzw. wieder) erreichbar
+  bleibt oder das Problem so lange offen bleibt (zum Beispiel „Wasserleck-Sensor 30 Minuten offline“). Wird der Zustand
+  vorher beendet (Gerät kommt zurück, Problem gelöst), entfällt der Lauf. Nicht verfügbar für `mass_outage` und
+  `command_unconfirmed` (sie werden nie „gelöst“); „Warten auf“ kennt keine Dauer. Nach einem Neustart des Kerns laufen
+  wartende Zeiten nicht weiter (wie bei „Gerätezustand“ mit Dauer).
+
+- **Relative Helligkeit und Räume als Ziel:** Die Aktion „Helligkeit ändern (relativ)“
+  (`{"type":"brightness_step","capability_id":"…","step":-20}`, `step` ganzzahlig von −100 bis 100, nicht 0) rechnet
+  vom **aktuellen** Wert jedes Lichts: ein ausgeschaltetes zählt als 0 %;
+  das Ergebnis wird auf 0 bis 100 begrenzt, 0 schaltet das Licht aus (`turn_off`), alles darüber wird als
+  `set_brightness` gesendet; ein Licht, dessen Fähigkeit `dimmable: false` angibt, wird übersprungen (Grund `not_dimmable`, auch
+  ausgeschaltet); ein eingeschaltetes ohne gemeldete Helligkeit zählt als 100 %, ein Licht ganz ohne Meldung als nicht erreichbar
+  (die Validierung lässt nur Lichter und Lichtgruppen zu, keine Steckdosen); ändert sich nichts (schon ganz hell oder aus), wird nichts gesendet (Schritt „übersprungen:
+  schon richtig“). Ziel ist ein Licht, eine **Lichtgruppe** (jedes Mitglied geht von seiner eigenen Helligkeit aus) oder mit
+  `"area_id":"…"` **alle Lichter eines Raums**. Mit `area_id` statt `capability_id` kann auch die Aktion „Gerät steuern“
+  alle Lichter eines Raums schalten (`turn_on`, `turn_off`, `toggle`, `set_brightness`, `set_color_temp`, `set_color`);
+  Zielregeln einer Zustandsregel bleiben eine einzelne Fähigkeit. Räume zählen nur die Lichter selbst (keine Gruppen, keine
+  Steckdosen, deaktivierte Geräte nicht). Jedes Licht geht den normalen Befehlsweg: Rechte des Besitzers, erneute
+  Sicherheits- und PIN-Prüfung, Handbefehl-Sperre, Hin-und-her-Erkennung und Protokoll (Schritte `actions[n].targets[i]`).
+  Lichter, die der Besitzer nicht sehen darf, werden übergangen, ohne dass das Protokoll sie nennt; solche, die er nur sehen
+  darf, erscheinen als „übersprungen“; findet sich gar kein Licht, ist der Schritt „übersprungen: kein Licht, das der
+  Besitzer steuern darf“ (`no_target`) und die Regel läuft weiter. Ein **nicht erreichbares** Licht eines Raums oder einer
+  Gruppe wird mit Hinweis (`unavailable`/`unknown`) übersprungen, die übrigen werden geschaltet; nur ein einzeln genanntes,
+  nicht erreichbares Licht lässt den Schritt scheitern. Der Geräte-Befehlssatz (Plugins, SDK-Vertrag) bleibt
+  unverändert: der Kern rechnet vor dem Senden auf `set_brightness` um.
+
+- **MQTT-Nachricht senden** (Aktion `mqtt_publish`; der Kern hat den MQTT-Broker eingebaut, Verwaltung → MQTT):
+  `{"type":"mqtt_publish","topic":"magicmirror/licht","payload":"{device}: {value}","retain":true,"qos":1,"format":"text"}`.
+  Nur für Regeln von **Administratoren** (beim Speichern `owner_not_admin`, bei jedem Lauf geprüft) **mit der Freigabe
+  „Darf sicherheitsrelevante Geräte steuern“** (`allow_security`; sonst `security_not_allowed`, zur Laufzeit abgelehnt).
+  Warum: Die Nachricht geht als der Kern selbst in den Broker, also **an den Zugriffsregeln der MQTT-Konten vorbei**, und eine
+  MQTT-Nachricht kann Geräte steuern, die über die Befehlswege hinter PIN-Schutz oder Sicherheitsfreigabe liegen (etwa
+  `zigbee2mqtt/<Gerät>/set` oder `…/bridge/request/…`). **Gesperrt** sind deshalb alle Topics **auf oder unter den
+  `mqtt_topics`-Präfixen der Plugins** (auch deaktivierter; maßgeblich ist, was das Plugin tatsächlich nutzt, also `mqtt_topics` und ein per Konfiguration geändertes `base_topic`, auch bei gestopptem Plugin) und unter denen des Kerns (`smarthome`, `homesphere`); das wird
+  beim Speichern (`invalid_value`) und bei jedem Lauf geprüft (Schritt abgelehnt mit Grund `reserved_topic`), denn Plugins
+  können nach dem Speichern dazukommen. **Erlaubt** bleibt alles andere, etwa Topics eigener Geräte oder Anzeigen
+  (`magicmirror/…`); **Nicht gesperrt** sind Topics, die externe Broker-Konten nutzen (etwa Home Assistant als „Variante B“ mit `homeassistant/…`): der Kern kennt sie nicht, hier sind Administrator und `allow_security` die einzige Schranke. wer ein Plugin-Gerät steuern will, nimmt die Aktion „Gerät steuern“ mit ihren Prüfungen. Das Topic
+  ist wörtlich (Platzhalter gelten nur im Inhalt): konkret, ohne `#` und `+`, nicht mit `$` beginnend, höchstens 512 Bytes.
+  Der Inhalt darf die Platzhalter der Benachrichtigungen enthalten (siehe oben), höchstens 64 KiB; `retain` speichert die
+  Nachricht im Broker (ein leerer Inhalt mit `retain` löscht sie), `qos` ist 0, 1 oder 2 (Standard 0). **`format: "json"`**:
+  der Inhalt muss gültiges JSON sein und jeder Platzhalter innerhalb eines Strings stehen; eingesetzte Werte werden für JSON
+  maskiert, ein Gerätename mit `"` kann das Dokument also nicht aufbrechen oder Felder einschleusen (beim Speichern geprüft:
+  `invalid_value`). Läuft der Broker nicht (abgeschaltet oder nicht gestartet), endet der Schritt mit „nicht verfügbar“. Das
+  Protokoll des Laufs nennt Topic und Inhalt, das Audit-Log nur Topic und Größe (`mqtt.publish`, Akteur „Automation <Name>“).
+
 ### Standard-Regeln
 
 Beim Start legt der Kern fünf Regeln an: Wasserleck, verstummte Geräte, schwache Batterien, Massenausfall und offene
@@ -1463,6 +1570,31 @@ nichts verändert, und HA-Automationen laufen dort weiter.
   Befehle dafür fallen als Lücke weg.
 - Ein HA-„Helfer“ ohne Aktionen (ein Schalter, den andere Automationen setzen) lässt sich besser als Modus anlegen
   (Verwaltung → Helfer).
+- **Auslöser-IDs:** Die `id:` eines HA-Auslösers wird zur Kennung des Auslösers; teilen sich mehrere Auslöser eine ID (in HA
+  erlaubt), bekommen die weiteren ein Suffix (`aus`, `aus-2`), und `condition: trigger` nennt alle. Eine ID, die kein
+  übernommener Auslöser trägt (der Auslöser fiel weg), kann nie zutreffen und wird aus der Liste gestrichen (Hinweis
+  `unknown_trigger_id`); bleibt keine übrig, gilt die Bedingung als unvollständig (Lücke, nie gelockert). `choose`-Zweige,
+  die nur auf `condition: trigger` prüfen, sind damit übernehmbar. IDs in `wait_for_trigger` entfallen.
+- **Automationen schalten:** `automation.turn_on`, `turn_off` und `toggle` auf Automationen (`automation.*`) werden zur
+  Aktion „Automation ein-/ausschalten“, `condition: state` auf `automation.*` (`on`/`off`, ohne Attribut und Dauer) zur
+  Bedingung „Automation ist an“. Das geht nur für HA-Automationen, die **schon übernommen** wurden (erst die Ziele
+  übernehmen, dann die Regel, die sie schaltet); sonst eine Lücke `unknown_entity`. `turn_off` mit `stop_actions: false`,
+  `automation.trigger` und andere Daten fallen als Lücke weg. Der Besitzer der importierten Regel (der Importierende)
+  ist Administrator.
+- **Relative Helligkeit:** `light.turn_on` mit `brightness_step_pct` (oder `brightness_step`, 0 bis 255, auf Prozent
+  umgerechnet) wird zur Aktion „Helligkeit ändern (relativ)“; Werte außerhalb von −100 bis 100, 0, die Kombination mit
+  `brightness_pct` und Vorlagen fallen als Lücke weg. Ziele per `area_id` (Raum) bleiben eine Lücke (`target_scope`): HA-Räume
+  lassen sich nicht automatisch HomeSphere-Räumen zuordnen, die Aktion legt man von Hand an.
+- **MQTT:** `mqtt.publish` ist eine Lücke (`security_relevant`): die Aktion braucht `allow_security`, das ein Import keiner Regel
+  gibt. Der Administrator legt sie von Hand an.
+- **Selbstbezug:** schaltet oder fragt eine Automation sich selbst, entfällt der Teil mit der Lücke `self_reference` (eine Regel
+  schaltet sich nie selbst); bei einer Bedingung ist die Regel dann nicht übernehmbar.
+- **Standard-ID:** Ein Auslöser ohne `id:` hat in HA seinen Listenindex als ID; `condition: trigger` mit `"0"`, `"1"` … wird
+  richtig zugeordnet (der Auslöser bekommt dann die Kennung `0`, `1` …).
+- **Zahlen und Dauer:** `input_number.set_value` wird zu `set_value` auf der Zahl, wenn die Brücke die Entität als Gerät
+  kennt; `state … to: unavailable` mit `for` wird zum Auslöser „Erreichbarkeit“ mit Dauer (`for_seconds`). `timer.*`-Aufrufe
+  gibt es als Lücke (`unsupported_service`): Timer-Helfer lassen sich nicht automatisch zuordnen, die Aktion „Timer
+  steuern“ legt man von Hand an.
 
 ## Kalender
 

@@ -9,6 +9,8 @@
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import { listDevices, listUsers, type AdminDevice, type AdminUser } from '$lib/admin/types';
+  import NumberHelpers from './NumberHelpers.svelte';
+  import TimerHelpers from './TimerHelpers.svelte';
 
   interface Mode {
     id: string;
@@ -193,6 +195,9 @@
 {:else}
   <p class="meta">{t('common.loading')}</p>
 {/if}
+
+<NumberHelpers />
+<TimerHelpers />
 
 {#if loaded && unassigned.length > 0}
   <div class="head">

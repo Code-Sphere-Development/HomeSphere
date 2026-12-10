@@ -92,6 +92,12 @@ const PausedFlapping = "flapping"
 type Node struct {
 	Type string `json:"type"`
 
+	// ID (trigger): an optional free name, unique within the rule; the
+	// trigger condition and ctx.trigger.id tell which trigger fired. IDs
+	// (trigger condition): the trigger IDs it accepts.
+	ID  string   `json:"id,omitempty"`
+	IDs []string `json:"ids,omitempty"`
+
 	CapabilityID string `json:"capability_id,omitempty"`
 	DeviceID     string `json:"device_id,omitempty"`
 
@@ -167,6 +173,38 @@ type Node struct {
 	// calendar_event and calendar_active filter on CalendarIDs (empty: all
 	// calendars the owner can view) and Match (case-insensitive substring
 	// of the title).
+	// Timers: the timer action (Action start, pause, cancel or finish; start
+	// may take Seconds as the duration of this run) and the timer_finished
+	// trigger and timer condition (To: idle, active or paused) name a timer
+	// helper by TimerID.
+	TimerID string `json:"timer_id,omitempty"`
+	Action  string `json:"action,omitempty"`
+
+	// Lights: the brightness_step action adds Step percentage points (-100
+	// to 100, not 0) to the brightness of the light or light group
+	// CapabilityID, or with AreaID of every light in a room; a command
+	// action may name AreaID instead of CapabilityID to command all lights
+	// of a room.
+	AreaID string `json:"area_id,omitempty"`
+	Step   int    `json:"step,omitempty"`
+
+	// mqtt_publish: Payload is published to Topic (a concrete topic) as the
+	// core, retained if Retain, with QoS 0 to 2; Format json makes the
+	// placeholders' values safe inside JSON strings (default: text).
+	Topic   string `json:"topic,omitempty"`
+	Payload string `json:"payload,omitempty"`
+	Retain  bool   `json:"retain,omitempty"`
+	QoS     int    `json:"qos,omitempty"`
+	Format  string `json:"format,omitempty"`
+
+	// Switching rules: the automation action sets (Enabled) or flips
+	// (Toggle) the enabled state of the rules AutomationIDs; the
+	// automation_active condition holds while all of them have the state
+	// Enabled (absent: on).
+	AutomationIDs []string `json:"automation_ids,omitempty"`
+	Enabled       *bool    `json:"enabled,omitempty"`
+	Toggle        bool     `json:"toggle,omitempty"`
+
 	Edge        string   `json:"edge,omitempty"`
 	OffsetMin   int      `json:"offset_min,omitempty"`
 	CalendarIDs []string `json:"calendar_ids,omitempty"`
@@ -256,4 +294,12 @@ const (
 const (
 	MaxDepth = 10
 	MaxNodes = 100
+	// MaxTriggerIDLen is the longest trigger ID, in characters.
+	MaxTriggerIDLen = 64
+	// MaxTriggerIDs bounds the IDs of a trigger condition.
+	MaxTriggerIDs = 50
+	// MaxAutomationIDs bounds the rules one automation node names.
+	MaxAutomationIDs = 50
+	// MaxBrightnessStep bounds the Step of a brightness_step action.
+	MaxBrightnessStep = 100
 )

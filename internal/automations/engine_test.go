@@ -109,6 +109,7 @@ type simDispatcher struct {
 	reg   *devices.Registry
 	clock *engineClock
 	calls []string // "ext:command"
+	sent  []string // "ext:command" with the arguments, e.g. "k1:set_brightness map[value:75]"
 	// hang, if set, makes Dispatch signal entered and block until ctx ends.
 	hang    bool
 	entered chan struct{}
@@ -117,6 +118,7 @@ type simDispatcher struct {
 func (d *simDispatcher) Dispatch(ctx context.Context, pluginID, ext string, cmd devices.Command) error {
 	d.mu.Lock()
 	d.calls = append(d.calls, ext+":"+cmd.Name)
+	d.sent = append(d.sent, ext+":"+cmd.Name+" "+fmt.Sprint(cmd.Args))
 	hang, entered := d.hang, d.entered
 	d.mu.Unlock()
 	if hang {
@@ -134,6 +136,15 @@ func (d *simDispatcher) Dispatch(ctx context.Context, pluginID, ext string, cmd 
 		return nil
 	}
 	return d.reg.ApplyStateFromPlugin(ctx, pluginID, ext, devices.AvailAvailable, "", json.RawMessage(rep), d.clock.Now())
+}
+
+// takenWithArgs is taken with the arguments of each command.
+func (d *simDispatcher) takenWithArgs() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := d.sent
+	d.sent, d.calls = nil, nil
+	return out
 }
 
 func (d *simDispatcher) taken() []string {
@@ -179,6 +190,7 @@ type engineFixture struct {
 	clock  *engineClock
 	sim    *simDispatcher
 	notes  *fakeNotifier
+	mqtt   *fakeMQTT
 	audit  *audit.Log
 	owner  policy.Actor
 	caps   map[string]string // ext -> capability ID
@@ -216,7 +228,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 	devices.RegisterSettings(st)
 	clock := &engineClock{now: time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)}
 	f := &engineFixture{db: db, bus: bus, ident: ident, pst: pst, reg: reg, clock: clock,
-		sim: &simDispatcher{reg: reg, clock: clock}, notes: &fakeNotifier{}, audit: audit.New(db),
+		sim: &simDispatcher{reg: reg, clock: clock}, notes: &fakeNotifier{}, mqtt: &fakeMQTT{}, audit: audit.New(db),
 		caps: map[string]string{}, barriers: map[int]chan struct{}{}}
 	f.help = helpers.New(db, reg, bus)
 	reg.ConfigureCommands(devices.CommandConfig{
@@ -274,7 +286,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 func (f *engineFixture) startEngine(t *testing.T) {
 	t.Helper()
 	eng := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
-		Users: policy.NewIdentityLookup(f.ident), Notifier: f.notes, Clock: f.clock, Location: time.UTC})
+		Users: policy.NewIdentityLookup(f.ident), Notifier: f.notes, Clock: f.clock, Location: time.UTC, Audit: f.audit, MQTT: f.mqtt, TopicGuard: f.svc})
 	f.mu.Lock()
 	f.eng = eng
 	f.mu.Unlock()
