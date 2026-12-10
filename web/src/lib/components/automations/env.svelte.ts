@@ -60,6 +60,9 @@ export class EditorEnv {
   ownerIsAdmin = $state(true);
   /** The rule may command security relevant capabilities. */
   allowSecurity = $state(false);
+  /** The rule's kind and, for an event rule, the ids of its triggers (what a trigger condition can name). */
+  ruleKind = $state<'event' | 'state'>('event');
+  triggerIds = $state<string[]>([]);
 
   /** Loads what rules refer to (devices, modes, persons, users, roles); throws on a failed request. */
   /** Which reference lists could be loaded; a list that failed is not used to judge references or owners. */

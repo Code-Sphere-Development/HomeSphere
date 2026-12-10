@@ -102,6 +102,8 @@
     // Unknown (users not loaded): do not block, the core decides.
     env.ownerIsAdmin = owner === me?.id ? !!me?.is_admin : (env.isEnabledAdmin(owner) ?? true);
     env.allowSecurity = draft?.allow_security ?? false;
+    env.ruleKind = draft?.kind ?? 'event';
+    env.triggerIds = draft?.kind === 'event' ? ((draft.definition.triggers ?? []) as { id?: unknown }[]).map((n) => (typeof n.id === 'string' ? n.id : '')).filter(Boolean) : [];
   });
   // A finding the core reported goes away when the draft changes.
   $effect(() => {

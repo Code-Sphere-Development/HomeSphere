@@ -103,8 +103,11 @@ export const COMPARE_OPS = ['eq', 'ne', 'gt', 'lt', 'ge', 'le'] as const;
 export const OP_SYMBOL: Record<string, string> = { eq: '=', ne: '≠', gt: '>', lt: '<', ge: '≥', le: '≤' };
 
 export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability', 'task_due', 'task_completed', 'calendar_event'] as const;
-export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script', 'calendar_active'] as const;
+export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script', 'calendar_active', 'trigger'] as const;
 export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create'] as const;
+/** Limits of trigger ids, as the core checks them. */
+export const TRIGGER_ID_MAX = 64;
+export const TRIGGER_IDS_MAX = 50;
 /** Task triggers: driven by the task lists, never awaited by a wait action. */
 export const TASK_TRIGGER_TYPES = ['task_due', 'task_completed'] as const;
 /** Limits of the calendar trigger and condition, as the core checks them. */
@@ -210,6 +213,8 @@ export function newNode(role: 'trigger' | 'condition' | 'action', type: string):
       return { type, options: [{ condition: { type: 'state' }, actions: [{ type: 'stop' }] }] };
     case 'calendar_event':
       return { type, edge: 'start', offset_min: 0 };
+    case 'trigger':
+      return { type, ids: [] };
     case 'task_create':
       return { type, list_id: '', title: '', due_in_days: 0 };
     default:
@@ -540,6 +545,8 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   const refs = o.refs ?? {};
   const ownerIsAdmin = o.ownerIsAdmin ?? true;
   let nodes = 0;
+  // The ids of the event rule's triggers (null in a state rule, which has none).
+  let triggerIds: Set<string> | null = null;
 
   const name = d.name.trim();
   if (!name) bad('missing_field', 'name');
@@ -680,6 +687,17 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       case 'calendar_active':
         calendarFilter(n, path);
         break;
+      case 'trigger': {
+        const ids = strings(n, 'ids');
+        if (triggerIds === null) bad('invalid_value', path);
+        else if (ids.length === 0) bad('missing_field', `${path}.ids`);
+        else if (ids.length > TRIGGER_IDS_MAX) bad('invalid_value', `${path}.ids`);
+        else
+          ids.forEach((id, i) => {
+            if (!triggerIds!.has(id)) bad('unknown_ref', `${path}.ids[${i}]`);
+          });
+        break;
+      }
       case 'task_due':
       case 'task_completed':
         if (str(n, 'list_id')) taskListRef(str(n, 'list_id'), `${path}.list_id`);
@@ -834,7 +852,14 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
     const acts = list(def, 'actions');
     if (triggers.length === 0) bad('missing_field', 'triggers');
     if (acts.length === 0) bad('missing_field', 'actions');
-    triggers.forEach((n, i) => trigger(n, `triggers[${i}]`, 1));
+    triggerIds = new Set();
+    triggers.forEach((n, i) => {
+      trigger(n, `triggers[${i}]`, 1);
+      const id = str(n, 'id');
+      if (!id) return;
+      if (id !== id.trim() || [...id].some((c) => c.charCodeAt(0) < 0x20 || (c.charCodeAt(0) >= 0x7f && c.charCodeAt(0) <= 0x9f)) || [...id].length > TRIGGER_ID_MAX || triggerIds!.has(id)) bad('invalid_value', `triggers[${i}].id`);
+      else triggerIds!.add(id);
+    });
     list(def, 'conditions').forEach((n, i) => condition(n, `conditions[${i}]`, 1));
     actions(acts, 'actions', 1);
   } else {
@@ -1075,6 +1100,8 @@ export function describeCondition(r: SummaryRefs, n: Node | null | undefined): s
       return sunText(n, false);
     case 'script':
       return t('automations.sum.script_condition');
+    case 'trigger':
+      return t('automations.sum.trigger_is', { ids: strings(n, 'ids').join(', ') || '…' });
     case 'calendar_active': {
       const match = str(n, 'match').trim();
       return t(match ? 'automations.sum.calendar_active_match' : 'automations.sum.calendar_active', { match, calendars: calendarsText(r, n) });
@@ -1183,6 +1210,8 @@ export interface TraceStep {
 export interface TriggerInfo {
   type: string;
   index: number;
+  /** The id the trigger has in the rule (if any). */
+  id?: string;
   capability_id?: string;
   device_id?: string;
   plugin_id?: string;
@@ -1319,6 +1348,7 @@ export function describeTraceTrigger(r: SummaryRefs, tr: TriggerInfo | null): st
 /** The trigger a dry run simulates for trigger n at an index. */
 export function simulatedTrigger(n: Node, index: number): TriggerInfo {
   const info: TriggerInfo = { type: n.type, index };
+  if (typeof n.id === 'string' && n.id) info.id = n.id;
   if (typeof n.capability_id === 'string' && n.capability_id) info.capability_id = n.capability_id;
   if (typeof n.device_id === 'string' && n.device_id) info.device_id = n.device_id;
   if (typeof n.plugin_id === 'string' && n.plugin_id) info.plugin_id = n.plugin_id;

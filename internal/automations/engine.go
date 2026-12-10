@@ -264,7 +264,7 @@ func NewEngine(deps EngineDeps) *Engine {
 // recordSkippedTrigger writes the trace of a sun trigger occurrence that
 // cannot happen (no location, polar day or night).
 func (e *Engine) recordSkippedTrigger(a Automation, idx int, n Node, reason string, at time.Time) {
-	info := TriggerInfo{Type: n.Type, Index: idx, Event: n.Event, At: at}
+	info := TriggerInfo{Type: n.Type, Index: idx, ID: n.ID, Event: n.Event, At: at}
 	steps := []Step{{Path: fmt.Sprintf("triggers[%d]", idx), Type: n.Type, Result: ResultSkipped, Reason: reason, At: at}}
 	e.record(Trace{AutomationID: a.ID, StartedAt: at, FinishedAt: &at, Trigger: mustJSON(info),
 		Steps: mustJSON(steps), Result: ResultSkipped, Error: reason})
@@ -853,9 +853,21 @@ func (e *Engine) DryRunRule(ctx context.Context, a Automation, trig *TriggerInfo
 	var info TriggerInfo
 	if trig != nil {
 		info = *trig
+		// A simulated trigger may name the trigger by its ID (then the
+		// index follows) or by its index (then the ID follows).
+		if info.ID != "" {
+			for i, n := range def.Triggers {
+				if n.ID == info.ID {
+					info.Index = i
+					break
+				}
+			}
+		} else if info.Index >= 0 && info.Index < len(def.Triggers) {
+			info.ID = def.Triggers[info.Index].ID
+		}
 	} else if len(def.Triggers) > 0 {
 		n := def.Triggers[0]
-		info = TriggerInfo{Type: n.Type, CapabilityID: n.CapabilityID, To: n.To, Kind: n.Kind}
+		info = TriggerInfo{Type: n.Type, ID: n.ID, CapabilityID: n.CapabilityID, To: n.To, Kind: n.Kind}
 		if len(n.Events) > 0 {
 			info.Event = n.Events[0]
 		}

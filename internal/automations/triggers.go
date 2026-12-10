@@ -16,8 +16,11 @@ import (
 // TriggerInfo describes what started a run (stored as the trace's
 // trigger). DryRun takes one as the simulated trigger.
 type TriggerInfo struct {
-	Type         string         `json:"type"`
-	Index        int            `json:"index"`
+	Type  string `json:"type"`
+	Index int    `json:"index"`
+	// ID is the ID the trigger has in the rule's definition (empty if it
+	// has none); the engine fills it in from Index.
+	ID           string         `json:"id,omitempty"`
 	CapabilityID string         `json:"capability_id,omitempty"`
 	DeviceID     string         `json:"device_id,omitempty"`
 	PluginID     string         `json:"plugin_id,omitempty"`
@@ -67,7 +70,7 @@ func (rt *ruleRT) onState(ctx context.Context, se devices.StateEvent, prev devic
 			continue
 		}
 		n := t.node
-		info := TriggerInfo{Type: n.Type, Index: t.idx, CapabilityID: se.CapabilityID, DeviceID: se.DeviceID, At: at}
+		info := TriggerInfo{Type: n.Type, Index: t.idx, ID: n.ID, CapabilityID: se.CapabilityID, DeviceID: se.DeviceID, At: at}
 		switch n.Type {
 		case "state":
 			rt.checkFor(t, cur)
@@ -210,7 +213,7 @@ func (rt *ruleRT) refuseHealth(idx int, h healthInfo, at time.Time) {
 	e.refusedMu.Unlock()
 	fin := at
 	tr := Trace{ID: ids.New(), AutomationID: rt.a.ID, StartedAt: at, FinishedAt: &fin,
-		Trigger: mustJSON(TriggerInfo{Type: "health", Index: idx, Kind: h.kind, At: at}),
+		Trigger: mustJSON(TriggerInfo{Type: "health", Index: idx, ID: rt.triggerID(idx), Kind: h.kind, At: at}),
 		Steps:   mustJSON([]Step{{Path: "trigger", Type: "health", Result: StepRefused, Reason: ReasonOwnerNotAdmin, At: at}}),
 		Result:  ResultRefused, Error: ReasonOwnerNotAdmin}
 	e.bg.Add(1)

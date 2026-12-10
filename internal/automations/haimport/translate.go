@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"smarthome/internal/automations"
@@ -100,6 +101,14 @@ type translator struct {
 	skipped bool
 	// gapCapped: the gap list reached maxGaps.
 	gapCapped bool
+
+	// Trigger IDs: while the rule's own triggers are translated
+	// (registering), the HA id of each is mapped to the platform trigger
+	// IDs it became (HA ids need not be unique, platform ones are);
+	// condition: trigger reads the map afterwards.
+	registering bool
+	trigIDs     map[string][]string
+	usedIDs     map[string]bool
 }
 
 func (t *translator) add(g Gap) {
@@ -230,7 +239,9 @@ func Translate(cfg json.RawMessage, r Resolver) (automations.Automation, []Gap) 
 
 	var def automations.EventDefinition
 	def.Version = automations.DefinitionVersion
+	t.registering, t.trigIDs, t.usedIDs = true, map[string][]string{}, map[string]bool{}
 	def.Triggers = t.triggers(trigs, trigKey, 1)
+	t.registering = false
 	def.Conditions, _ = t.conditions(conds, condKey, 1, true)
 	def.Actions = t.actions(acts, actKey, 1)
 	if def.Conditions == nil {
@@ -589,9 +600,55 @@ func (t *translator) triggers(list []any, key string, depth int) []automations.N
 			t.note(path, CodeDisabledNode, "trigger is disabled in HA")
 			continue
 		}
-		out = append(out, t.trigger(m, path, depth)...)
+		nodes := t.trigger(m, path, depth)
+		if t.registering {
+			t.tagTriggers(m, nodes, path)
+		}
+		out = append(out, nodes...)
 	}
 	return out
+}
+
+// triggerHAID reads the id of a HA trigger: a text or a number.
+func triggerHAID(m map[string]any) (string, bool) {
+	switch x := m["id"].(type) {
+	case string:
+		return x, true
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64), true
+	}
+	return "", false
+}
+
+// validTriggerID mirrors the platform's rule for a trigger id.
+func validTriggerID(s string) bool {
+	return s != "" && s == strings.TrimSpace(s) && utf8.RuneCountInString(s) <= automations.MaxTriggerIDLen &&
+		!strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// tagTriggers gives the platform triggers a HA trigger became its id. HA ids
+// are shared freely between triggers; platform ids are unique within a rule,
+// so later ones get a numeric suffix (the trigger condition accepts all of
+// them).
+func (t *translator) tagTriggers(m map[string]any, nodes []automations.Node, path string) {
+	haID, has := triggerHAID(m)
+	if !has || len(nodes) == 0 {
+		return
+	}
+	if !validTriggerID(haID) {
+		t.note(path+".id", CodeBadValue, "trigger id is not usable: "+clip(haID, 80))
+		return
+	}
+	for i := range nodes {
+		id := haID
+		for k := 2; t.usedIDs[id]; k++ {
+			suffix := "-" + strconv.Itoa(k)
+			id = string([]rune(haID)[:min(utf8.RuneCountInString(haID), automations.MaxTriggerIDLen-len(suffix))]) + suffix
+		}
+		t.usedIDs[id] = true
+		nodes[i].ID = id
+		t.trigIDs[haID] = append(t.trigIDs[haID], id)
+	}
 }
 
 func (t *translator) trigger(m map[string]any, path string, depth int) []automations.Node {

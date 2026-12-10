@@ -3030,7 +3030,9 @@
       "offset_min": "Versatz (Minuten)",
       "match": "Titel enthält (optional)",
       "calendar_ids": "Kalender (keine: alle sichtbaren)",
-      "channels": "Kanäle"
+      "channels": "Kanäle",
+      "id": "Kennung",
+      "ids": "Kennungen"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -3069,7 +3071,8 @@
       "or": "Eine davon (oder)",
       "not": "Nicht",
       "script": "Skript",
-      "calendar_active": "Termin läuft"
+      "calendar_active": "Termin läuft",
+      "trigger": "Auslöser"
     },
     "action_types": {
       "command": "Gerät steuern",
@@ -3255,7 +3258,8 @@
       "offset_hours_after": "{n} Stunden nachher",
       "offset_hours_one_after": "1 Stunde nachher",
       "group_one": "eine Empfängergruppe",
-      "groups": "{n} Empfängergruppen"
+      "groups": "{n} Empfängergruppen",
+      "trigger_is": "ausgelöst durch {ids}"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -3566,7 +3570,10 @@
       "telegram": "Telegram",
       "signal": "Signal",
       "alexa": "Alexa"
-    }
+    },
+    "trigger_id_hint": "Optional, frei wählbar und je Regel eindeutig (höchstens 64 Zeichen). Eine Bedingung „Auslöser“ und Skripte (ctx.trigger.id) erkennen daran, welcher Auslöser die Regel gestartet hat.",
+    "trigger_condition_hint": "Wahr, wenn einer der gewählten Auslöser den Lauf gestartet hat.",
+    "trigger_condition_empty": "Noch kein Auslöser hat eine Kennung: Trage sie oben unter „Erweitert“ des Auslösers ein."
   },
   "haimport": {
     "title": "HA-Import",
@@ -3639,7 +3646,8 @@
       "incomplete_condition": "Die Bedingung ist nur teilweise übersetzbar und würde die Regel lockerer machen: {detail}",
       "too_many_entities": "Zu viele Entitäten in einem Feld ({detail}).",
       "too_many_gaps": "Weitere Lücken werden nicht einzeln aufgeführt.",
-      "source_bad_id": "Die ID der Automation in Home Assistant enthält unzulässige Zeichen; ein Import ist nicht möglich."
+      "source_bad_id": "Die ID der Automation in Home Assistant enthält unzulässige Zeichen; ein Import ist nicht möglich.",
+      "unknown_trigger_id": "Die Bedingung „Auslöser“ nennt eine Kennung, die kein übernommener Auslöser trägt (sie kann nie zutreffen): {detail}"
     },
     "dash": {
       "tab": "Dashboards",

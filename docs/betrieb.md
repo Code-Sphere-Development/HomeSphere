@@ -1218,6 +1218,19 @@ Wichtig für den Betrieb:
   Dateisystem, kein Netz, bei jedem Lauf eine frische Laufzeit.
 - Änderungen von Administratoren stehen im Protokoll (`automation.*`, `mode.*`, `person.*`, `notify.*`).
 
+### Bausteine für den Umzug aus Home Assistant
+
+Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert gültig.
+
+- **Auslöser-Kennung und Bedingung „Auslöser“:** Jeder Auslöser einer Ereignisregel kann eine frei gewählte Kennung
+  tragen (Editor: „Erweitert“ am Auslöser; höchstens 64 Zeichen, je Regel eindeutig). Die Bedingung „Auslöser“
+  (`{"type":"trigger","ids":["oben","unten"]}`) ist wahr, wenn einer der genannten Auslöser den Lauf gestartet hat; sie
+  nennt nur Kennungen, die die Regel selbst vergibt (sonst `unknown_ref`), gilt nur in Ereignisregeln und lässt sich auch
+  in „Wenn / sonst“, „Fallunterscheidung“ und „Warten auf“ benutzen. Ein Auslöser ohne Kennung trifft nie zu. Skripte
+  lesen die Kennung als `ctx.trigger.id`; das Ablaufprotokoll und der Probelauf (Auslöser per Index oder `id`) tragen
+  sie ebenfalls. Beispiel:
+  `{"triggers":[{"type":"event","capability_id":"…","events":["press"],"id":"taste"},{"type":"time","at":"07:00","id":"morgens"}],"conditions":[{"type":"trigger","ids":["taste"]}]}`.
+
 ### Standard-Regeln
 
 Beim Start legt der Kern fünf Regeln an: Wasserleck, verstummte Geräte, schwache Batterien, Massenausfall und offene
@@ -1463,6 +1476,11 @@ nichts verändert, und HA-Automationen laufen dort weiter.
   Befehle dafür fallen als Lücke weg.
 - Ein HA-„Helfer“ ohne Aktionen (ein Schalter, den andere Automationen setzen) lässt sich besser als Modus anlegen
   (Verwaltung → Helfer).
+- **Auslöser-IDs:** Die `id:` eines HA-Auslösers wird zur Kennung des Auslösers; teilen sich mehrere Auslöser eine ID (in HA
+  erlaubt), bekommen die weiteren ein Suffix (`aus`, `aus-2`), und `condition: trigger` nennt alle. Eine ID, die kein
+  übernommener Auslöser trägt (der Auslöser fiel weg), kann nie zutreffen und wird aus der Liste gestrichen (Hinweis
+  `unknown_trigger_id`); bleibt keine übrig, gilt die Bedingung als unvollständig (Lücke, nie gelockert). `choose`-Zweige,
+  die nur auf `condition: trigger` prüfen, sind damit übernehmbar. IDs in `wait_for_trigger` entfallen.
 
 ## Kalender
 

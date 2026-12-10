@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"smarthome/internal/devices"
@@ -81,7 +82,8 @@ var (
 		"mode": true, "presence": true, "health": true, "availability": true,
 		"task_due": true, "task_completed": true, "calendar_event": true}
 	conditionTypes = map[string]bool{"state": true, "mode": true, "presence": true, "time_window": true,
-		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true, "calendar_active": true}
+		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true, "calendar_active": true,
+		"trigger": true}
 	actionTypes = map[string]bool{"command": true, "set_mode": true, "notify": true, "delay": true, "wait": true,
 		"if": true, "choose": true, "script": true, "stop": true, "task_create": true}
 	compareOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true, "ge": true, "le": true}
@@ -117,6 +119,9 @@ type validator struct {
 	nodes  int
 	caps   map[string]capLookup
 	exists map[string]bool // "kind:id" -> exists
+	// triggerIDs are the IDs of the event rule's triggers (nil in a state
+	// rule, which has no triggers).
+	triggerIDs map[string]bool
 }
 
 func fail(code, path, format string, args ...any) *Error {
@@ -236,8 +241,10 @@ func (v *validator) eventDefinition() error {
 	if len(d.Actions) == 0 {
 		return fail(CodeMissingField, "actions", "at least one action is required")
 	}
+	v.triggerIDs = map[string]bool{}
 	for i := range d.Triggers {
 		v.trigger(&d.Triggers[i], fmt.Sprintf("triggers[%d]", i), 1)
+		v.triggerID(&d.Triggers[i], fmt.Sprintf("triggers[%d].id", i))
 	}
 	for i := range d.Conditions {
 		v.condition(&d.Conditions[i], fmt.Sprintf("conditions[%d]", i), 1)
@@ -438,6 +445,45 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 		v.weekdayList(n.Weekdays, path)
 	case "script":
 		v.script(n, path)
+	case "trigger":
+		v.triggerCondition(n, path)
+	}
+}
+
+// triggerID checks the optional ID of a trigger of the rule: a short
+// readable text, unique within the rule.
+func (v *validator) triggerID(n *Node, path string) {
+	if n.ID == "" {
+		return
+	}
+	switch {
+	case n.ID != strings.TrimSpace(n.ID) || strings.ContainsFunc(n.ID, unicode.IsControl):
+		v.bad(CodeInvalidValue, path, "a trigger id has no leading or trailing blanks and no control characters")
+	case utf8.RuneCountInString(n.ID) > MaxTriggerIDLen:
+		v.bad(CodeInvalidValue, path, "a trigger id is at most %d characters long", MaxTriggerIDLen)
+	case v.triggerIDs[n.ID]:
+		v.bad(CodeInvalidValue, path, "trigger id %q is used twice; ids are unique within a rule", n.ID)
+	default:
+		v.triggerIDs[n.ID] = true
+	}
+}
+
+// triggerCondition checks a trigger condition: only event rules have
+// triggers, and every ID must belong to one of them.
+func (v *validator) triggerCondition(n *Node, path string) {
+	switch {
+	case v.triggerIDs == nil:
+		v.bad(CodeInvalidValue, path, "the trigger condition needs an event rule; a state rule has no triggers")
+	case len(n.IDs) == 0:
+		v.bad(CodeMissingField, path+".ids", "at least one trigger id is required")
+	case len(n.IDs) > MaxTriggerIDs:
+		v.bad(CodeInvalidValue, path+".ids", "at most %d trigger ids", MaxTriggerIDs)
+	default:
+		for i, id := range n.IDs {
+			if !v.triggerIDs[id] {
+				v.bad(CodeUnknownRef, fmt.Sprintf("%s.ids[%d]", path, i), "no trigger of the rule has the id %q", id)
+			}
+		}
 	}
 }
 

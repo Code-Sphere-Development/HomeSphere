@@ -206,6 +206,10 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 		return condResult{t: triOf(now.Before(ev) == (n.When == "before")), value: ev.Format("15:04")}
 	case "script":
 		return r.scriptCondition(ctx, n)
+	case "trigger":
+		// Which trigger started the run: false without an ID (a trigger
+		// that has none, a state rule's evaluation).
+		return condResult{t: triOf(r.trig.ID != "" && slices.Contains(n.IDs, r.trig.ID)), value: r.trig.ID}
 	case "calendar_active":
 		return r.calendarActive(ctx, n, now)
 	default:

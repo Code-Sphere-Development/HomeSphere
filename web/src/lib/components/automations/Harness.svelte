@@ -15,7 +15,9 @@
     users = [{ id: 'u1', display_name: 'Anna', is_admin: false, disabled: false }],
     taskLists = [],
     tasks = {},
-    calendars = []
+    calendars = [],
+    triggerIds = [],
+    ruleKind = 'event'
   }: {
     kind: 'trigger' | 'condition' | 'action';
     initial: Node;
@@ -26,6 +28,8 @@
     taskLists?: TaskListRef[];
     tasks?: Record<string, TaskRef[]>;
     calendars?: CalendarRef[];
+    triggerIds?: string[];
+    ruleKind?: 'event' | 'state';
   } = $props();
 
   const env = new EditorEnv();
@@ -43,6 +47,10 @@
   env.tasks = tasks;
   // svelte-ignore state_referenced_locally
   env.calendars = byName(calendars, (c) => c.name);
+  // svelte-ignore state_referenced_locally
+  env.triggerIds = triggerIds;
+  // svelte-ignore state_referenced_locally
+  env.ruleKind = ruleKind;
   setEnv(env);
   // svelte-ignore state_referenced_locally
   let node = $state<Node>(JSON.parse(JSON.stringify(initial)));

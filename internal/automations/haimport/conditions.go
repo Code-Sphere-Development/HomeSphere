@@ -118,6 +118,8 @@ func (t *translator) condition(raw any, path string, depth int) (*automations.No
 		return leaf(t.sunCondition(m, path))
 	case "device":
 		return leaf(t.deviceCondition(m, path))
+	case "trigger":
+		return leaf(t.triggerCondition(m, path))
 	case "and", "or":
 		list := asList(m["conditions"])
 		if len(list) == 0 {
@@ -380,6 +382,35 @@ func (t *translator) sunCondition(m map[string]any, path string) *automations.No
 		return nil
 	}
 	return n
+}
+
+// triggerCondition: condition: trigger with one id or a list holds when one
+// of the named triggers started the run. An id no translated trigger carries
+// (the trigger was left out, or never existed) can never match and is
+// dropped from the list; without any usable id the condition is incomplete.
+func (t *translator) triggerCondition(m map[string]any, path string) *automations.Node {
+	var ids []string
+	for i, raw := range asList(m["id"]) {
+		haID, ok := triggerHAID(map[string]any{"id": raw})
+		if !ok || haID == "" {
+			t.gap(fmt.Sprintf("%s.id", path), CodeBadValue, fmt.Sprint(m["id"]))
+			return nil
+		}
+		platform := t.trigIDs[haID]
+		if len(platform) == 0 {
+			t.note(fmt.Sprintf("%s.id[%d]", path, i), CodeUnknownTriggerID, haID)
+			continue
+		}
+		ids = append(ids, platform...)
+	}
+	if len(ids) == 0 {
+		t.gap(path, CodeUnknownTriggerID, fmt.Sprint(m["id"]))
+		return nil
+	}
+	if !t.emit(path) {
+		return nil
+	}
+	return &automations.Node{Type: "trigger", IDs: ids}
 }
 
 func (t *translator) deviceCondition(m map[string]any, path string) *automations.Node {

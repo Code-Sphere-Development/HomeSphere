@@ -38,6 +38,7 @@ const (
 	CodeIncompleteCond    = "incomplete_condition" // a guard could not be translated completely
 	CodeTooManyEntities   = "too_many_entities"
 	CodeTooManyGaps       = "too_many_gaps"
+	CodeUnknownTriggerID  = "unknown_trigger_id" // condition: trigger names an id no translated trigger has
 )
 
 // Severities of a gap. The invariant of the import: it may only omit
@@ -344,6 +345,7 @@ var conditionKeys = map[string]map[string]bool{
 	"time":          keySet(meta, []string{"condition", "after", "before", "weekday"}),
 	"sun":           keySet(meta, []string{"condition", "after", "before", "after_offset", "before_offset"}),
 	"device":        keySet(meta, []string{"condition", "domain", "device_id", "type", "entity_id", "metadata", "discovery_id"}),
+	"trigger":       keySet(meta, []string{"condition", "id"}),
 	"and":           keySet(meta, []string{"condition", "conditions"}),
 	"or":            keySet(meta, []string{"condition", "conditions"}),
 	"not":           keySet(meta, []string{"condition", "conditions"}),

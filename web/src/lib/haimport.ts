@@ -103,6 +103,7 @@ export const GAP_CODES = [
   'source_over_budget',
   'cut_after_gap',
   'incomplete_condition',
+  'unknown_trigger_id',
   'too_many_entities',
   'too_many_gaps'
 ] as const;

@@ -92,6 +92,12 @@ const PausedFlapping = "flapping"
 type Node struct {
 	Type string `json:"type"`
 
+	// ID (trigger): an optional free name, unique within the rule; the
+	// trigger condition and ctx.trigger.id tell which trigger fired. IDs
+	// (trigger condition): the trigger IDs it accepts.
+	ID  string   `json:"id,omitempty"`
+	IDs []string `json:"ids,omitempty"`
+
 	CapabilityID string `json:"capability_id,omitempty"`
 	DeviceID     string `json:"device_id,omitempty"`
 
@@ -256,4 +262,8 @@ const (
 const (
 	MaxDepth = 10
 	MaxNodes = 100
+	// MaxTriggerIDLen is the longest trigger ID, in characters.
+	MaxTriggerIDLen = 64
+	// MaxTriggerIDs bounds the IDs of a trigger condition.
+	MaxTriggerIDs = 50
 )

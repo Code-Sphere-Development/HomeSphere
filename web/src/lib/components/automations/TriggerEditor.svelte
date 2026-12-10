@@ -15,6 +15,7 @@
     calendarEventPreview,
     missingIds,
     CALENDAR_OFFSET_MAX,
+    TRIGGER_ID_MAX,
     type Node
   } from '$lib/automations';
   import CalendarFilter from './CalendarFilter.svelte';
@@ -244,5 +245,23 @@
     <CalendarFilter bind:node {path} />
     <p class="meta" data-testid="calendar-preview">{calendarEventPreview(env.refs, node)}</p>
     <p class="meta">{t('automations.calendar_event_hint')}</p>
+  {/if}
+
+  {#if !bare}
+    <details class="ae-adv" open={!!str(node, 'id')}>
+      <summary>{t('automations.advanced')}</summary>
+      <Field label={t('automations.fields.id')} hint={t('automations.trigger_id_hint')} issues={at('id')}>
+        <input
+          value={str(node, 'id')}
+          maxlength={TRIGGER_ID_MAX}
+          autocomplete="off"
+          oninput={(e) => {
+            const v = e.currentTarget.value;
+            if (v) node.id = v;
+            else delete node.id;
+          }}
+        />
+      </Field>
+    </details>
   {/if}
 </div>

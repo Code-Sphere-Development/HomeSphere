@@ -47,6 +47,15 @@ type run struct {
 	cancelled atomic.Bool       // by run mode restart or a reload
 }
 
+// triggerID is the ID of trigger idx of the rule's definition ("" if it has
+// none or idx is out of range).
+func (rt *ruleRT) triggerID(idx int) string {
+	if idx < 0 || idx >= len(rt.def.Triggers) {
+		return ""
+	}
+	return rt.def.Triggers[idx].ID
+}
+
 // armSources hands the time-based triggers to the trigger sources.
 func (rt *ruleRT) armSources() {
 	for _, t := range rt.external {
@@ -104,6 +113,7 @@ func (rt *ruleRT) fire(info TriggerInfo) {
 	if info.At.IsZero() {
 		info.At = rt.e.deps.Clock.Now()
 	}
+	info.ID = rt.triggerID(info.Index)
 	rt.mu.Lock()
 	if rt.closed {
 		rt.mu.Unlock()
