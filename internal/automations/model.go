@@ -188,6 +188,15 @@ type Node struct {
 	AreaID string `json:"area_id,omitempty"`
 	Step   int    `json:"step,omitempty"`
 
+	// mqtt_publish: Payload is published to Topic (a concrete topic) as the
+	// core, retained if Retain, with QoS 0 to 2; Format json makes the
+	// placeholders' values safe inside JSON strings (default: text).
+	Topic   string `json:"topic,omitempty"`
+	Payload string `json:"payload,omitempty"`
+	Retain  bool   `json:"retain,omitempty"`
+	QoS     int    `json:"qos,omitempty"`
+	Format  string `json:"format,omitempty"`
+
 	// Switching rules: the automation action sets (Enabled) or flips
 	// (Toggle) the enabled state of the rules AutomationIDs; the
 	// automation_active condition holds while all of them have the state

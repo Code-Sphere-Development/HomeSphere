@@ -272,5 +272,44 @@ describe('relative brightness and room targets', () => {
   });
 });
 
-// Used by the later blocks of this file.
-export { codes, describeAction, lookup, refs, rule };
+describe('MQTT publish', () => {
+  const trig = [{ type: 'interval', minutes: 5 }];
+  const mqtt = (extra: Record<string, unknown>) => ({ type: 'mqtt_publish', topic: 'home/light', payload: 'on', ...extra });
+  const at = (a: unknown, opts: { ownerIsAdmin?: boolean } = {}) =>
+    validateDraft(rule(trig, [], [a]), { refs: lookup, ...opts }).map((i) => `${i.code}@${i.path}`);
+
+  test('valid messages', () => {
+    expect(at(mqtt({}))).toEqual([]);
+    expect(at(mqtt({ payload: '', retain: true, qos: 2, continue_on_error: true }))).toEqual([]);
+    expect(at(mqtt({ format: 'json', payload: '{"d":"{device}","v":"{value}","n":1}' }))).toEqual([]);
+    expect(at(mqtt({ payload: '{state:c-lamp} {unknown}' }))).toEqual([]);
+    expect(newNode('action', 'mqtt_publish')).toEqual({ type: 'mqtt_publish', topic: '', payload: '' });
+  });
+
+  test('findings', () => {
+    expect(at(mqtt({ topic: '' }))).toEqual(['missing_field@actions[0].topic']);
+    expect(at(mqtt({ topic: 'a/#' }))).toEqual(['invalid_value@actions[0].topic']);
+    expect(at(mqtt({ topic: 'a/+/b' }))).toEqual(['invalid_value@actions[0].topic']);
+    expect(at(mqtt({ topic: '$SYS/x' }))).toEqual(['invalid_value@actions[0].topic']);
+    expect(at(mqtt({ topic: 'x'.repeat(513) }))).toEqual(['invalid_value@actions[0].topic']);
+    expect(at(mqtt({ qos: 3 }))).toEqual(['invalid_value@actions[0].qos']);
+    expect(at(mqtt({ qos: 0.5 }))).toEqual(['invalid_value@actions[0].qos']);
+    expect(at(mqtt({ format: 'xml' }))).toEqual(['invalid_value@actions[0].format']);
+    expect(at(mqtt({ payload: 'x'.repeat(65 * 1024) }))).toEqual(['invalid_value@actions[0].payload']);
+    expect(at(mqtt({ payload: '{state:c-ghost}' }))).toEqual(['unknown_ref@actions[0].payload']);
+  });
+
+  test('a JSON payload must be JSON with every placeholder inside a string', () => {
+    expect(at(mqtt({ format: 'json', payload: 'on' }))).toEqual(['invalid_value@actions[0].payload']);
+    expect(at(mqtt({ format: 'json', payload: '{"t": {value}}' }))).toEqual(['invalid_value@actions[0].payload']);
+    expect(at(mqtt({ format: 'text', payload: '{"t": {value}}' }))).toEqual([]);
+  });
+
+  test('only for rules of administrators', () => {
+    expect(at(mqtt({}), { ownerIsAdmin: false })).toEqual(['owner_not_admin@actions[0]']);
+  });
+
+  test('summary', () => {
+    expect(describeAction(refs, mqtt({}) as never)).toBe('MQTT-Nachricht an home/light');
+  });
+});

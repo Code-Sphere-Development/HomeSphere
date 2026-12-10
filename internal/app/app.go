@@ -427,6 +427,7 @@ func New(cfg Config) (*App, error) {
 		Users:    policy.NewIdentityLookup(a.identity),
 		Geo:      geo,
 		Audit:    a.audit,
+		MQTT:     a.mqtt,
 		Locale: func(ctx context.Context) string {
 			l, _ := a.settings.GetString(ctx, plugins.SettingLocale)
 			return l

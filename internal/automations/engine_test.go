@@ -190,6 +190,7 @@ type engineFixture struct {
 	clock  *engineClock
 	sim    *simDispatcher
 	notes  *fakeNotifier
+	mqtt   *fakeMQTT
 	audit  *audit.Log
 	owner  policy.Actor
 	caps   map[string]string // ext -> capability ID
@@ -227,7 +228,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 	devices.RegisterSettings(st)
 	clock := &engineClock{now: time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)}
 	f := &engineFixture{db: db, bus: bus, ident: ident, pst: pst, reg: reg, clock: clock,
-		sim: &simDispatcher{reg: reg, clock: clock}, notes: &fakeNotifier{}, audit: audit.New(db),
+		sim: &simDispatcher{reg: reg, clock: clock}, notes: &fakeNotifier{}, mqtt: &fakeMQTT{}, audit: audit.New(db),
 		caps: map[string]string{}, barriers: map[int]chan struct{}{}}
 	f.help = helpers.New(db, reg, bus)
 	reg.ConfigureCommands(devices.CommandConfig{
@@ -285,7 +286,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 func (f *engineFixture) startEngine(t *testing.T) {
 	t.Helper()
 	eng := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
-		Users: policy.NewIdentityLookup(f.ident), Notifier: f.notes, Clock: f.clock, Location: time.UTC, Audit: f.audit})
+		Users: policy.NewIdentityLookup(f.ident), Notifier: f.notes, Clock: f.clock, Location: time.UTC, Audit: f.audit, MQTT: f.mqtt})
 	f.mu.Lock()
 	f.eng = eng
 	f.mu.Unlock()

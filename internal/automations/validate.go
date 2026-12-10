@@ -12,6 +12,7 @@ import (
 
 	"smarthome/internal/devices"
 	"smarthome/internal/health"
+	"smarthome/internal/mqtt"
 )
 
 const (
@@ -107,7 +108,7 @@ var (
 		"weekday": true, "sun": true, "and": true, "or": true, "not": true, "script": true, "calendar_active": true,
 		"trigger": true, "automation_active": true, "timer": true}
 	actionTypes = map[string]bool{"command": true, "set_mode": true, "notify": true, "delay": true, "wait": true,
-		"if": true, "choose": true, "script": true, "stop": true, "task_create": true, "automation": true, "timer": true, "brightness_step": true}
+		"if": true, "choose": true, "script": true, "stop": true, "task_create": true, "automation": true, "timer": true, "brightness_step": true, "mqtt_publish": true}
 	compareOps = map[string]bool{"eq": true, "ne": true, "gt": true, "lt": true, "ge": true, "le": true}
 )
 
@@ -669,8 +670,8 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.bad(CodeUnknownType, path, "unknown action type %q", n.Type)
 		return
 	}
-	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" && n.Type != "automation" && n.Type != "timer" && n.Type != "brightness_step" {
-		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command, set_mode, automation, timer and brightness_step only")
+	if n.ContinueOnError && n.Type != "command" && n.Type != "set_mode" && n.Type != "automation" && n.Type != "timer" && n.Type != "brightness_step" && n.Type != "mqtt_publish" {
+		v.bad(CodeInvalidValue, path+".continue_on_error", "continue_on_error applies to command, set_mode, automation, timer, brightness_step and mqtt_publish only")
 	}
 	if n.ContinueOnTimeout != nil && n.Type != "wait" {
 		v.bad(CodeInvalidValue, path+".continue_on_timeout", "continue_on_timeout applies to wait only")
@@ -743,6 +744,8 @@ func (v *validator) action(n *Node, path string, depth int) {
 		v.automationAction(n, path)
 	case "brightness_step":
 		v.brightnessStep(n, path)
+	case "mqtt_publish":
+		v.mqttPublish(n, path)
 	case "timer":
 		v.timerRef(n.TimerID, path+".timer_id")
 		switch n.Action {
@@ -967,6 +970,34 @@ func (v *validator) areaRef(id, path string) {
 	}
 	if ac, ok := v.refs.(AreaChecker); !ok || !v.exist("area", id, ac.AreaExists) {
 		v.refFail(path, "area", id)
+	}
+}
+
+// mqttPublish checks an mqtt_publish action: for rules of administrators, a
+// concrete topic, a payload in the chosen format (a JSON payload must be
+// valid JSON with every placeholder inside a string) and a QoS.
+func (v *validator) mqttPublish(n *Node, path string) {
+	v.adminOwner(path, "publishing MQTT messages is limited to administrators")
+	if n.Topic == "" {
+		v.bad(CodeMissingField, path+".topic", "topic is required")
+	} else if err := mqtt.ValidPublishTopic(n.Topic); err != nil {
+		v.bad(CodeInvalidValue, path+".topic", "%s", err.Error())
+	}
+	if len(n.Payload) > mqtt.MaxPublishPayload {
+		v.bad(CodeInvalidValue, path+".payload", "payload is longer than %d bytes", mqtt.MaxPublishPayload)
+	}
+	if n.QoS < 0 || n.QoS > mqtt.MaxPublishQoS {
+		v.bad(CodeInvalidValue, path+".qos", "qos must be 0, 1 or 2")
+	}
+	v.statePlaceholders(n.Payload, path+".payload")
+	switch n.Format {
+	case "", PayloadText:
+	case PayloadJSON:
+		if !json.Valid([]byte(placeholderRe.ReplaceAllString(n.Payload, "x"))) {
+			v.bad(CodeInvalidValue, path+".payload", "a JSON payload must be valid JSON, with every placeholder inside a string")
+		}
+	default:
+		v.bad(CodeInvalidValue, path+".format", "format must be text or json")
 	}
 }
 

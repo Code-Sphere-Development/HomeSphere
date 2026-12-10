@@ -3072,7 +3072,11 @@
       "action": "Action",
       "timer_duration": "Duration",
       "area_id": "Room",
-      "step": "Step (percentage points)"
+      "step": "Step (percentage points)",
+      "topic": "Topic",
+      "payload": "Payload",
+      "qos": "Delivery (QoS)",
+      "format": "Format"
     },
     "errors": {
       "unknown_type": "Unknown type.",
@@ -3130,7 +3134,8 @@
       "task_create": "Create task",
       "automation": "Switch an automation on/off",
       "timer": "Control a timer",
-      "brightness_step": "Change brightness (relative)"
+      "brightness_step": "Change brightness (relative)",
+      "mqtt_publish": "Publish an MQTT message"
     },
     "before": "before",
     "after": "after",
@@ -3321,7 +3326,8 @@
       "unknown_timer": "(unknown timer)",
       "brightness_step": "brightness {delta}: {target}",
       "room_lights": "all lights in {room}",
-      "unknown_room": "(unknown room)"
+      "unknown_room": "(unknown room)",
+      "mqtt_publish": "publish MQTT message to {topic}"
     },
     "trace": {
       "title": "Run log",
@@ -3435,7 +3441,8 @@
         "automation_active": "Automation on/off",
         "timer_finished": "Timer finished",
         "timer": "Timer",
-        "brightness_step": "Change brightness"
+        "brightness_step": "Change brightness",
+        "mqtt_publish": "MQTT message"
       }
     },
     "status": {
@@ -3694,7 +3701,21 @@
     },
     "no_areas": "There are no rooms yet (Administration › Rooms).",
     "step_hint": "Positive is brighter, negative darker (−100 to 100). Each light starts from its own brightness; below 0 it turns off, a light that is off counts as 0.",
-    "brightness_step_hint": "For a group or a room each light is handled on its own. The rule owner needs control on each light; lights he may only see are skipped, others are not mentioned."
+    "brightness_step_hint": "For a group or a room each light is handled on its own. The rule owner needs control on each light; lights he may only see are skipped, others are not mentioned.",
+    "qos": {
+      "0": "0: at most once",
+      "1": "1: at least once",
+      "2": "2: exactly once"
+    },
+    "format": {
+      "text": "Text",
+      "json": "JSON"
+    },
+    "retain": "Keep as retained (new subscribers get it at once; an empty payload clears it)",
+    "mqtt_topic_hint": "A concrete topic, without # and +, not starting with $. Placeholders work in the payload only.",
+    "mqtt_payload_hint": "Placeholders are filled in (list below). At most 64 KiB.",
+    "mqtt_payload_json_hint": "Valid JSON; placeholders must sit inside a string (\"{value}\"), their values are escaped for JSON.",
+    "mqtt_hint": "Only for rules of administrators. The message goes to the core's MQTT broker (Administration › MQTT) and bypasses the accounts' access rules; if the broker is not running the step fails."
   },
   "haimport": {
     "title": "HA import",

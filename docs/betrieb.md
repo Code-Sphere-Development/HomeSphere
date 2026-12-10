@@ -1300,6 +1300,18 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   Besitzer steuern darf“ (`no_target`) und die Regel läuft weiter. Der Geräte-Befehlssatz (Plugins, SDK-Vertrag) bleibt
   unverändert: der Kern rechnet vor dem Senden auf `set_brightness` um.
 
+- **MQTT-Nachricht senden** (Aktion `mqtt_publish`; der Kern hat den MQTT-Broker eingebaut, Verwaltung → MQTT):
+  `{"type":"mqtt_publish","topic":"magicmirror/licht","payload":"{device}: {value}","retain":true,"qos":1,"format":"text"}`.
+  Nur für Regeln von **Administratoren** (beim Speichern `owner_not_admin`, bei jedem Lauf geprüft). Die Nachricht geht als
+  der Kern selbst in den Broker, also **an den Zugriffsregeln der MQTT-Konten vorbei**; deshalb nur Administratoren. Das Topic
+  ist wörtlich (Platzhalter gelten nur im Inhalt): konkret, ohne `#` und `+`, nicht mit `$` beginnend, höchstens 512 Bytes.
+  Der Inhalt darf die Platzhalter der Benachrichtigungen enthalten (siehe oben), höchstens 64 KiB; `retain` speichert die
+  Nachricht im Broker (ein leerer Inhalt mit `retain` löscht sie), `qos` ist 0, 1 oder 2 (Standard 0). **`format: "json"`**:
+  der Inhalt muss gültiges JSON sein und jeder Platzhalter innerhalb eines Strings stehen; eingesetzte Werte werden für JSON
+  maskiert, ein Gerätename mit `"` kann das Dokument also nicht aufbrechen oder Felder einschleusen (beim Speichern geprüft:
+  `invalid_value`). Läuft der Broker nicht (abgeschaltet oder nicht gestartet), endet der Schritt mit „nicht verfügbar“. Das
+  Protokoll des Laufs nennt Topic und Inhalt, das Audit-Log nur Topic und Größe (`mqtt.publish`, Akteur „Automation <Name>“).
+
 ### Standard-Regeln
 
 Beim Start legt der Kern fünf Regeln an: Wasserleck, verstummte Geräte, schwache Batterien, Massenausfall und offene
@@ -1560,6 +1572,9 @@ nichts verändert, und HA-Automationen laufen dort weiter.
   umgerechnet) wird zur Aktion „Helligkeit ändern (relativ)“; Werte außerhalb von −100 bis 100, 0, die Kombination mit
   `brightness_pct` und Vorlagen fallen als Lücke weg. Ziele per `area_id` (Raum) bleiben eine Lücke (`target_scope`): HA-Räume
   lassen sich nicht automatisch HomeSphere-Räumen zuordnen, die Aktion legt man von Hand an.
+- **MQTT:** `mqtt.publish` mit `topic`, einem Text-, Zahlen- oder Wahrheitswert als `payload`, `retain` und `qos` wird zur Aktion
+  „MQTT-Nachricht senden“ (Besitzer: der Importierende, also Administrator). Vorlagen in Topic oder Inhalt, Wildcard-Topics,
+  `evaluate_payload` und strukturierte Inhalte fallen als Lücke weg.
 - **Zahlen und Dauer:** `input_number.set_value` wird zu `set_value` auf der Zahl, wenn die Brücke die Entität als Gerät
   kennt; `state … to: unavailable` mit `for` wird zum Auslöser „Erreichbarkeit“ mit Dauer (`for_seconds`). `timer.*`-Aufrufe
   gibt es als Lücke (`unsupported_service`): Timer-Helfer lassen sich nicht automatisch zuordnen, die Aktion „Timer

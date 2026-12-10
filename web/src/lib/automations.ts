@@ -104,9 +104,13 @@ export const OP_SYMBOL: Record<string, string> = { eq: '=', ne: '≠', gt: '>', 
 
 export const TRIGGER_TYPES = ['state', 'event', 'time', 'sun', 'interval', 'mode', 'presence', 'health', 'availability', 'task_due', 'task_completed', 'calendar_event', 'timer_finished'] as const;
 export const CONDITION_TYPES = ['state', 'mode', 'presence', 'time_window', 'weekday', 'sun', 'and', 'or', 'not', 'script', 'calendar_active', 'trigger', 'automation_active', 'timer'] as const;
-export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create', 'automation', 'timer', 'brightness_step'] as const;
+export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', 'if', 'choose', 'script', 'stop', 'task_create', 'automation', 'timer', 'brightness_step', 'mqtt_publish'] as const;
 /** The placeholders of a notify action's title and body (the core fills them in; {state:<capability id>} is the open one). */
 export const PLACEHOLDERS = ['device', 'capability', 'area', 'value', 'time', 'date', 'trigger_id'] as const;
+const PLACEHOLDER_RE = /\{(device|capability|area|value|time|date|trigger_id|state:[A-Za-z0-9_-]{1,64})\}/g;
+/** Limits of the mqtt_publish action, as the core checks them. */
+export const MQTT_PAYLOAD_MAX = 64 * 1024;
+export const MQTT_TOPIC_MAX = 512;
 const STATE_PLACEHOLDER_RE = /\{state:([A-Za-z0-9_-]{1,64})\}/g;
 /** The capability IDs {state:<id>} placeholders in a text name. */
 export const statePlaceholderIds = (text: string): string[] => [...text.matchAll(STATE_PLACEHOLDER_RE)].map((m) => m[1]);
@@ -238,6 +242,8 @@ export function newNode(role: 'trigger' | 'condition' | 'action', type: string):
       return { type, automation_ids: [] };
     case 'brightness_step':
       return { type, capability_id: '', step: 10 };
+    case 'mqtt_publish':
+      return { type, topic: '', payload: '' };
     case 'timer_finished':
       return { type, timer_id: '' };
     case 'timer':
@@ -876,7 +882,7 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   function action(n: unknown, path: string, depth: number) {
     if (!count(path, depth)) return;
     if (!isNode(n) || !(ACTION_TYPES as readonly string[]).includes(n.type)) return bad('unknown_type', path);
-    if (n.continue_on_error && !['command', 'set_mode', 'automation', 'timer', 'brightness_step'].includes(n.type)) bad('invalid_value', `${path}.continue_on_error`);
+    if (n.continue_on_error && !['command', 'set_mode', 'automation', 'timer', 'brightness_step', 'mqtt_publish'].includes(n.type)) bad('invalid_value', `${path}.continue_on_error`);
     if (!missing(n.continue_on_timeout) && n.type !== 'wait') bad('invalid_value', `${path}.continue_on_timeout`);
     switch (n.type) {
       case 'command':
@@ -936,6 +942,27 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       case 'task_create':
         taskCreate(n, path);
         break;
+      case 'mqtt_publish': {
+        adminOwner(path);
+        const topic = str(n, 'topic');
+        const bytes = new TextEncoder().encode(topic).length;
+        if (!topic) bad('missing_field', `${path}.topic`);
+        else if (bytes > MQTT_TOPIC_MAX || /[#+\u0000]/.test(topic) || topic.startsWith('$')) bad('invalid_value', `${path}.topic`);
+        const payload = str(n, 'payload');
+        if (new TextEncoder().encode(payload).length > MQTT_PAYLOAD_MAX) bad('invalid_value', `${path}.payload`);
+        const qos = n.qos;
+        if (!missing(qos) && (typeof qos !== 'number' || !Number.isInteger(qos) || qos < 0 || qos > 2)) bad('invalid_value', `${path}.qos`);
+        if (!blank(n.format) && !['text', 'json'].includes(str(n, 'format'))) bad('invalid_value', `${path}.format`);
+        if (refs.capability && statePlaceholderIds(payload).some((id) => !refs.capability!(id))) bad('unknown_ref', `${path}.payload`);
+        if (str(n, 'format') === 'json') {
+          try {
+            JSON.parse(payload.replace(PLACEHOLDER_RE, 'x'));
+          } catch {
+            bad('invalid_value', `${path}.payload`);
+          }
+        }
+        break;
+      }
       case 'brightness_step': {
         const step = n.step;
         if (typeof step !== 'number' || !Number.isInteger(step) || step === 0 || Math.abs(step) > BRIGHTNESS_STEP_MAX) bad('invalid_value', `${path}.step`);
@@ -1292,6 +1319,8 @@ export function describeAction(r: SummaryRefs, n: Node): string {
       const args = n.args && typeof n.args === 'object' ? Object.values(n.args as Record<string, unknown>) : [];
       return `${commandLabel(str(n, 'name'))}${args.length ? ` (${args.join(', ')})` : ''}: ${typeof n.area_id === 'string' ? roomLights(r, n) : capText(r, n.capability_id)}`;
     }
+    case 'mqtt_publish':
+      return t('automations.sum.mqtt_publish', { topic: str(n, 'topic') || '…' });
     case 'brightness_step': {
       const step = num(n, 'step');
       return t('automations.sum.brightness_step', { delta: `${step > 0 ? '+' : '−'}${Math.abs(step)} %`, target: typeof n.area_id === 'string' ? roomLights(r, n) : capText(r, n.capability_id) });

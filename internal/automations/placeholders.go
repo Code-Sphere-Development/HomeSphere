@@ -89,10 +89,17 @@ func (r *runner) triggerDevice(ctx context.Context) (devices.DeviceDetail, bool)
 // expandPlaceholders fills the placeholders in title and body; one it cannot
 // fill becomes "?" (the message stays readable).
 func (r *runner) expandPlaceholders(ctx context.Context, msg *Notification) {
+	r.expandPlaceholdersWith(ctx, msg, nil)
+}
+
+// expandPlaceholdersWith is expandPlaceholders with escape (if not nil)
+// applied to every inserted value, for a text that has a syntax of its own
+// (a JSON payload).
+func (r *runner) expandPlaceholdersWith(ctx context.Context, msg *Notification, escape func(string) string) {
 	if !placeholderRe.MatchString(msg.Title) && !placeholderRe.MatchString(msg.Body) {
 		return
 	}
-	x := &expander{r: r, ctx: ctx, msg: msg, done: map[string]string{}}
+	x := &expander{r: r, ctx: ctx, msg: msg, done: map[string]string{}, escape: escape}
 	msg.Title = placeholderRe.ReplaceAllStringFunc(msg.Title, x.expand)
 	msg.Body = placeholderRe.ReplaceAllStringFunc(msg.Body, x.expand)
 }
@@ -103,6 +110,8 @@ type expander struct {
 	ctx  context.Context
 	msg  *Notification
 	done map[string]string
+	// escape, if set, is applied to every value (see expandPlaceholdersWith).
+	escape func(string) string
 }
 
 // refer makes the message refer to a capability (see placeholderRe).
@@ -120,8 +129,12 @@ func (x *expander) expand(token string) string {
 	if s == "" && token != "{trigger_id}" {
 		s = "?"
 	}
-	x.done[token] = clean(s)
-	return x.done[token]
+	s = clean(s)
+	if x.escape != nil {
+		s = x.escape(s)
+	}
+	x.done[token] = s
+	return s
 }
 
 // clean makes a value fit into a message: no control characters (a device

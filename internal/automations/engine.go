@@ -154,6 +154,9 @@ type EngineDeps struct {
 	WaterSensors func(ctx context.Context) []string
 	// Audit, if set, records the rules an automation action switched.
 	Audit Auditor
+	// MQTT, if set, carries out mqtt_publish actions (without it they fail
+	// as unsupported).
+	MQTT MQTTPublisher
 	// Locale, if set, gives the instance's language ("de" or "en") for the
 	// values that message placeholders insert; default de.
 	Locale func(ctx context.Context) string

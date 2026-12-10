@@ -18,6 +18,7 @@
   } from '$lib/automations';
   import ActionList from './ActionList.svelte';
   import AutomationPicker from './AutomationPicker.svelte';
+  import PlaceholderHelp from './PlaceholderHelp.svelte';
   import RoomPicker from './RoomPicker.svelte';
   import TimerPicker from './TimerPicker.svelte';
   import CapabilityPicker from './CapabilityPicker.svelte';
@@ -26,7 +27,7 @@
   import Field from './Field.svelte';
   import ScriptField from './ScriptField.svelte';
   import { getEnv } from './env.svelte';
-  import { ACTION_TYPES, BRIGHTNESS_STEP_MAX, LIGHT_COMMANDS, PLACEHOLDERS, TIMER_ACTIONS, TASK_DUE_DAYS_MAX, TASK_NOTES_MAX, TASK_TITLE_MAX } from '$lib/automations';
+  import { ACTION_TYPES, BRIGHTNESS_STEP_MAX, LIGHT_COMMANDS, MQTT_TOPIC_MAX, TIMER_ACTIONS, TASK_DUE_DAYS_MAX, TASK_NOTES_MAX, TASK_TITLE_MAX } from '$lib/automations';
 
   /**
    * One action. The type decides the fields; if/choose hold lists of actions of
@@ -154,10 +155,10 @@
   const removeOption = (i: number) => (node.options = options.filter((_, k) => k !== i));
   const addElse = () => (node.else = [newNode('action', 'stop')]);
   const addDefault = () => (node.default = [newNode('action', 'stop')]);
-  /** Appends a placeholder to the body (the text field has no cursor to speak of once the button is pressed). */
-  function insertPlaceholder(p: string) {
-    const body = str(node, 'body');
-    node.body = body && !body.endsWith(' ') ? `${body} ${p}` : `${body}${p}`;
+  /** Appends a placeholder to a text of the node (the field has no cursor to speak of once the button is pressed). */
+  function insertPlaceholder(field: string, p: string) {
+    const text = str(node, field);
+    node[field] = text && !text.endsWith(' ') ? `${text} ${p}` : `${text}${p}`;
   }
   const levelOf = (e: Event) => (node.level = (e.currentTarget as HTMLSelectElement).value);
   const awaitContinue = $derived(node.continue_on_timeout !== false);
@@ -288,19 +289,7 @@
       <Field label={t('automations.fields.title')} issues={at('title')}><input bind:value={node.title} autocomplete="off" /></Field>
     </div>
     <Field label={t('automations.fields.body')} hint={t('automations.notify_body_hint')} issues={at('body')}><textarea rows="2" bind:value={node.body}></textarea></Field>
-    <details class="ae-adv" data-testid="placeholders">
-      <summary>{t('automations.placeholders')}</summary>
-      <p class="meta">{t('automations.placeholders_hint')}</p>
-      <ul class="ae-placeholders">
-        {#each PLACEHOLDERS as p (p)}
-          <li>
-            <button type="button" class="secondary" onclick={() => insertPlaceholder(`{${p}}`)} aria-label={t('automations.placeholder_insert', { name: `{${p}}` })}><code>{`{${p}}`}</code></button>
-            {t(`automations.placeholder.${p}`)}
-          </li>
-        {/each}
-        <li><code>{'{state:<' + t('automations.placeholder_state_id') + '>}'}</code> {t('automations.placeholder.state')}</li>
-      </ul>
-    </details>
+    <PlaceholderHelp oninsert={(p) => insertPlaceholder('body', p)} />
     <fieldset class="choices">
       <legend>{t('automations.fields.recipients')}</legend>
       <label><input type="checkbox" checked={recipients.admins === true} onchange={(e) => setRecipients('admins', e.currentTarget.checked)} /> {t('automations.recipients_admins')}</label>
@@ -436,6 +425,30 @@
     <ScriptField bind:source={() => str(node, 'source'), (v) => (node.source = v)} label={t('automations.fields.source')} issues={at('source')} />
   {:else if node.type === 'stop'}
     <p class="meta">{t('automations.stop_hint')}</p>
+  {:else if node.type === 'mqtt_publish'}
+    <div class="ae-grid">
+      <Field label={t('automations.fields.topic')} hint={t('automations.mqtt_topic_hint')} issues={at('topic')}>
+        <input value={str(node, 'topic')} oninput={(e) => (node.topic = e.currentTarget.value)} maxlength={MQTT_TOPIC_MAX} autocomplete="off" placeholder="home/livingroom/light" />
+      </Field>
+      <Field label={t('automations.fields.qos')} issues={at('qos')}>
+        <select value={String(num(node, 'qos'))} onchange={(e) => { const v = Number(e.currentTarget.value); if (v) node.qos = v; else delete node.qos; }}>
+          {#each [0, 1, 2] as q (q)}<option value={String(q)}>{t(`automations.qos.${q}`)}</option>{/each}
+        </select>
+      </Field>
+      <Field label={t('automations.fields.format')} issues={at('format')}>
+        <select value={str(node, 'format') || 'text'} onchange={(e) => { if (e.currentTarget.value === 'json') node.format = 'json'; else delete node.format; }}>
+          <option value="text">{t('automations.format.text')}</option>
+          <option value="json">{t('automations.format.json')}</option>
+        </select>
+      </Field>
+    </div>
+    <Field label={t('automations.fields.payload')} hint={t(str(node, 'format') === 'json' ? 'automations.mqtt_payload_json_hint' : 'automations.mqtt_payload_hint')} issues={at('payload')}>
+      <textarea rows="3" value={str(node, 'payload')} oninput={(e) => (node.payload = e.currentTarget.value)}></textarea>
+    </Field>
+    <PlaceholderHelp oninsert={(p) => insertPlaceholder('payload', p)} />
+    <label class="field inline"><input type="checkbox" checked={node.retain === true} onchange={(e) => flag('retain', e.currentTarget.checked)} /> {t('automations.retain')}</label>
+    <label class="field inline"><input type="checkbox" checked={node.continue_on_error === true} onchange={(e) => flag('continue_on_error', e.currentTarget.checked)} /> {t('automations.continue_on_error')}</label>
+    <p class="meta">{t('automations.mqtt_hint')}</p>
   {:else if node.type === 'brightness_step'}
     <div class="ae-grid">
       <Field label={t('automations.fields.target')}>

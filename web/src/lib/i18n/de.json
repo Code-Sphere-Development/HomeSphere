@@ -3072,7 +3072,11 @@
       "action": "Aktion",
       "timer_duration": "Dauer",
       "area_id": "Raum",
-      "step": "Schritt (Prozentpunkte)"
+      "step": "Schritt (Prozentpunkte)",
+      "topic": "Topic",
+      "payload": "Inhalt",
+      "qos": "Zustellung (QoS)",
+      "format": "Format"
     },
     "errors": {
       "unknown_type": "Unbekannte Art.",
@@ -3130,7 +3134,8 @@
       "task_create": "Aufgabe anlegen",
       "automation": "Automation ein-/ausschalten",
       "timer": "Timer steuern",
-      "brightness_step": "Helligkeit ändern (relativ)"
+      "brightness_step": "Helligkeit ändern (relativ)",
+      "mqtt_publish": "MQTT-Nachricht senden"
     },
     "before": "davor",
     "after": "danach",
@@ -3321,7 +3326,8 @@
       "unknown_timer": "(unbekannter Timer)",
       "brightness_step": "Helligkeit {delta}: {target}",
       "room_lights": "alle Lichter in {room}",
-      "unknown_room": "(unbekannter Raum)"
+      "unknown_room": "(unbekannter Raum)",
+      "mqtt_publish": "MQTT-Nachricht an {topic}"
     },
     "trace": {
       "title": "Ablaufprotokoll",
@@ -3435,7 +3441,8 @@
         "automation_active": "Automation an/aus",
         "timer_finished": "Timer abgelaufen",
         "timer": "Timer",
-        "brightness_step": "Helligkeit ändern"
+        "brightness_step": "Helligkeit ändern",
+        "mqtt_publish": "MQTT-Nachricht"
       }
     },
     "status": {
@@ -3694,7 +3701,21 @@
     },
     "no_areas": "Es gibt noch keine Räume (Verwaltung › Räume).",
     "step_hint": "Positiv heller, negativ dunkler (−100 bis 100). Jedes Licht geht von seiner eigenen Helligkeit aus; unter 0 geht es aus, ein ausgeschaltetes zählt als 0.",
-    "brightness_step_hint": "Bei einer Gruppe oder einem Raum geht jedes Licht für sich. Der Besitzer der Regel braucht auf jedem Licht das Recht Steuern; Lichter, die er nur sehen darf, werden übersprungen, andere nicht erwähnt."
+    "brightness_step_hint": "Bei einer Gruppe oder einem Raum geht jedes Licht für sich. Der Besitzer der Regel braucht auf jedem Licht das Recht Steuern; Lichter, die er nur sehen darf, werden übersprungen, andere nicht erwähnt.",
+    "qos": {
+      "0": "0: höchstens einmal",
+      "1": "1: mindestens einmal",
+      "2": "2: genau einmal"
+    },
+    "format": {
+      "text": "Text",
+      "json": "JSON"
+    },
+    "retain": "Als „retained“ speichern (neue Abonnenten bekommen sie sofort; ein leerer Inhalt löscht sie)",
+    "mqtt_topic_hint": "Ein konkretes Topic, ohne # und +, nicht mit $ beginnend. Platzhalter gelten nur im Inhalt.",
+    "mqtt_payload_hint": "Platzhalter werden eingesetzt (Liste unten). Höchstens 64 KiB.",
+    "mqtt_payload_json_hint": "Gültiges JSON; Platzhalter müssen innerhalb eines Strings stehen („{value}“), ihre Werte werden für JSON maskiert.",
+    "mqtt_hint": "Nur für Regeln von Administratoren. Die Nachricht geht an den MQTT-Broker des Kerns (Verwaltung › MQTT) und umgeht die Zugriffsregeln der Konten; läuft der Broker nicht, schlägt der Schritt fehl."
   },
   "haimport": {
     "title": "HA-Import",

@@ -160,6 +160,8 @@ func (r *runner) actions(ctx context.Context, list []Node, path string) bool {
 
 func (r *runner) action(ctx context.Context, n *Node, path string) bool {
 	switch n.Type {
+	case "mqtt_publish":
+		return !r.mqttPublish(ctx, n, path) && !n.ContinueOnError
 	case "brightness_step":
 		return !r.brightnessStep(ctx, n, path) && !n.ContinueOnError
 	case "command":
