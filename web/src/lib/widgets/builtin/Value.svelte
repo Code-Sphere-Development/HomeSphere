@@ -5,7 +5,7 @@
   import TileBody from './TileBody.svelte';
 
   /** `value`: one measured value, large ("21,5 °C"); tap shows the details. */
-  let { bound, config, host }: WidgetProps = $props();
+  let { bound, config, host, size }: WidgetProps = $props();
 
   const b = $derived(bound[0]);
   const s = $derived(b ? host.state(b.cap.id) : undefined);
@@ -24,5 +24,6 @@
     unavailable={s.availability === 'unavailable'}
     reason={unavailableReason(s, host.t)}
     scale="xl"
+    wide={size.w >= 2}
   />
 {/if}

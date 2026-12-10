@@ -66,6 +66,7 @@
     {toggle}
     scale={size.h >= 2 ? 'l' : 'm'}
     pill={look.pill}
+    wide={size.w >= 2}
     accent={look.accent}
     vertical={look.vertical}
     {warm}

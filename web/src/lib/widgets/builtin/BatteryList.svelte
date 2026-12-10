@@ -131,7 +131,8 @@
   .batteries li {
     display: grid;
     grid-template-areas: 'nm bar pct';
-    grid-template-columns: minmax(0, 1fr) minmax(2.5rem, 5rem) auto;
+    /* Fixed value column ("100 %" plus charging icon) so the bars line up. */
+    grid-template-columns: minmax(0, 1fr) minmax(2.5rem, 5rem) calc(5ch + 1.6em);
     align-items: center;
     gap: var(--space-3);
   }

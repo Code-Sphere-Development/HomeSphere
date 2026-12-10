@@ -42,5 +42,6 @@
     unavailable={s.availability === 'unavailable'}
     reason={unavailableReason(s, host.t)}
     scale={size.h >= 2 ? 'xl' : 'l'}
+    wide={size.w >= 2}
   />
 {/if}

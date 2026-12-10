@@ -577,6 +577,11 @@
       "backup_remote_failed": "cloud backup failed"
     },
     "problem_count": "{count} reports",
+    "problem_count_one": "1 report",
+    "on_devices": "on {devices} devices",
+    "on_devices_one": "on 1 device",
+    "last_seen": "last seen {time}",
+    "grouped_values": "{count} values",
     "checked_at": "checked {time}",
     "since": "since {time}",
     "no_problems": "No problems.",

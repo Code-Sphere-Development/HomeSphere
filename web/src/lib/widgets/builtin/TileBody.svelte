@@ -39,6 +39,7 @@
     row = false,
     nosym = false,
     nomore = false,
+    wide = false,
     showLevel = false,
     level,
     onlevel,
@@ -76,6 +77,8 @@
     nosym?: boolean;
     /** Hide the "…" button (details stay reachable by long press / context menu and keyboard focus). */
     nomore?: boolean;
+    /** The tile spans two grid cells or more (from the grid, not from the pixel width): its name stays on one line. */
+    wide?: boolean;
     /** Show the level as a fill without making it adjustable (no drag, no arrow keys). */
     showLevel?: boolean;
     /** The level 0..100 behind the pill (with onlevel: dragging or arrow keys sets it). */
@@ -193,6 +196,7 @@
   class:vertical
   class:nosym
   class:nomore
+  class:wide
   class:stateless={!(showState || unavailable || pending)}
   class:warm={warm && !unavailable}
   class:active={active === true && !unavailable}
@@ -223,7 +227,7 @@
       <span class="sym"><Icon path={icon} size="1.25rem" /></span>
       <span class="body">
         <span class="head">
-          <span class="name">{name}</span>
+          <span class="name" title={name}>{name}</span>
           {#if readOnly}<span class="flag"><Icon path={appIcons.readOnly} size="0.95rem" label={host.t('tile.read_only')} /></span>{/if}
         </span>
         {#if showState || unavailable || pending}
@@ -612,9 +616,17 @@
     -webkit-line-clamp: 1;
     line-clamp: 1;
   }
-  /* A pill two cells wide or more (the tile's width, not the face's): one line with an ellipsis instead of hyphenating ("Bade-zimme…"). Two-line stateless pills keep their clamp. */
-  @container tile (min-width: 10rem) {
-    .pill:not(.vertical):not(.stateless) .name {
+  /* A pill two grid cells wide or more (`wide`, from the grid: a one-cell pill keeps its two lines on any screen width): one line with an ellipsis instead of hyphenating ("Bade-zimme…"). Two-line stateless pills keep their clamp. */
+  .wide.pill:not(.vertical):not(.stateless) .name {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    hyphens: none;
+    overflow-wrap: normal;
+  }
+  /* The same for a one-row tile in the default style (symbol left, name over the state; e.g. a light group that is on): never hyphenated, whatever its state. */
+  @container (max-height: 7.99rem) {
+    .wide.tile:not(.pill):not(.vertical):not(.stateless) .name {
       display: block;
       white-space: nowrap;
       text-overflow: ellipsis;

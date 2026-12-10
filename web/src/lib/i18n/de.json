@@ -577,6 +577,11 @@
       "backup_remote_failed": "Cloud-Sicherung fehlgeschlagen"
     },
     "problem_count": "{count} Meldungen",
+    "problem_count_one": "1 Meldung",
+    "on_devices": "auf {devices} Geräten",
+    "on_devices_one": "auf 1 Gerät",
+    "last_seen": "zuletzt gesehen {time}",
+    "grouped_values": "{count} Werte",
     "checked_at": "geprüft {time}",
     "since": "seit {time}",
     "no_problems": "Keine Probleme.",

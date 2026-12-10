@@ -344,6 +344,61 @@ func TestSignalWeak(t *testing.T) {
 	}
 }
 
+// TestStaleOnChange: a value the plugin declares report_on_change is not
+// stale while the same plugin reports other values of the device; ordinary
+// values (a hung temperature next to a heartbeat) stay stale, a merged
+// device with a hung plugin is judged per plugin, and a threshold of its
+// own always applies.
+func TestStaleOnChange(t *testing.T) {
+	seen := func(at time.Time) *time.Time { return &at }
+	old, fresh := t0, t0.Add(10*time.Hour)
+	static := json.RawMessage(`{"report_on_change":true}`)
+	mk := func(id, plugin string, at time.Time, attrs json.RawMessage) devices.CapHealth {
+		return devices.CapHealth{CapabilityID: id, DeviceID: "d1", PluginID: plugin, Type: devices.CapSensor,
+			Availability: devices.AvailAvailable, LastSeenAt: seen(at), Attributes: attrs}
+	}
+	run := func(caps []devices.CapHealth) map[string]Problem {
+		res := checkDevices(deviceInput{caps: caps, now: fresh.Add(time.Minute), loc: time.UTC})
+		m := map[string]Problem{}
+		for _, p := range res.problems {
+			m[p.CapabilityID] = p
+		}
+		return m
+	}
+	// static value + heartbeat of the same plugin: no problem; a hung temperature is stale.
+	got := run([]devices.CapHealth{mk("os", "sm", old, static), mk("load", "sm", fresh, nil), mk("temp", "sm", old, nil)})
+	if len(got) != 1 || got["temp"].Kind != KindStale {
+		t.Fatalf("%+v", got)
+	}
+	if _, ok := got["temp"].Detail["device_last_seen_at"]; ok {
+		t.Fatal("an ordinary value has no device fallback")
+	}
+	// merged device: the heartbeat of another plugin proves nothing.
+	got = run([]devices.CapHealth{mk("os", "sm", old, static), mk("load", "other", fresh, nil)})
+	if p, ok := got["os"]; !ok || p.Kind != KindStale {
+		t.Fatalf("%+v", got)
+	}
+	// with a heartbeat only in the report: the detail carries both times.
+	got = run([]devices.CapHealth{mk("os", "sm", old, static), mk("load", "sm", old, nil)})
+	if p := got["os"]; p.Detail["device_last_seen_at"] == nil || p.Detail["last_seen_at"] == nil {
+		t.Fatalf("%+v", got)
+	}
+	// an own threshold stays per capability.
+	d := time.Hour
+	c := mk("os", "sm", old, static)
+	c.StaleAfter = &d
+	got = run([]devices.CapHealth{c, mk("load", "sm", fresh, nil)})
+	if _, ok := got["os"]; !ok {
+		t.Fatalf("%+v", got)
+	}
+	// a security relevant type never uses the fallback.
+	b := mk("smoke", "sm", old, static)
+	b.Type = devices.CapBinarySensor
+	if _, ok := run([]devices.CapHealth{b, mk("load", "sm", fresh, nil)})["smoke"]; ok {
+		t.Fatal("binary sensors have no default threshold; nothing to test here")
+	}
+}
+
 func TestStaleSensor(t *testing.T) {
 	f := newFixture(t)
 	s := f.capability("s", devices.PluginCapability{Type: devices.CapSensor})

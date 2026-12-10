@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { request } from '$lib/api';
+  import { groupProblems } from '$lib/health';
   import { formatBytes, label } from '$lib/admin/format';
   import { problemDetail, problemKey, problemSubject, type Problem } from '$lib/admin/health';
   import { listAreasWithFloors, listDevices, type AdminArea, type AdminDevice } from '$lib/admin/types';
@@ -8,6 +9,7 @@
   import { formatDate, formatNumber, locale, t } from '$lib/i18n';
   import { localized, type LocalizedText } from '$lib/plugins';
   import { errorMessage } from '$lib/errors';
+  import ProblemMembers from '$lib/components/ProblemMembers.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import DevicesByRoom from '$lib/components/admin/DevicesByRoom.svelte';
 
@@ -71,6 +73,8 @@
     { key: 'detail', label: t('admin.health.detail'), sortable: true, value: (p: Problem) => problemDetail(p, t, pluginName) },
     { key: 'since', label: t('admin.health.since'), sortable: true, value: (p: Problem) => formatDate(new Date(p.since)), sortValue: (p: Problem) => Date.parse(p.since) }
   ];
+  const uid = $props.id();
+  const capName = (id?: string) => devices.flatMap((d) => d.capabilities).find((c) => c.id === id)?.name || id || '';
   const pluginCols = [
     { key: 'id', label: t('admin.plugins.name'), sortable: true, value: (p: PluginHealth) => pluginName(p.id) },
     { key: 'status', label: t('admin.plugins.status'), sortable: true, value: (p: PluginHealth) => label('admin.plugins.statuses', p.status) },
@@ -100,7 +104,12 @@
   </p>
 
   <h2>{t('admin.health.platform_problems')}</h2>
-  <DataTable columns={problemCols} rows={report.problems} rowKey={problemKey} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')} />
+  <DataTable columns={problemCols} rows={groupProblems(report.problems)} rowKey={problemKey} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')}>
+    {#snippet cell(p, col, text)}
+      {text}
+      {#if col.key === 'detail' && p.count > 1}<ProblemMembers members={p.members} name={capName} id={`${uid}-pm-${[...problemKey(p)].map((c) => c.charCodeAt(0).toString(16)).join('')}`} />{/if}
+    {/snippet}
+  </DataTable>
 
   {#if report.plugins}
     <h2>{t('admin.plugins.title')}</h2>
