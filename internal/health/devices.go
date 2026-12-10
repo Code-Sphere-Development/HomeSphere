@@ -225,7 +225,7 @@ type deviceResult struct {
 // fills it in from when it first saw them.
 func checkDevices(in deviceInput) deviceResult {
 	res := deviceResult{exempt: map[string]bool{}}
-	deviceSeen := lastSeenByDevice(in.caps)
+	lifesign := lifesigns(in.caps)
 	for _, c := range in.caps {
 		base := Problem{CapabilityID: c.CapabilityID, DeviceID: c.DeviceID, AreaID: c.AreaID, PluginID: c.PluginID}
 		add := func(kind, severity string, since time.Time, detail map[string]any) {
@@ -271,19 +271,22 @@ func checkDevices(in deviceInput) deviceResult {
 				add(KindUnresponsive, SeverityWarning, u.recent, map[string]any{"failure_rate": failureRate(u)})
 			}
 			if threshold, ok := staleThreshold(c); ok && c.Availability != devices.AvailUnavailable && c.LastSeenAt != nil {
-				// Without an own threshold the whole device counts: a plugin
-				// that reports only changes (systemmonitor: OS, totals, ...)
-				// never refreshes the values that do not change, yet the
-				// device is alive as long as any of its values arrives.
-				seen := *c.LastSeenAt
-				if c.StaleAfter == nil || *c.StaleAfter <= 0 {
-					if d, ok := deviceSeen[c.DeviceID]; ok && d.After(seen) {
-						seen = d
+				// A plugin may declare a value "report_on_change" (OS, totals):
+				// it is silent by design, so it counts as alive while the
+				// same plugin keeps reporting other values of the same
+				// device. All other values keep their own last_seen_at.
+				seen, detail := *c.LastSeenAt, map[string]any{"stale_after_seconds": int64(threshold / time.Second)}
+				if onChange(c) && (c.StaleAfter == nil || *c.StaleAfter <= 0) {
+					if d, ok := lifesign[c.DeviceID+"|"+c.PluginID]; ok {
+						detail["device_last_seen_at"] = d
+						if d.After(seen) {
+							seen = d
+						}
 					}
 				}
 				if limit := laterOf(seen, windowEnd).Add(threshold); in.now.After(limit) {
-					add(KindStale, SeverityWarning, limit, map[string]any{
-						"last_seen_at": seen, "stale_after_seconds": int64(threshold / time.Second)})
+					detail["last_seen_at"] = *c.LastSeenAt
+					add(KindStale, SeverityWarning, limit, detail)
 				}
 			}
 		}
@@ -339,12 +342,33 @@ func failureRate(u unconfirmedStats) float64 {
 	return float64(u.count) / float64(total)
 }
 
-// lastSeenByDevice is the latest last_seen_at of any capability per device.
-func lastSeenByDevice(caps []devices.CapHealth) map[string]time.Time {
+// onChange reports whether the plugin declared the capability as one that
+// is only reported when it changes (attribute report_on_change). Only
+// plain sensors qualify, never a security relevant type.
+func onChange(c devices.CapHealth) bool {
+	if c.Type != devices.CapSensor || len(c.Attributes) == 0 {
+		return false
+	}
+	var attrs map[string]any
+	if json.Unmarshal(c.Attributes, &attrs) != nil {
+		return false
+	}
+	v, _ := attrs["report_on_change"].(bool)
+	return v
+}
+
+// lifesigns is, per device and source plugin, the latest last_seen_at of
+// an available capability that is not report_on_change: the proof that
+// this plugin still reports for this device.
+func lifesigns(caps []devices.CapHealth) map[string]time.Time {
 	m := make(map[string]time.Time)
 	for _, c := range caps {
-		if c.LastSeenAt != nil && c.LastSeenAt.After(m[c.DeviceID]) {
-			m[c.DeviceID] = *c.LastSeenAt
+		if c.LastSeenAt == nil || c.Availability != devices.AvailAvailable || onChange(c) {
+			continue
+		}
+		k := c.DeviceID + "|" + c.PluginID
+		if c.LastSeenAt.After(m[k]) {
+			m[k] = *c.LastSeenAt
 		}
 	}
 	return m
