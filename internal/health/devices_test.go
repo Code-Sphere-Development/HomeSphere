@@ -344,6 +344,30 @@ func TestSignalWeak(t *testing.T) {
 	}
 }
 
+// TestStaleByDevice: a sensor without an own threshold is stale only if no
+// capability of its device reported lately (a plugin that sends changes
+// only never refreshes values that stay the same).
+func TestStaleByDevice(t *testing.T) {
+	seen := func(at time.Time) *time.Time { return &at }
+	old, fresh := t0, t0.Add(10*time.Hour)
+	caps := []devices.CapHealth{
+		{CapabilityID: "static", DeviceID: "d1", Type: devices.CapSensor, Availability: devices.AvailAvailable, LastSeenAt: seen(old)},
+		{CapabilityID: "load", DeviceID: "d1", Type: devices.CapSensor, Availability: devices.AvailAvailable, LastSeenAt: seen(fresh)},
+		{CapabilityID: "dead", DeviceID: "d2", Type: devices.CapSensor, Availability: devices.AvailAvailable, LastSeenAt: seen(old)},
+	}
+	res := checkDevices(deviceInput{caps: caps, now: fresh.Add(time.Minute), loc: time.UTC})
+	if len(res.problems) != 1 || res.problems[0].CapabilityID != "dead" || res.problems[0].Kind != KindStale {
+		t.Fatalf("%+v", res.problems)
+	}
+	// An own threshold stays per capability.
+	d := time.Hour
+	caps[0].StaleAfter = &d
+	res = checkDevices(deviceInput{caps: caps, now: fresh.Add(time.Minute), loc: time.UTC})
+	if len(res.problems) != 2 {
+		t.Fatalf("%+v", res.problems)
+	}
+}
+
 func TestStaleSensor(t *testing.T) {
 	f := newFixture(t)
 	s := f.capability("s", devices.PluginCapability{Type: devices.CapSensor})

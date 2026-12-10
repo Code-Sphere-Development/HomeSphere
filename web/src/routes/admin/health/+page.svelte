@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { request } from '$lib/api';
+  import { groupProblems } from '$lib/health';
   import { formatBytes, label } from '$lib/admin/format';
   import { problemDetail, problemKey, problemSubject, type Problem } from '$lib/admin/health';
   import { listAreasWithFloors, listDevices, type AdminArea, type AdminDevice } from '$lib/admin/types';
@@ -68,7 +69,7 @@
     { key: 'severity', label: t('admin.health.severity'), sortable: true, value: (p: Problem) => label('health.severity', p.severity), sortValue: (p: Problem) => [p.severity === 'problem' ? 0 : 1, Date.parse(p.since)] },
     { key: 'kind', label: t('admin.health.kind'), sortable: true, value: (p: Problem) => label('health.kinds', p.kind) },
     { key: 'subject', label: t('admin.health.subject'), sortable: true, value: (p: Problem) => problemSubject(p, deviceName, pluginName) },
-    { key: 'detail', label: t('admin.health.detail'), sortable: true, value: (p: Problem) => problemDetail(p, t, pluginName) },
+    { key: 'detail', label: t('admin.health.detail'), sortable: true, value: (p: Problem & { count?: number }) => [problemDetail(p, t, pluginName), (p.count ?? 1) > 1 ? t('health.grouped_values', { count: p.count ?? 1 }) : ''].filter(Boolean).join(' · ') },
     { key: 'since', label: t('admin.health.since'), sortable: true, value: (p: Problem) => formatDate(new Date(p.since)), sortValue: (p: Problem) => Date.parse(p.since) }
   ];
   const pluginCols = [
@@ -100,7 +101,7 @@
   </p>
 
   <h2>{t('admin.health.platform_problems')}</h2>
-  <DataTable columns={problemCols} rows={report.problems} rowKey={problemKey} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')} />
+  <DataTable columns={problemCols} rows={groupProblems(report.problems)} rowKey={problemKey} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')} />
 
   {#if report.plugins}
     <h2>{t('admin.plugins.title')}</h2>

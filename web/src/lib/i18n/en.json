@@ -577,6 +577,7 @@
       "backup_remote_failed": "cloud backup failed"
     },
     "problem_count": "{count} reports",
+    "grouped_values": "{count} values",
     "checked_at": "checked {time}",
     "since": "since {time}",
     "no_problems": "No problems.",

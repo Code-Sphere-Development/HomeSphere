@@ -225,6 +225,7 @@ type deviceResult struct {
 // fills it in from when it first saw them.
 func checkDevices(in deviceInput) deviceResult {
 	res := deviceResult{exempt: map[string]bool{}}
+	deviceSeen := lastSeenByDevice(in.caps)
 	for _, c := range in.caps {
 		base := Problem{CapabilityID: c.CapabilityID, DeviceID: c.DeviceID, AreaID: c.AreaID, PluginID: c.PluginID}
 		add := func(kind, severity string, since time.Time, detail map[string]any) {
@@ -270,9 +271,19 @@ func checkDevices(in deviceInput) deviceResult {
 				add(KindUnresponsive, SeverityWarning, u.recent, map[string]any{"failure_rate": failureRate(u)})
 			}
 			if threshold, ok := staleThreshold(c); ok && c.Availability != devices.AvailUnavailable && c.LastSeenAt != nil {
-				if limit := laterOf(*c.LastSeenAt, windowEnd).Add(threshold); in.now.After(limit) {
+				// Without an own threshold the whole device counts: a plugin
+				// that reports only changes (systemmonitor: OS, totals, ...)
+				// never refreshes the values that do not change, yet the
+				// device is alive as long as any of its values arrives.
+				seen := *c.LastSeenAt
+				if c.StaleAfter == nil || *c.StaleAfter <= 0 {
+					if d, ok := deviceSeen[c.DeviceID]; ok && d.After(seen) {
+						seen = d
+					}
+				}
+				if limit := laterOf(seen, windowEnd).Add(threshold); in.now.After(limit) {
 					add(KindStale, SeverityWarning, limit, map[string]any{
-						"last_seen_at": *c.LastSeenAt, "stale_after_seconds": int64(threshold / time.Second)})
+						"last_seen_at": seen, "stale_after_seconds": int64(threshold / time.Second)})
 				}
 			}
 		}
@@ -326,6 +337,17 @@ func failureRate(u unconfirmedStats) float64 {
 		return 0
 	}
 	return float64(u.count) / float64(total)
+}
+
+// lastSeenByDevice is the latest last_seen_at of any capability per device.
+func lastSeenByDevice(caps []devices.CapHealth) map[string]time.Time {
+	m := make(map[string]time.Time)
+	for _, c := range caps {
+		if c.LastSeenAt != nil && c.LastSeenAt.After(m[c.DeviceID]) {
+			m[c.DeviceID] = *c.LastSeenAt
+		}
+	}
+	return m
 }
 
 // staleThreshold is the capability's own threshold, else the default of its

@@ -577,6 +577,7 @@
       "backup_remote_failed": "Cloud-Sicherung fehlgeschlagen"
     },
     "problem_count": "{count} Meldungen",
+    "grouped_values": "{count} Werte",
     "checked_at": "geprüft {time}",
     "since": "seit {time}",
     "no_problems": "Keine Probleme.",
