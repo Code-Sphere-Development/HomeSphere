@@ -76,7 +76,7 @@
     pill={look.pill}
     row={oneRow}
     nosym={tight}
-    nomore={oneRow && props.size.w <= 3}
+    nomore={tight}
     wide={props.size.w >= 2}
     accent={look.accent}
     vertical={look.vertical}
@@ -115,6 +115,7 @@
 
 <style>
   .adjust {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -144,17 +145,27 @@
   }
   /* A tight row without a state line: the target number stays visible. */
   .adjust.force .target {
-    display: block;
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    overflow: visible;
+    white-space: normal;
   }
   .compact .target {
     flex: none;
     min-width: 3.6rem;
     font-size: var(--font-size-m);
   }
-  /* A narrow pill keeps − and + and drops the number. */
+  /* A narrow row keeps − and + and hides the number visually (it stays readable for screen readers). */
   @container tile (max-width: 14rem) {
     .compact .target {
-      display: none;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
   }
   .target {

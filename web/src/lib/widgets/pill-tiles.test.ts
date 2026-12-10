@@ -255,8 +255,8 @@ test('climate vertical in one row stays the plain tile (as before)', () => {
   expect(container.querySelector('.adjust')).toBeNull();
 });
 
-test('climate one row: + raises the target; the hidden "..." is marked nomore up to three cells', async () => {
-  const { props, command } = setup(thermostat({ mode: 'heat', current_temperature: 20, target_temperature: 22 }), {}, { size: { w: 3, h: 1 } });
+test('climate one row: + raises the target; the hidden "..." is marked nomore only for two cells', async () => {
+  const { props, command } = setup(thermostat({ mode: 'heat', current_temperature: 20, target_temperature: 22 }), {}, { size: { w: 2, h: 1 } });
   const { container } = render(Climate, props);
   expect(container.querySelector('.tile.nomore')).toBeTruthy();
   await fireEvent.click(container.querySelectorAll('.adjust button')[1]);
@@ -264,6 +264,15 @@ test('climate one row: + raises the target; the hidden "..." is marked nomore up
   cleanup();
   const wide = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 4, h: 1 } }).props);
   expect(wide.container.querySelector('.tile.nomore')).toBeNull();
+  cleanup();
+  const three = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 3, h: 1 } }).props);
+  expect(three.container.querySelector('.tile.nomore')).toBeNull();
+});
+
+test('climate one row: the target number stays in the DOM (visually hidden when narrow) and the "…" keeps its place', () => {
+  const { container } = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 20, target_temperature: 22 }), { show_state: false }, { size: { w: 3, h: 1 } }).props);
+  expect(container.querySelector('.adjust .target')?.textContent).toContain('22');
+  expect(container.querySelector('.tile.row:not(.nomore) button.more')).toBeTruthy();
 });
 
 test('default-style light: the fill is only shown, no drag or arrow keys; the level is clamped', async () => {

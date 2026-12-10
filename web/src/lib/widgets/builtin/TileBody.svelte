@@ -703,8 +703,9 @@
     position: absolute;
     top: 0;
     right: 0;
-    width: 2.75rem;
-    height: 2.75rem;
+    /* hit area 2rem (32px, above the 24px WCAG minimum) = the room the controls reserve on the right */
+    width: 2rem;
+    height: 2rem;
     margin: 0;
     border-radius: 0 var(--radius-l) 0 var(--radius-m);
   }
