@@ -73,7 +73,7 @@ func (r *runner) targetFailure(path, typ string, err error) bool {
 // owner may only see are skipped with a step. A named single light is run as
 // it is (path itself), so the usual refusals show. It returns false if do
 // failed on one, and records a skipped step if there was nothing to do.
-func (r *runner) eachLight(ctx context.Context, n *Node, path string, do func(path, capID string) bool) bool {
+func (r *runner) eachLight(ctx context.Context, n *Node, path string, do func(path, capID string, fanout bool) bool) bool {
 	caps, fanout, err := r.lightTargets(ctx, n)
 	if err != nil {
 		return r.targetFailure(path, n.Type, err)
@@ -84,7 +84,7 @@ func (r *runner) eachLight(ctx context.Context, n *Node, path string, do func(pa
 				Error: "not a light"})
 			return false
 		}
-		return do(path, caps[0])
+		return do(path, caps[0], false)
 	}
 	ok, handled := true, 0
 	for i, id := range caps {
@@ -98,7 +98,13 @@ func (r *runner) eachLight(ctx context.Context, n *Node, path string, do func(pa
 			continue
 		}
 		handled++
-		if !do(p, id) {
+		// A light that cannot be reached is skipped (with a note in the
+		// trace); the others go on.
+		if _, res, ok := r.readState(ctx, id); !ok && (res.reason == ReasonUnavailable || res.reason == ReasonUnknown) {
+			r.add(Step{Path: p, Type: n.Type, CapabilityID: id, Result: StepSkipped, Reason: res.reason})
+			continue
+		}
+		if !do(p, id, true) {
 			ok = false
 		}
 	}
@@ -117,7 +123,7 @@ func (r *runner) areaCommand(ctx context.Context, n *Node, path string) bool {
 		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonInvalid, Error: err.Error()})
 		return false
 	}
-	return r.eachLight(ctx, n, path, func(p, capID string) bool {
+	return r.eachLight(ctx, n, path, func(p, capID string, _ bool) bool {
 		return r.command(ctx, p, n.Type, capID, devices.Command{Name: n.Name, Args: args})
 	})
 }
@@ -127,12 +133,12 @@ func (r *runner) areaCommand(ctx context.Context, n *Node, path string) bool {
 // light counts as 0, an on light without a reported brightness as 100). Below
 // 0 the light is turned off; a light that would not change is left alone.
 func (r *runner) brightnessStep(ctx context.Context, n *Node, path string) bool {
-	return r.eachLight(ctx, n, path, func(p, capID string) bool {
-		return r.stepOne(ctx, p, n, capID)
+	return r.eachLight(ctx, n, path, func(p, capID string, fanout bool) bool {
+		return r.stepOne(ctx, p, n, capID, fanout)
 	})
 }
 
-func (r *runner) stepOne(ctx context.Context, path string, n *Node, capID string) bool {
+func (r *runner) stepOne(ctx context.Context, path string, n *Node, capID string, fanout bool) bool {
 	st, res, ok := r.readState(ctx, capID)
 	if !ok {
 		s := Step{Path: path, Type: n.Type, CapabilityID: capID, Result: StepError, Reason: res.reason}
@@ -144,6 +150,10 @@ func (r *runner) stepOne(ctx context.Context, path string, n *Node, capID string
 		}
 		r.add(s)
 		return false
+	}
+	if !dimmable(st) {
+		r.add(Step{Path: path, Type: n.Type, CapabilityID: capID, Result: StepSkipped, Reason: ReasonNotDimmable})
+		return true
 	}
 	cur := currentBrightness(st)
 	next := math.Min(100, math.Max(0, cur+float64(n.Step)))
@@ -158,9 +168,23 @@ func (r *runner) stepOne(ctx context.Context, path string, n *Node, capID string
 	return r.command(ctx, path, n.Type, capID, cmd)
 }
 
+// dimmable reports whether a light can be dimmed as far as its report
+// tells: an on light that reports no brightness only switches on and off.
+// (An off light reports none either way, so it is tried.)
+func dimmable(st devices.CapState) bool {
+	m, ok := reportedMap(st)
+	if !ok {
+		return false
+	}
+	if on, isBool := m["on"].(bool); isBool && !on {
+		return true
+	}
+	_, has := m["brightness"]
+	return has
+}
+
 // currentBrightness is the brightness (0 to 100) a light reports: 0 while
-// off, the reported brightness while on, 100 for an on light that reports
-// none.
+// off, the reported brightness while on.
 func currentBrightness(st devices.CapState) float64 {
 	m, ok := reportedMap(st)
 	if !ok {
@@ -172,5 +196,5 @@ func currentBrightness(st devices.CapState) float64 {
 	if b, ok := number(m["brightness"]); ok {
 		return math.Min(100, math.Max(0, math.Round(b)))
 	}
-	return 100
+	return 0
 }

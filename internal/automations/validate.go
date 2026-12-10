@@ -43,6 +43,8 @@ type CapInfo struct {
 	// Type is the capability type ("light"); "" if the RefChecker does not
 	// tell (the type is then not checked).
 	Type string
+	// Group is true for a group capability.
+	Group bool
 }
 
 // AreaChecker is implemented by a RefChecker that knows the rooms (areas).
@@ -982,6 +984,15 @@ func (v *validator) mqttPublish(n *Node, path string) {
 		v.bad(CodeMissingField, path+".topic", "topic is required")
 	} else if err := mqtt.ValidPublishTopic(n.Topic); err != nil {
 		v.bad(CodeInvalidValue, path+".topic", "%s", err.Error())
+	} else if g, ok := v.autos.(TopicGuard); ok {
+		if err := g.CheckPublishTopic(v.ctx, n.Topic); err != nil {
+			v.bad(CodeInvalidValue, path+".topic", "%s", err.Error())
+		}
+	} else if err := CheckReservedTopic(n.Topic, nil); err != nil {
+		v.bad(CodeInvalidValue, path+".topic", "%s", err.Error())
+	}
+	if !v.a.AllowSecurity {
+		v.bad(CodeSecurityNotAllow, path, "publishing MQTT messages can steer devices behind a plugin; the rule needs allow_security")
 	}
 	if len(n.Payload) > mqtt.MaxPublishPayload {
 		v.bad(CodeInvalidValue, path+".payload", "payload is longer than %d bytes", mqtt.MaxPublishPayload)
@@ -1013,10 +1024,11 @@ func (v *validator) brightnessStep(n *Node, path string) {
 	case n.AreaID != "":
 		v.areaRef(n.AreaID, path+".area_id")
 	default:
-		// A group of lights and switches has the type switch; its lights
-		// are the ones that step (at run time).
-		if info, ok := v.capabilityGuard(n.CapabilityID, path+".capability_id"); ok &&
-			info.Type != "" && info.Type != string(devices.CapLight) && info.Type != string(devices.CapSwitch) {
+		// A light, or a group (a group of lights and switches has the type
+		// switch; its lights are the ones that step at run time). A plain
+		// socket is no light.
+		if info, ok := v.capabilityGuard(n.CapabilityID, path+".capability_id"); ok && info.Type != "" &&
+			info.Type != string(devices.CapLight) && !(info.Group && info.Type == string(devices.CapSwitch)) {
 			v.bad(CodeInvalidValue, path+".capability_id", "brightness_step needs a light or a group of lights, not %s", info.Type)
 		}
 	}

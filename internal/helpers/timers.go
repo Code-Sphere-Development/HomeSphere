@@ -266,9 +266,9 @@ func (s *Service) FinishTimer(ctx context.Context, id string) (Timer, error) {
 	})
 }
 
-// ResumeTimers finishes the timers that ran out while the core was not
-// running (they emit "finished" now). Call it once the automation engine
-// listens: Start only restores the running ones.
+// ResumeTimers arms the running timers and finishes the ones that ran out
+// while the core was not running (they emit "finished" now). Call it once
+// the automation engine listens: Start arms nothing.
 func (s *Service) ResumeTimers(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -278,10 +278,16 @@ func (s *Service) ResumeTimers(ctx context.Context) error {
 	}
 	now := s.now()
 	for _, r := range rows {
-		if r.State == TimerActive && !r.endsAt.After(now) {
+		switch {
+		case r.State != TimerActive:
+		case !r.endsAt.After(now):
+			// Ran out while the core was down (or just now): exactly one
+			// "finished", the timer is idle afterwards.
 			if err := s.finishLocked(ctx, r); err != nil {
 				slog.Error("helpers: finish expired timer", "timer", r.ID, "err", err)
 			}
+		default:
+			s.scheduleTimerLocked(r.ID, r.endsAt)
 		}
 	}
 	return nil
@@ -452,7 +458,7 @@ func (s *Service) publishTimer(ctx context.Context, r timerRow, finished bool) e
 		Capabilities: []devices.PluginCapability{
 			{ExternalID: ext, Key: "timer", Name: r.Name, Type: devices.CapSelect,
 				Attributes: map[string]any{"options": []string{TimerIdle, TimerActive, TimerPaused}}},
-			{ExternalID: evExt, Key: "finished", Name: r.Name + " abgelaufen", Type: devices.CapEvent,
+			{ExternalID: evExt, Key: "finished", Name: r.Name + " " + s.finishedWord(ctx), Type: devices.CapEvent,
 				Attributes: map[string]any{"events": []string{TimerEventFinished}}},
 		},
 	})
@@ -479,7 +485,17 @@ func (s *Service) publishTimer(ctx context.Context, r timerRow, finished bool) e
 	return s.reg.ApplyStateFromPlugin(ctx, devices.HelpersPluginID, evExt, devices.AvailAvailable, "", []byte(ev), now)
 }
 
-// startTimers reports every timer and arms the running ones (Start).
+// finishedWord is "abgelaufen" or "finished" in the instance's language.
+func (s *Service) finishedWord(ctx context.Context) string {
+	if s.Locale != nil && s.Locale(ctx) == "en" {
+		return "finished"
+	}
+	return "abgelaufen"
+}
+
+// startTimers reports every timer (Start). Nothing is armed and nothing
+// finishes here: the automations listen only later, so ResumeTimers arms the
+// running ones and finishes the expired ones once they do.
 func (s *Service) startTimers(ctx context.Context) error {
 	rows, err := s.timerRows(ctx)
 	if err != nil {
@@ -488,11 +504,6 @@ func (s *Service) startTimers(ctx context.Context) error {
 	for _, r := range rows {
 		if err := s.publishTimer(ctx, r, false); err != nil {
 			return fmt.Errorf("helpers: report timer %s: %w", r.ID, err)
-		}
-		// One that ran out while the core was down waits for ResumeTimers: its
-		// event must reach the automations, which listen only later.
-		if r.State == TimerActive && r.endsAt.After(s.now()) {
-			s.scheduleTimerLocked(r.ID, r.endsAt)
 		}
 	}
 	return nil

@@ -18,7 +18,7 @@ beforeEach(() => {
     { id: 'n1', name: 'Absenk', min: 10, max: 20, step: 0.5, unit: '°C', value: 17.5 }
   ];
   timers = [
-    { id: 't1', name: 'Waschmaschine', duration_seconds: 5400, state: 'active', remaining_seconds: 600, finishes_at: '2026-12-10T12:00:00Z' },
+    { id: 't1', name: 'Waschmaschine', duration_seconds: 5400, state: 'active', remaining_seconds: 600, finishes_at: new Date(Date.now() + 600_000).toISOString() },
     { id: 't2', name: 'Ei', duration_seconds: 300, state: 'idle', remaining_seconds: 0, finishes_at: null }
   ];
   vi.stubGlobal(
@@ -96,7 +96,7 @@ test('timers are listed sorted by name with duration and state; control buttons 
   const body = [...table.querySelectorAll('tbody tr')];
   expect(body.map((r) => r.querySelector('td')?.textContent)).toEqual(['Ei', 'Waschmaschine']);
   expect(body[1].textContent).toContain('1 h 30 min');
-  expect(body[1].textContent).toContain('läuft (noch 10 min)');
+  expect(body[1].textContent).toMatch(/läuft \(noch (9 min 5\d s|10 min)\)/);
   const idle = within(body[0] as HTMLElement);
   expect((idle.getByRole('button', { name: 'Pausieren' }) as HTMLButtonElement).disabled).toBe(true);
   expect((idle.getByRole('button', { name: 'Abbrechen' }) as HTMLButtonElement).disabled).toBe(true);

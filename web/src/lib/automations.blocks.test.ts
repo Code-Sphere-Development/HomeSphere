@@ -275,8 +275,11 @@ describe('relative brightness and room targets', () => {
 describe('MQTT publish', () => {
   const trig = [{ type: 'interval', minutes: 5 }];
   const mqtt = (extra: Record<string, unknown>) => ({ type: 'mqtt_publish', topic: 'home/light', payload: 'on', ...extra });
-  const at = (a: unknown, opts: { ownerIsAdmin?: boolean } = {}) =>
-    validateDraft(rule(trig, [], [a]), { refs: lookup, ...opts }).map((i) => `${i.code}@${i.path}`);
+  const at = (a: unknown, opts: { ownerIsAdmin?: boolean; allowSecurity?: boolean } = {}) => {
+    const d = rule(trig, [], [a]);
+    d.allow_security = opts.allowSecurity ?? true;
+    return validateDraft(d, { refs: lookup, ownerIsAdmin: opts.ownerIsAdmin }).map((i) => `${i.code}@${i.path}`);
+  };
 
   test('valid messages', () => {
     expect(at(mqtt({}))).toEqual([]);
@@ -305,8 +308,15 @@ describe('MQTT publish', () => {
     expect(at(mqtt({ format: 'text', payload: '{"t": {value}}' }))).toEqual([]);
   });
 
-  test('only for rules of administrators', () => {
+  test('only for rules of administrators, and only with the security permission', () => {
     expect(at(mqtt({}), { ownerIsAdmin: false })).toEqual(['owner_not_admin@actions[0]']);
+    expect(at(mqtt({}), { allowSecurity: false })).toEqual(['security_not_allowed@actions[0]']);
+  });
+
+  test('topics of the core are refused (those of plugins by the core)', () => {
+    expect(at(mqtt({ topic: 'smarthome/x' }))).toEqual(['invalid_value@actions[0].topic']);
+    expect(at(mqtt({ topic: 'homesphere' }))).toEqual(['invalid_value@actions[0].topic']);
+    expect(at(mqtt({ topic: 'smarthomex/x' }))).toEqual([]);
   });
 
   test('summary', () => {

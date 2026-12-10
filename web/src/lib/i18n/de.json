@@ -3402,7 +3402,9 @@
         "on_undetermined": "als unbestimmt gewertet laut Einstellung",
         "self": "eine Regel schaltet sich nicht selbst",
         "rate_limited": "zu oft von Automationen geschaltet (Schleifenschutz)",
-        "no_target": "kein Licht, das der Besitzer steuern darf"
+        "no_target": "kein Licht, das der Besitzer steuern darf",
+        "reserved_topic": "Topic von Kern oder Plugin: dahin sendet keine Regel",
+        "not_dimmable": "Licht meldet keine Helligkeit (nicht dimmbar)"
       },
       "type": {
         "command": "Gerät steuern",
@@ -3712,10 +3714,10 @@
       "json": "JSON"
     },
     "retain": "Als „retained“ speichern (neue Abonnenten bekommen sie sofort; ein leerer Inhalt löscht sie)",
-    "mqtt_topic_hint": "Ein konkretes Topic, ohne # und +, nicht mit $ beginnend. Platzhalter gelten nur im Inhalt.",
+    "mqtt_topic_hint": "Ein konkretes Topic, ohne # und +, nicht mit $ beginnend und nicht unter den Topics von Plugins (z. B. zigbee2mqtt/…) oder des Kerns (smarthome/…). Platzhalter gelten nur im Inhalt.",
     "mqtt_payload_hint": "Platzhalter werden eingesetzt (Liste unten). Höchstens 64 KiB.",
     "mqtt_payload_json_hint": "Gültiges JSON; Platzhalter müssen innerhalb eines Strings stehen („{value}“), ihre Werte werden für JSON maskiert.",
-    "mqtt_hint": "Nur für Regeln von Administratoren. Die Nachricht geht an den MQTT-Broker des Kerns (Verwaltung › MQTT) und umgeht die Zugriffsregeln der Konten; läuft der Broker nicht, schlägt der Schritt fehl."
+    "mqtt_hint": "Nur für Regeln von Administratoren und nur mit der Freigabe „Darf sicherheitsrelevante Geräte steuern“: eine Nachricht kann Geräte steuern, die hinter PIN oder Sicherheitsschutz liegen. Sie geht an den MQTT-Broker des Kerns (Verwaltung › MQTT) und umgeht die Zugriffsregeln der Konten; Topics der Plugins und des Kerns sind gesperrt. Läuft der Broker nicht, schlägt der Schritt fehl."
   },
   "haimport": {
     "title": "HA-Import",
@@ -3789,7 +3791,8 @@
       "too_many_entities": "Zu viele Entitäten in einem Feld ({detail}).",
       "too_many_gaps": "Weitere Lücken werden nicht einzeln aufgeführt.",
       "source_bad_id": "Die ID der Automation in Home Assistant enthält unzulässige Zeichen; ein Import ist nicht möglich.",
-      "unknown_trigger_id": "Die Bedingung „Auslöser“ nennt eine Kennung, die kein übernommener Auslöser trägt (sie kann nie zutreffen): {detail}"
+      "unknown_trigger_id": "Die Bedingung „Auslöser“ nennt eine Kennung, die kein übernommener Auslöser trägt (sie kann nie zutreffen): {detail}",
+      "self_reference": "Die Automation schaltet sich selbst (oder fragt sich selbst ab): eine Regel schaltet sich nie selbst, der Teil entfällt: {detail}"
     },
     "dash": {
       "tab": "Dashboards",

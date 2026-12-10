@@ -133,7 +133,12 @@ type haResolver struct {
 	// rules maps the entity of an HA automation to the platform rule it
 	// was imported as (for automation.turn_on/off and automation states).
 	rules map[string]string
+	// self is the entity of the automation being translated.
+	self string
 }
+
+// SelfEntity implements haimport.SelfResolver.
+func (r *haResolver) SelfEntity() string { return r.self }
 
 // ResolveAutomation implements haimport.AutomationResolver.
 func (r *haResolver) ResolveAutomation(entityID string) (string, bool) {
@@ -224,6 +229,7 @@ func (s *server) haTranslate(ctx context.Context, list []haAutomation, owner str
 			items = append(items, it)
 			continue
 		}
+		res.self = h.EntityID
 		a, gaps := haimport.Translate(h.Config, res)
 		if res.err != nil {
 			return nil, res.err

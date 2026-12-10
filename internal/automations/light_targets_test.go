@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 
 	"smarthome/internal/devices"
@@ -279,7 +280,8 @@ func TestValidateBrightnessStepAndAreaTargets(t *testing.T) {
 	refs := newRefs()
 	refs.caps["temp"] = CapInfo{Type: "sensor"}
 	refs.caps["dimmer"] = CapInfo{Type: "light"}
-	refs.caps["group"] = CapInfo{Type: "switch"}
+	refs.caps["group"] = CapInfo{Type: "switch", Group: true}
+	refs.caps["socket"] = CapInfo{Type: "switch"}
 	step := func(body string) string { return `{"type":"brightness_step",` + body + `}` }
 	for _, ok := range []string{
 		step(`"capability_id":"dimmer","step":10`), step(`"capability_id":"group","step":-100`), step(`"area_id":"room1","step":5,"continue_on_error":true`),
@@ -298,6 +300,7 @@ func TestValidateBrightnessStepAndAreaTargets(t *testing.T) {
 		{"unknown capability", step(`"capability_id":"zz","step":5`), CodeUnknownRef},
 		{"unknown room", step(`"area_id":"zz","step":5`), CodeUnknownRef},
 		{"a sensor", step(`"capability_id":"temp","step":5`), CodeInvalidValue},
+		{"a plain socket", step(`"capability_id":"socket","step":5`), CodeInvalidValue},
 		{"security relevant light", step(`"capability_id":"lock","step":5`), CodeSecurityNotAllow},
 		{"command on a room and a capability", `{"type":"command","area_id":"room1","capability_id":"lamp","name":"turn_off"}`, CodeInvalidValue},
 		{"command on a room, not a light command", `{"type":"command","area_id":"room1","name":"lock"}`, CodeInvalidValue},
@@ -313,4 +316,85 @@ func TestValidateBrightnessStepAndAreaTargets(t *testing.T) {
 	// A RefChecker that does not know rooms treats every room as unknown.
 	type onlyRefs struct{ RefChecker }
 	wantCode(t, Validate(rule(eventDef(okTrigger, ``, step(`"area_id":"room1","step":5`))), onlyRefs{newRefs()}), CodeUnknownRef)
+}
+
+// Lights that cannot be dimmed or reached are skipped with a note; the others go on.
+func TestBrightnessStepSkipsWhatCannotBeDimmedOrReached(t *testing.T) {
+	f := newEngineFixture(t)
+	k := addKitchen(t, f)
+	f.report(t, "k1", `{"on":true}`) // on, no brightness: no dimmer
+	f.reportAvail(t, "k2", devices.AvailUnavailable, "")
+	// a third light in the room that works
+	err := f.reg.UpsertFromPlugin(context.Background(), "sim", devices.PluginDevice{ExternalID: "kd", Name: "Küche", SuggestedArea: "Küche",
+		Capabilities: []devices.PluginCapability{
+			{ExternalID: "k1", Key: "k1", Name: "Decke", Type: devices.CapLight},
+			{ExternalID: "k2", Key: "k2", Name: "Leiste", Type: devices.CapLight},
+			{ExternalID: "ks", Key: "ks", Name: "Steckdose", Type: devices.CapSwitch},
+			{ExternalID: "k3", Key: "k3", Name: "Spots", Type: devices.CapLight},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := f.reg.CapabilityBySource(context.Background(), "sim", "k3")
+	f.caps["k3"] = id
+	f.report(t, "k3", `{"on":true,"brightness":50}`)
+	f.sim.takenWithArgs()
+	a := f.rule(t, RunQueued, false, pressTrigger, ``, fmt.Sprintf(`{"type":"brightness_step","area_id":%q,"step":10}`, k.area))
+	f.press1(t)
+	tr := f.waitTraces(t, a.ID, 1)[0]
+	if tr.Result != ResultOK {
+		t.Fatalf("%s %s", tr.Result, tr.Steps)
+	}
+	reasons := map[string]string{}
+	for _, s := range steps(t, tr) {
+		reasons[s.CapabilityID] = s.Reason
+	}
+	if reasons[k.k1] != ReasonNotDimmable || reasons[k.k2] != ReasonUnavailable {
+		t.Fatalf("reasons %v", reasons)
+	}
+	wantCalls(t, f.sim.takenWithArgs(), "k3:set_brightness map[value:60]")
+	// A room command skips the unreachable light too.
+	cmd := f.rule(t, RunQueued, false, `{"type":"event","capability_id":"$button","events":["double_press"]}`, ``,
+		fmt.Sprintf(`{"type":"command","area_id":%q,"name":"turn_off"}`, k.area))
+	f.press(t, "double_press")
+	if tr := f.waitTraces(t, cmd.ID, 1)[0]; tr.Result != ResultOK {
+		t.Fatalf("room command: %s %s", tr.Result, tr.Steps)
+	}
+}
+
+// Two rules toggling the same rule at once: every toggle sees the state the
+// previous one left.
+func TestSwitchingTogglesOneAtATime(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := context.Background()
+	target := f.rule(t, RunQueued, false, `{"type":"state","capability_id":"$lamp","to":"on"}`, ``, fanOn)
+	a := f.rule(t, RunQueued, true, pressTrigger, ``, fmt.Sprintf(`{"type":"automation","automation_ids":[%q],"toggle":true}`, target.ID))
+	r := &runner{e: f.eng, a: a, actor: f.owner}
+	n := &Node{Type: "automation", Toggle: true, AutomationIDs: []string{target.ID}}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			r.switchOne(ctx, n, target.ID, fmt.Sprintf("p%d", i))
+		}(i)
+	}
+	wg.Wait()
+	if !enabledOf(t, f, target.ID) { // an even number of toggles
+		t.Fatal("a toggle read a stale state")
+	}
+	// Refused switches (limit) are not counted before they happen: only the 8 made ones.
+	if n := len(f.eng.switches[target.ID]); n != 8 {
+		t.Fatalf("%d counted switches", n)
+	}
+}
+
+func TestDryRunUnknownTriggerID(t *testing.T) {
+	f := newEngineFixture(t)
+	a := f.rule(t, RunQueued, false, `{"type":"event","capability_id":"$button","events":["press"],"id":"taste"}`, ``, fanOn)
+	_, err := f.eng.DryRun(context.Background(), a.ID, &TriggerInfo{Type: "event", ID: "gibts-nicht"})
+	wantCode(t, err, CodeUnknownRef)
+	if _, err := f.eng.DryRun(context.Background(), a.ID, &TriggerInfo{Type: "event", ID: "taste"}); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -3402,7 +3402,9 @@
         "on_undetermined": "counted as set in the condition's setting",
         "self": "a rule does not switch itself",
         "rate_limited": "switched by automations too often (loop protection)",
-        "no_target": "no light the owner may control"
+        "no_target": "no light the owner may control",
+        "reserved_topic": "topic of the core or a plugin: rules do not publish there",
+        "not_dimmable": "light reports no brightness (not dimmable)"
       },
       "type": {
         "command": "Control a device",
@@ -3712,10 +3714,10 @@
       "json": "JSON"
     },
     "retain": "Keep as retained (new subscribers get it at once; an empty payload clears it)",
-    "mqtt_topic_hint": "A concrete topic, without # and +, not starting with $. Placeholders work in the payload only.",
+    "mqtt_topic_hint": "A concrete topic, without # and +, not starting with $ and not below the topics of plugins (e.g. zigbee2mqtt/…) or of the core (smarthome/…). Placeholders work in the payload only.",
     "mqtt_payload_hint": "Placeholders are filled in (list below). At most 64 KiB.",
     "mqtt_payload_json_hint": "Valid JSON; placeholders must sit inside a string (\"{value}\"), their values are escaped for JSON.",
-    "mqtt_hint": "Only for rules of administrators. The message goes to the core's MQTT broker (Administration › MQTT) and bypasses the accounts' access rules; if the broker is not running the step fails."
+    "mqtt_hint": "Only for rules of administrators and only with the permission \"May control security relevant devices\": a message can steer devices behind a PIN or security protection. It goes to the core's MQTT broker (Administration › MQTT) and bypasses the accounts' access rules; topics of plugins and of the core are blocked. If the broker is not running the step fails."
   },
   "haimport": {
     "title": "HA import",
@@ -3789,7 +3791,8 @@
       "too_many_entities": "Too many entities in one field ({detail}).",
       "too_many_gaps": "Further gaps are not listed one by one.",
       "source_bad_id": "The automation's ID in Home Assistant contains characters that are not allowed; it cannot be imported.",
-      "unknown_trigger_id": "The trigger condition names an id no imported trigger has (it can never match): {detail}"
+      "unknown_trigger_id": "The trigger condition names an id no imported trigger has (it can never match): {detail}",
+      "self_reference": "The automation switches itself (or asks about itself): a rule never switches itself, the part is left out: {detail}"
     },
     "dash": {
       "tab": "Dashboards",

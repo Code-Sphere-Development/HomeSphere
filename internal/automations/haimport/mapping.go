@@ -38,6 +38,7 @@ const (
 	CodeIncompleteCond    = "incomplete_condition" // a guard could not be translated completely
 	CodeTooManyEntities   = "too_many_entities"
 	CodeTooManyGaps       = "too_many_gaps"
+	CodeSelfReference     = "self_reference"     // the automation switches itself (a rule never does)
 	CodeUnknownTriggerID  = "unknown_trigger_id" // condition: trigger names an id no translated trigger has
 )
 

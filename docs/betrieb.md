@@ -1275,7 +1275,9 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   **Auslöser „Timer läuft ab“** (`{"type":"timer_finished","timer_id":"…"}`; kein „Warten auf“) und **Bedingung
   „Timer-Zustand“** (`{"type":"timer","timer_id":"…","to":"active"}`). **Neustart:** das Ende steht in der Datenbank; ein
   laufender Timer läuft weiter, ein pausierter behält die Restzeit, und einer, der bei ausgeschaltetem Kern ablief, meldet
-  „abgelaufen“, sobald die Automationen nach dem Start laufen. Löschen eines laufenden Timers endet ihn ohne Ereignis.
+  genau einmal „abgelaufen“. Beides geschieht erst, wenn die Automationen nach dem Start laufen (`ResumeTimers`): der Start
+  des Kerns plant keine Timer ein und meldet nichts, auch kein Ende kurz nach dem Start geht verloren. Der Ereignisname
+  des Geräts („… abgelaufen“ / „… finished“) folgt der Sprache der Instanz. In der Helfer-Tabelle zählt die Restzeit live herunter. Löschen eines laufenden Timers endet ihn ohne Ereignis.
   Die Migration `0068_helper_numbers_timers.sql` legt nur zwei neue Tabellen an; vorhandene Daten bleiben unberührt.
 - **Dauer an Erreichbarkeit und Gesundheit:** Die Auslöser „Erreichbarkeit“ (`availability`) und „Gesundheitsproblem“
   (`health`) haben ein optionales `for_seconds`: sie feuern erst, wenn das Gerät so lange nicht (bzw. wieder) erreichbar
@@ -1286,9 +1288,10 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
 
 - **Relative Helligkeit und Räume als Ziel:** Die Aktion „Helligkeit ändern (relativ)“
   (`{"type":"brightness_step","capability_id":"…","step":-20}`, `step` ganzzahlig von −100 bis 100, nicht 0) rechnet
-  vom **aktuellen** Wert jedes Lichts: ein ausgeschaltetes zählt als 0 %, ein eingeschaltetes ohne gemeldete Helligkeit als
-  100 %; das Ergebnis wird auf 0 bis 100 begrenzt, 0 schaltet das Licht aus (`turn_off`), alles darüber wird als
-  `set_brightness` gesendet; ändert sich nichts (schon ganz hell oder aus), wird nichts gesendet (Schritt „übersprungen:
+  vom **aktuellen** Wert jedes Lichts: ein ausgeschaltetes zählt als 0 %;
+  das Ergebnis wird auf 0 bis 100 begrenzt, 0 schaltet das Licht aus (`turn_off`), alles darüber wird als
+  `set_brightness` gesendet; ein eingeschaltetes Licht, das **keine Helligkeit meldet** (nicht dimmbar), wird übersprungen
+  (Grund `not_dimmable`; die Validierung lässt nur Lichter und Lichtgruppen zu, keine Steckdosen); ändert sich nichts (schon ganz hell oder aus), wird nichts gesendet (Schritt „übersprungen:
   schon richtig“). Ziel ist ein Licht, eine **Lichtgruppe** (jedes Mitglied geht von seiner eigenen Helligkeit aus) oder mit
   `"area_id":"…"` **alle Lichter eines Raums**. Mit `area_id` statt `capability_id` kann auch die Aktion „Gerät steuern“
   alle Lichter eines Raums schalten (`turn_on`, `turn_off`, `toggle`, `set_brightness`, `set_color_temp`, `set_color`);
@@ -1297,13 +1300,22 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   Sicherheits- und PIN-Prüfung, Handbefehl-Sperre, Hin-und-her-Erkennung und Protokoll (Schritte `actions[n].targets[i]`).
   Lichter, die der Besitzer nicht sehen darf, werden übergangen, ohne dass das Protokoll sie nennt; solche, die er nur sehen
   darf, erscheinen als „übersprungen“; findet sich gar kein Licht, ist der Schritt „übersprungen: kein Licht, das der
-  Besitzer steuern darf“ (`no_target`) und die Regel läuft weiter. Der Geräte-Befehlssatz (Plugins, SDK-Vertrag) bleibt
+  Besitzer steuern darf“ (`no_target`) und die Regel läuft weiter. Ein **nicht erreichbares** Licht eines Raums oder einer
+  Gruppe wird mit Hinweis (`unavailable`/`unknown`) übersprungen, die übrigen werden geschaltet; nur ein einzeln genanntes,
+  nicht erreichbares Licht lässt den Schritt scheitern. Der Geräte-Befehlssatz (Plugins, SDK-Vertrag) bleibt
   unverändert: der Kern rechnet vor dem Senden auf `set_brightness` um.
 
 - **MQTT-Nachricht senden** (Aktion `mqtt_publish`; der Kern hat den MQTT-Broker eingebaut, Verwaltung → MQTT):
   `{"type":"mqtt_publish","topic":"magicmirror/licht","payload":"{device}: {value}","retain":true,"qos":1,"format":"text"}`.
-  Nur für Regeln von **Administratoren** (beim Speichern `owner_not_admin`, bei jedem Lauf geprüft). Die Nachricht geht als
-  der Kern selbst in den Broker, also **an den Zugriffsregeln der MQTT-Konten vorbei**; deshalb nur Administratoren. Das Topic
+  Nur für Regeln von **Administratoren** (beim Speichern `owner_not_admin`, bei jedem Lauf geprüft) **mit der Freigabe
+  „Darf sicherheitsrelevante Geräte steuern“** (`allow_security`; sonst `security_not_allowed`, zur Laufzeit abgelehnt).
+  Warum: Die Nachricht geht als der Kern selbst in den Broker, also **an den Zugriffsregeln der MQTT-Konten vorbei**, und eine
+  MQTT-Nachricht kann Geräte steuern, die über die Befehlswege hinter PIN-Schutz oder Sicherheitsfreigabe liegen (etwa
+  `zigbee2mqtt/<Gerät>/set` oder `…/bridge/request/…`). **Gesperrt** sind deshalb alle Topics **auf oder unter den
+  `mqtt_topics`-Präfixen der Plugins** (auch deaktivierter) und unter denen des Kerns (`smarthome`, `homesphere`); das wird
+  beim Speichern (`invalid_value`) und bei jedem Lauf geprüft (Schritt abgelehnt mit Grund `reserved_topic`), denn Plugins
+  können nach dem Speichern dazukommen. **Erlaubt** bleibt alles andere, etwa Topics eigener Geräte oder Anzeigen
+  (`magicmirror/…`); wer ein Plugin-Gerät steuern will, nimmt die Aktion „Gerät steuern“ mit ihren Prüfungen. Das Topic
   ist wörtlich (Platzhalter gelten nur im Inhalt): konkret, ohne `#` und `+`, nicht mit `$` beginnend, höchstens 512 Bytes.
   Der Inhalt darf die Platzhalter der Benachrichtigungen enthalten (siehe oben), höchstens 64 KiB; `retain` speichert die
   Nachricht im Broker (ein leerer Inhalt mit `retain` löscht sie), `qos` ist 0, 1 oder 2 (Standard 0). **`format: "json"`**:
@@ -1572,9 +1584,12 @@ nichts verändert, und HA-Automationen laufen dort weiter.
   umgerechnet) wird zur Aktion „Helligkeit ändern (relativ)“; Werte außerhalb von −100 bis 100, 0, die Kombination mit
   `brightness_pct` und Vorlagen fallen als Lücke weg. Ziele per `area_id` (Raum) bleiben eine Lücke (`target_scope`): HA-Räume
   lassen sich nicht automatisch HomeSphere-Räumen zuordnen, die Aktion legt man von Hand an.
-- **MQTT:** `mqtt.publish` mit `topic`, einem Text-, Zahlen- oder Wahrheitswert als `payload`, `retain` und `qos` wird zur Aktion
-  „MQTT-Nachricht senden“ (Besitzer: der Importierende, also Administrator). Vorlagen in Topic oder Inhalt, Wildcard-Topics,
-  `evaluate_payload` und strukturierte Inhalte fallen als Lücke weg.
+- **MQTT:** `mqtt.publish` ist eine Lücke (`security_relevant`): die Aktion braucht `allow_security`, das ein Import keiner Regel
+  gibt. Der Administrator legt sie von Hand an.
+- **Selbstbezug:** schaltet oder fragt eine Automation sich selbst, entfällt der Teil mit der Lücke `self_reference` (eine Regel
+  schaltet sich nie selbst); bei einer Bedingung ist die Regel dann nicht übernehmbar.
+- **Standard-ID:** Ein Auslöser ohne `id:` hat in HA seinen Listenindex als ID; `condition: trigger` mit `"0"`, `"1"` … wird
+  richtig zugeordnet (der Auslöser bekommt dann die Kennung `0`, `1` …).
 - **Zahlen und Dauer:** `input_number.set_value` wird zu `set_value` auf der Zahl, wenn die Brücke die Entität als Gerät
   kennt; `state … to: unavailable` mit `for` wird zum Auslöser „Erreichbarkeit“ mit Dauer (`for_seconds`). `timer.*`-Aufrufe
   gibt es als Lücke (`unsupported_service`): Timer-Helfer lassen sich nicht automatisch zuordnen, die Aktion „Timer

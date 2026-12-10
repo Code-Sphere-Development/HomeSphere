@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"smarthome/internal/audit"
@@ -36,11 +37,9 @@ func (s *Service) AutomationExists(ctx context.Context, id string) (bool, error)
 	return err == nil, err
 }
 
-// allowSwitch counts a switch of rule id at now and reports whether it is
-// within the limit.
-func (e *Engine) allowSwitch(id string, now time.Time) bool {
-	e.switchMu.Lock()
-	defer e.switchMu.Unlock()
+// recentSwitches returns the switches of rule id within the window (and
+// forgets older ones).
+func (e *Engine) recentSwitches(id string, now time.Time) []time.Time {
 	if e.switches == nil {
 		e.switches = map[string][]time.Time{}
 	}
@@ -50,12 +49,37 @@ func (e *Engine) allowSwitch(id string, now time.Time) bool {
 			recent = append(recent, t)
 		}
 	}
-	if len(recent) >= maxSwitches {
-		e.switches[id] = recent
-		return false
+	e.switches[id] = recent
+	return recent
+}
+
+// switchAllowed reports whether rule id may be switched once more within the
+// limit; noteSwitch counts a switch that was made.
+func (e *Engine) switchAllowed(id string, now time.Time) bool {
+	e.switchMu.Lock()
+	defer e.switchMu.Unlock()
+	return len(e.recentSwitches(id, now)) < maxSwitches
+}
+
+func (e *Engine) noteSwitch(id string, now time.Time) {
+	e.switchMu.Lock()
+	defer e.switchMu.Unlock()
+	e.switches[id] = append(e.recentSwitches(id, now), now)
+}
+
+// switchLock returns the lock that serializes the switching of rule id: read,
+// change and reload happen as one, so two toggles cannot both read the old
+// state.
+func (e *Engine) switchLock(id string) *sync.Mutex {
+	e.switchMu.Lock()
+	defer e.switchMu.Unlock()
+	if e.switchLocks == nil {
+		e.switchLocks = map[string]*sync.Mutex{}
 	}
-	e.switches[id] = append(recent, now)
-	return true
+	if e.switchLocks[id] == nil {
+		e.switchLocks[id] = &sync.Mutex{}
+	}
+	return e.switchLocks[id]
 }
 
 // ownerAdmin reports whether the rule's owner is (still) an enabled
@@ -105,6 +129,9 @@ func (r *runner) switchOne(ctx context.Context, n *Node, id, path string) bool {
 	if id == r.a.ID {
 		return finish(StepRefused, ReasonSelf, nil)
 	}
+	lock := e.switchLock(id)
+	lock.Lock()
+	defer lock.Unlock()
 	target, err := e.deps.Store.Get(ctx, id)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -122,7 +149,7 @@ func (r *runner) switchOne(ctx context.Context, n *Node, id, path string) bool {
 		return finish(StepOK, "", nil) // already as wanted: nothing to do, nothing to count
 	case r.dry:
 		return finish(StepWouldRun, "", nil)
-	case !e.allowSwitch(id, e.deps.Clock.Now()):
+	case !e.switchAllowed(id, e.deps.Clock.Now()):
 		slog.Warn("automations: rule switched too often by automations", "automation", id, "by", r.a.ID)
 		return finish(StepRefused, ReasonRateLimited, nil)
 	}
@@ -132,9 +159,17 @@ func (r *runner) switchOne(ctx context.Context, n *Node, id, path string) bool {
 		return finish(StepError, ReasonError, err)
 	}
 	if err := e.Reload(wctx, id); err != nil {
+		// The engine could not take the change over: put the old state back
+		// (and count nothing), so the stored and the running state agree.
 		slog.Error("automations: reload after switching", "automation", id, "err", err)
+		if _, rerr := e.deps.Store.SetEnabled(wctx, id, target.Enabled); rerr != nil {
+			slog.Error("automations: roll back switching", "automation", id, "err", rerr)
+		} else if rerr := e.Reload(wctx, id); rerr != nil {
+			slog.Error("automations: reload after rolling back", "automation", id, "err", rerr)
+		}
 		return finish(StepError, ReasonError, err)
 	}
+	e.noteSwitch(id, e.deps.Clock.Now())
 	e.auditSwitch(wctx, r.a, target, want)
 	return finish(StepOK, "", nil)
 }

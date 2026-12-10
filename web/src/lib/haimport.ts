@@ -104,6 +104,7 @@ export const GAP_CODES = [
   'cut_after_gap',
   'incomplete_condition',
   'unknown_trigger_id',
+  'self_reference',
   'too_many_entities',
   'too_many_gaps'
 ] as const;

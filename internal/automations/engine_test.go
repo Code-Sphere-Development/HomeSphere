@@ -286,7 +286,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 func (f *engineFixture) startEngine(t *testing.T) {
 	t.Helper()
 	eng := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
-		Users: policy.NewIdentityLookup(f.ident), Notifier: f.notes, Clock: f.clock, Location: time.UTC, Audit: f.audit, MQTT: f.mqtt})
+		Users: policy.NewIdentityLookup(f.ident), Notifier: f.notes, Clock: f.clock, Location: time.UTC, Audit: f.audit, MQTT: f.mqtt, TopicGuard: f.svc})
 	f.mu.Lock()
 	f.eng = eng
 	f.mu.Unlock()

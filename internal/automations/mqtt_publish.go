@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"smarthome/internal/audit"
 	"smarthome/internal/mqtt"
@@ -14,6 +17,34 @@ import (
 // (*mqtt.Broker).
 type MQTTPublisher interface {
 	Publish(topic string, payload []byte, retain bool, qos byte) error
+}
+
+// TopicGuard says whether a rule may publish to a topic: it returns an error
+// naming why not for the topics that steer the core or a plugin (the topic
+// prefixes plugins declare as mqtt_topics, e.g. zigbee2mqtt/…, and the core's
+// own). Plugins can come after a rule was saved, so it is asked again at run
+// time.
+type TopicGuard interface {
+	CheckPublishTopic(ctx context.Context, topic string) error
+}
+
+// coreTopicPrefixes are reserved for the core itself.
+var coreTopicPrefixes = []string{"smarthome", "homesphere"}
+
+// ReservedTopicError builds the error for a topic below prefix.
+func ReservedTopicError(prefix string) error {
+	return fmt.Errorf("the topic is below %q, which steers the core or a plugin; rules do not publish there", prefix)
+}
+
+// CheckReservedTopic reports whether topic lies on or below one of the
+// prefixes (the core's and the given plugin ones).
+func CheckReservedTopic(topic string, pluginPrefixes []string) error {
+	for _, p := range append(slices.Clone(coreTopicPrefixes), pluginPrefixes...) {
+		if topic == p || strings.HasPrefix(topic, p+"/") {
+			return ReservedTopicError(p)
+		}
+	}
+	return nil
 }
 
 // Payload formats of the mqtt_publish action.
@@ -54,6 +85,15 @@ func (r *runner) mqttPublish(ctx context.Context, n *Node, path string) bool {
 		return finish(StepRefused, ReasonOwnerNotAdmin, nil)
 	case e.deps.MQTT == nil:
 		return finish(StepError, ReasonUnsupported, nil)
+	case !r.a.AllowSecurity:
+		// A message can steer devices behind a plugin's PIN and security
+		// protection: like a security relevant command, it needs the permission.
+		return finish(StepRefused, ReasonSecurity, nil)
+	}
+	if e.deps.TopicGuard != nil {
+		if err := e.deps.TopicGuard.CheckPublishTopic(ctx, n.Topic); err != nil {
+			return finish(StepRefused, ReasonReservedTopic, err)
+		}
 	}
 	msg := Notification{Body: n.Payload}
 	var esc func(string) string

@@ -448,6 +448,7 @@
     <PlaceholderHelp oninsert={(p) => insertPlaceholder('payload', p)} />
     <label class="field inline"><input type="checkbox" checked={node.retain === true} onchange={(e) => flag('retain', e.currentTarget.checked)} /> {t('automations.retain')}</label>
     <label class="field inline"><input type="checkbox" checked={node.continue_on_error === true} onchange={(e) => flag('continue_on_error', e.currentTarget.checked)} /> {t('automations.continue_on_error')}</label>
+    {#if !env.allowSecurity}<p class="meta warn" role="note">{t('automations.security_needed')}</p>{/if}
     <p class="meta">{t('automations.mqtt_hint')}</p>
   {:else if node.type === 'brightness_step'}
     <div class="ae-grid">

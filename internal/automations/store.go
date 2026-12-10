@@ -20,6 +20,20 @@ type Service struct {
 	db   *store.DB
 	refs RefChecker
 	now  func() time.Time
+	// guard refuses reserved MQTT topics (UseTopicGuard).
+	guard func(ctx context.Context, topic string) error
+}
+
+// UseTopicGuard sets what refuses the MQTT topics rules may not publish to
+// (checked when saving a rule and again when it runs).
+func (s *Service) UseTopicGuard(f func(ctx context.Context, topic string) error) { s.guard = f }
+
+// CheckPublishTopic implements TopicGuard.
+func (s *Service) CheckPublishTopic(ctx context.Context, topic string) error {
+	if s.guard == nil {
+		return CheckReservedTopic(topic, nil)
+	}
+	return s.guard(ctx, topic)
 }
 
 // New returns a Service on db that checks references with refs.

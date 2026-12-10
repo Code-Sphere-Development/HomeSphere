@@ -157,6 +157,8 @@ type EngineDeps struct {
 	// MQTT, if set, carries out mqtt_publish actions (without it they fail
 	// as unsupported).
 	MQTT MQTTPublisher
+	// TopicGuard, if set, refuses topics rules may not publish to.
+	TopicGuard TopicGuard
 	// Locale, if set, gives the instance's language ("de" or "en") for the
 	// values that message placeholders insert; default de.
 	Locale func(ctx context.Context) string
@@ -241,8 +243,9 @@ type Engine struct {
 
 	// switches are the recent switches of rules by automation actions, per
 	// switched rule (see allowSwitch).
-	switchMu sync.Mutex
-	switches map[string][]time.Time
+	switchMu    sync.Mutex
+	switches    map[string][]time.Time
+	switchLocks map[string]*sync.Mutex
 }
 
 // Stats are the engine's counters. BusDropped counts bus events the engine
@@ -898,11 +901,15 @@ func (e *Engine) DryRunRule(ctx context.Context, a Automation, trig *TriggerInfo
 		// A simulated trigger may name the trigger by its ID (then the
 		// index follows) or by its index (then the ID follows).
 		if info.ID != "" {
+			found := false
 			for i, n := range def.Triggers {
 				if n.ID == info.ID {
-					info.Index = i
+					info.Index, found = i, true
 					break
 				}
+			}
+			if !found {
+				return Trace{}, fail(CodeUnknownRef, "trigger.id", "no trigger of the rule has the id %q", info.ID)
 			}
 		} else if info.Index >= 0 && info.Index < len(def.Triggers) {
 			info.ID = def.Triggers[info.Index].ID

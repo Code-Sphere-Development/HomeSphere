@@ -109,6 +109,8 @@ export const ACTION_TYPES = ['command', 'set_mode', 'notify', 'delay', 'wait', '
 export const PLACEHOLDERS = ['device', 'capability', 'area', 'value', 'time', 'date', 'trigger_id'] as const;
 const PLACEHOLDER_RE = /\{(device|capability|area|value|time|date|trigger_id|state:[A-Za-z0-9_-]{1,64})\}/g;
 /** Limits of the mqtt_publish action, as the core checks them. */
+/** Topics of the core itself; the topics of plugins (mqtt_topics) are refused by the core as well. */
+export const RESERVED_TOPICS = ['smarthome', 'homesphere'];
 export const MQTT_PAYLOAD_MAX = 64 * 1024;
 export const MQTT_TOPIC_MAX = 512;
 const STATE_PLACEHOLDER_RE = /\{state:([A-Za-z0-9_-]{1,64})\}/g;
@@ -944,10 +946,12 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
         break;
       case 'mqtt_publish': {
         adminOwner(path);
+        // Like a security relevant command: a message can steer a device behind a plugin.
+        if (!d.allow_security) bad('security_not_allowed', path);
         const topic = str(n, 'topic');
         const bytes = new TextEncoder().encode(topic).length;
         if (!topic) bad('missing_field', `${path}.topic`);
-        else if (bytes > MQTT_TOPIC_MAX || /[#+\u0000]/.test(topic) || topic.startsWith('$')) bad('invalid_value', `${path}.topic`);
+        else if (bytes > MQTT_TOPIC_MAX || /[#+\u0000]/.test(topic) || topic.startsWith('$') || RESERVED_TOPICS.some((p) => topic === p || topic.startsWith(`${p}/`))) bad('invalid_value', `${path}.topic`);
         const payload = str(n, 'payload');
         if (new TextEncoder().encode(payload).length > MQTT_PAYLOAD_MAX) bad('invalid_value', `${path}.payload`);
         const qos = n.qos;

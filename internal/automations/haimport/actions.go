@@ -3,13 +3,10 @@ package haimport
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"sort"
-	"strconv"
 	"strings"
 
 	"smarthome/internal/automations"
-	"smarthome/internal/mqtt"
 )
 
 // ---- actions ---------------------------------------------------------------
@@ -310,72 +307,12 @@ func (t *translator) serviceCall(m map[string]any, svc, path string, depth int) 
 	return out
 }
 
-// mqttPublish: mqtt.publish with a topic and a plain payload becomes the
-// mqtt_publish action (for administrators). A payload or topic template
-// and options with a meaning of their own (evaluate_payload) are left out.
-func (t *translator) mqttPublish(data map[string]any, path string) []automations.Node {
-	used := map[string]bool{}
-	topic, has, err := strData(data, "topic", used)
-	switch {
-	case err != nil:
-		t.gap(path+".data.topic", templateOrBad(err), err.Error())
-		return nil
-	case !has:
-		t.gap(path+".data.topic", CodeBadValue, "topic is missing")
-		return nil
-	}
-	if err := mqtt.ValidPublishTopic(topic); err != nil {
-		t.gap(path+".data.topic", CodeBadValue, err.Error())
-		return nil
-	}
-	n := automations.Node{Type: "mqtt_publish", Topic: topic}
-	if v, ok := data["payload"]; ok {
-		used["payload"] = true
-		switch x := v.(type) {
-		case string:
-			if isTemplate(x) {
-				t.gap(path+".data.payload", CodeTemplate, "payload")
-				return nil
-			}
-			n.Payload = x
-		case float64:
-			n.Payload = strconv.FormatFloat(x, 'f', -1, 64)
-		case bool:
-			n.Payload = strconv.FormatBool(x)
-		default:
-			t.gap(path+".data.payload", CodeBadValue, "payload must be a text, a number or true/false")
-			return nil
-		}
-	}
-	if v, ok := data["retain"]; ok {
-		used["retain"] = true
-		b, isBool := v.(bool)
-		if !isBool {
-			t.gap(path+".data.retain", CodeBadValue, "retain")
-			return nil
-		}
-		n.Retain = b
-	}
-	if f, ok, err := numData(data, "qos", used); err != nil || ok && (f < 0 || f > mqtt.MaxPublishQoS || f != math.Trunc(f)) {
-		t.gap(path+".data.qos", CodeBadValue, "qos must be 0, 1 or 2")
-		return nil
-	} else if ok {
-		n.QoS = int(f)
-	}
-	for k := range data {
-		if !used[k] {
-			t.gap(path+".data."+k, CodeIgnoredData, k)
-			return nil
-		}
-	}
-	return t.one(path, n)
-}
-
-func templateOrBad(err error) string {
-	if _, ok := err.(errTemplate); ok {
-		return CodeTemplate
-	}
-	return CodeBadValue
+// mqttPublish: an MQTT message can steer devices behind a plugin, so it needs
+// the permission for security relevant actions, which an import never gives
+// a rule: the call is a gap, the administrator adds the action by hand.
+func (t *translator) mqttPublish(_ map[string]any, path string) []automations.Node {
+	t.gap(path, CodeSecurity, "mqtt.publish: add the action by hand (it needs allow_security)")
+	return nil
 }
 
 // automationCall: automation.turn_on, turn_off and toggle on imported

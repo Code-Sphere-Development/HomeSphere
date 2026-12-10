@@ -66,6 +66,10 @@ type Service struct {
 
 	// timerRT are the armed run-outs of the running timers; timerSeq is the
 	// last sequence number of a "finished" event (see timers.go).
+	// Locale, if set, gives the instance's language ("de" or "en") for the
+	// names the service gives to devices (default de).
+	Locale func(ctx context.Context) string
+
 	timerRT  map[string]*timerRun
 	timerSeq int64
 

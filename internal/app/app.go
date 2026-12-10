@@ -327,6 +327,10 @@ func New(cfg Config) (*App, error) {
 	// The core's own helper devices (modes) are commanded by the helpers
 	// service, plugin devices by the plugin host.
 	a.helpers = helpers.New(db, a.devices, a.bus)
+	a.helpers.Locale = func(ctx context.Context) string {
+		l, _ := a.settings.GetString(ctx, plugins.SettingLocale)
+		return l
+	}
 	// The HomeSphere app's devices (iPhones) are the other core-owned source.
 	a.mobile = mobile.New(db, a.devices, a.grants, a.settings)
 	a.mobile.Presence = a.helpers // a registered phone counts for its user's presence
@@ -389,6 +393,15 @@ func New(cfg Config) (*App, error) {
 		return len(cals) > 0
 	})
 	a.automations = automations.New(db, automations.NewRegistryRefs(a.devices, a.helpers, a.identity, a.taskAuto, a.calendarAuto))
+	// Rules do not publish MQTT messages below the topics of plugins (their
+	// mqtt_topics, whether enabled or not) or of the core.
+	a.automations.UseTopicGuard(func(ctx context.Context, topic string) error {
+		var prefixes []string
+		for _, p := range a.host.List(ctx) {
+			prefixes = append(prefixes, p.Manifest.MQTTTopics...)
+		}
+		return automations.CheckReservedTopic(topic, prefixes)
+	})
 	// Notifications: the center of every user; Web Push and Telegram
 	// register as channels.
 	a.notifier = notify.New(notify.Config{DB: db, Users: a.identity, Access: a.devices, Bus: a.bus,
@@ -428,6 +441,8 @@ func New(cfg Config) (*App, error) {
 		Geo:      geo,
 		Audit:    a.audit,
 		MQTT:     a.mqtt,
+		// Asked again at run time: plugins can come after a rule was saved.
+		TopicGuard: a.automations,
 		Locale: func(ctx context.Context) string {
 			l, _ := a.settings.GetString(ctx, plugins.SettingLocale)
 			return l

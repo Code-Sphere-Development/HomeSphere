@@ -106,7 +106,11 @@ func (r registryRefs) Capability(ctx context.Context, id string) (CapInfo, bool,
 	if err != nil {
 		return CapInfo{}, false, err
 	}
-	return CapInfo{SecurityRelevant: c.SecurityRelevant, RequirePIN: c.RequirePIN, Type: string(c.Type)}, true, nil
+	info := CapInfo{SecurityRelevant: c.SecurityRelevant, RequirePIN: c.RequirePIN, Type: string(c.Type)}
+	if d, err := r.reg.GetDevice(ctx, c.DeviceID); err == nil {
+		info.Group = d.IsGroup
+	}
+	return info, true, nil
 }
 
 // AreaExists implements AreaChecker.

@@ -46,6 +46,13 @@ type AutomationResolver interface {
 	ResolveAutomation(entityID string) (string, bool)
 }
 
+// SelfResolver is implemented by a Resolver that knows which HA automation
+// entity is being translated: a rule never switches itself, so calls on that
+// entity are a gap of their own.
+type SelfResolver interface {
+	SelfEntity() string
+}
+
 // ResolverFunc is a Resolver as a function.
 type ResolverFunc func(entityID string) (Cap, bool)
 
@@ -116,6 +123,10 @@ type translator struct {
 	// (registering), the HA id of each is mapped to the platform trigger
 	// IDs it became (HA ids need not be unique, platform ones are);
 	// condition: trigger reads the map afterwards.
+	// referenced are the trigger ids named by condition: trigger anywhere in
+	// the configuration; a trigger without id: gets its list index as id in
+	// HA ("0", "1", …), which only matters if something names it.
+	referenced  map[string]bool
 	registering bool
 	trigIDs     map[string][]string
 	usedIDs     map[string]bool
@@ -249,6 +260,8 @@ func Translate(cfg json.RawMessage, r Resolver) (automations.Automation, []Gap) 
 
 	var def automations.EventDefinition
 	def.Version = automations.DefinitionVersion
+	t.referenced = map[string]bool{}
+	collectTriggerRefs(root, t.referenced)
 	t.registering, t.trigIDs, t.usedIDs = true, map[string][]string{}, map[string]bool{}
 	def.Triggers = t.triggers(trigs, trigKey, 1)
 	t.registering = false
@@ -563,9 +576,19 @@ func clockParts(v any) (h, m int, sec float64, ok bool) {
 	return h, m, sec, true
 }
 
+// isSelf reports whether entityID is the automation being translated.
+func (t *translator) isSelf(entityID string) bool {
+	sr, ok := t.res.(SelfResolver)
+	return ok && sr.SelfEntity() != "" && sr.SelfEntity() == entityID
+}
+
 // resolveAutomation looks up the rule an HA automation entity was imported
 // as; one that is not (yet) imported is reported like an unknown entity.
 func (t *translator) resolveAutomation(entityID, path string) (string, bool) {
+	if t.isSelf(entityID) {
+		t.gap(path, CodeSelfReference, entityID)
+		return "", false
+	}
 	if ar, ok := t.res.(AutomationResolver); ok {
 		if id, found := ar.ResolveAutomation(entityID); found {
 			return id, true
@@ -624,11 +647,33 @@ func (t *translator) triggers(list []any, key string, depth int) []automations.N
 		}
 		nodes := t.trigger(m, path, depth)
 		if t.registering {
-			t.tagTriggers(m, nodes, path)
+			t.tagTriggers(m, nodes, path, i)
 		}
 		out = append(out, nodes...)
 	}
 	return out
+}
+
+// collectTriggerRefs adds the ids named by condition: trigger nodes anywhere
+// in v to refs.
+func collectTriggerRefs(v any, refs map[string]bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		if x["condition"] == "trigger" {
+			for _, raw := range asList(x["id"]) {
+				if id, ok := triggerHAID(map[string]any{"id": raw}); ok {
+					refs[id] = true
+				}
+			}
+		}
+		for _, e := range x {
+			collectTriggerRefs(e, refs)
+		}
+	case []any:
+		for _, e := range x {
+			collectTriggerRefs(e, refs)
+		}
+	}
 }
 
 // triggerHAID reads the id of a HA trigger: a text or a number.
@@ -652,8 +697,15 @@ func validTriggerID(s string) bool {
 // are shared freely between triggers; platform ids are unique within a rule,
 // so later ones get a numeric suffix (the trigger condition accepts all of
 // them).
-func (t *translator) tagTriggers(m map[string]any, nodes []automations.Node, path string) {
+func (t *translator) tagTriggers(m map[string]any, nodes []automations.Node, path string, index int) {
 	haID, has := triggerHAID(m)
+	if !has {
+		// HA's default id of a trigger is its index in the list; it is
+		// taken only if a condition names it.
+		if def := strconv.Itoa(index); t.referenced[def] {
+			haID, has = def, true
+		}
+	}
 	if !has || len(nodes) == 0 {
 		return
 	}

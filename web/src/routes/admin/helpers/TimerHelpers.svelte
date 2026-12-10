@@ -42,10 +42,18 @@
     }
     loaded = true;
   }
-  onMount(load);
+  // The remaining time of a running timer counts down on the page.
+  let now = $state(Date.now());
+  onMount(() => {
+    void load();
+    const tick = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(tick);
+  });
+  const remaining = (tm: TimerHelper) =>
+    tm.state === 'active' && tm.finishes_at ? Math.max(0, Math.ceil((new Date(tm.finishes_at).getTime() - now) / 1000)) : tm.remaining_seconds;
 
   const stateText = (tm: TimerHelper) =>
-    t(`admin.helpers.timer_${tm.state}`) + (tm.state === 'idle' ? '' : ` (${t('admin.helpers.remaining', { time: formatDuration(tm.remaining_seconds) })})`);
+    t(`admin.helpers.timer_${tm.state}`) + (tm.state === 'idle' ? '' : ` (${t('admin.helpers.remaining', { time: formatDuration(remaining(tm)) })})`);
   const columns = [
     { key: 'name', label: t('admin.helpers.name'), sortable: true, value: (tm: TimerHelper) => tm.name },
     { key: 'duration', label: t('admin.helpers.duration'), sortable: true, value: (tm: TimerHelper) => formatDuration(tm.duration_seconds), sortValue: (tm: TimerHelper) => tm.duration_seconds },

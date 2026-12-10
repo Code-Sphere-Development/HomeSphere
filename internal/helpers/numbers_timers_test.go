@@ -11,6 +11,7 @@ import (
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/policy"
+	"smarthome/internal/store"
 )
 
 func (f *fixture) ext(t *testing.T, ext string) string {
@@ -350,9 +351,13 @@ func TestTimerSurvivesRestart(t *testing.T) {
 	if evs := got(); len(evs) != 0 {
 		t.Fatalf("events before resuming: %+v", evs)
 	}
-	// Start does not emit; the running timers continue on their end times.
+	// Start arms nothing and emits nothing; the running timer keeps its end time.
 	if v, _ := f.svc.Timer(ctx, run.ID); v.State != TimerActive || v.RemainingSeconds != 600-60-180 {
 		t.Fatalf("running timer %+v", v)
+	}
+	f.clock.Advance(0)
+	if evs := got(); len(evs) != 0 {
+		t.Fatalf("events before resuming: %+v", evs)
 	}
 	if v, _ := f.svc.Timer(ctx, paused.ID); v.State != TimerPaused || v.RemainingSeconds != 540 {
 		t.Fatalf("paused timer %+v", v)
@@ -480,5 +485,54 @@ func TestNumbersAndTimersAreNotOrphans(t *testing.T) {
 		if _, err := f.reg.CapabilityBySource(ctx, devices.HelpersPluginID, ext); err != nil {
 			t.Errorf("%s gone after restart: %v", ext, err)
 		}
+	}
+}
+
+// Start plans nothing: an end time in the past finishes exactly once in
+// ResumeTimers, one shortly after the start is armed there.
+func TestTimerEndsAroundTheStart(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	past, _ := f.svc.CreateTimer(ctx, "Vorbei", 60)
+	soon, _ := f.svc.CreateTimer(ctx, "Gleich", 60)
+	f.svc.StartTimer(ctx, past.ID, 0)
+	f.svc.StartTimer(ctx, soon.ID, 0)
+	f.svc.Close()
+	// The stored end of "past" lies a day back, the one of "soon" 5 s ahead.
+	f.clock.Advance(time.Second)
+	for id, d := range map[string]time.Duration{past.ID: -24 * time.Hour, soon.ID: 5 * time.Second} {
+		if _, err := f.db.Exec(`UPDATE helper_timers SET ends_at = ? WHERE id = ?`, store.FormatTime(f.clock.Now().Add(d)), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := f.timerEvents(t)
+	f.restart(t)
+	f.clock.Advance(time.Minute) // Start armed nothing: even a minute later no event
+	if evs := got(); len(evs) != 0 {
+		t.Fatalf("events from Start: %+v", evs)
+	}
+	if err := f.svc.ResumeTimers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ResumeTimers(ctx); err != nil { // a second call changes nothing
+		t.Fatal(err)
+	}
+	evs := got()
+	// Both ended before ResumeTimers (the clock moved on): one event each, no more.
+	if len(evs) != 2 || evs[0].CapabilityID == evs[1].CapabilityID {
+		t.Fatalf("events %+v", evs)
+	}
+	// One that still has time is armed by ResumeTimers.
+	again, _ := f.svc.CreateTimer(ctx, "Noch", 60)
+	f.svc.StartTimer(ctx, again.ID, 0)
+	f.svc.Close()
+	f.restart(t)
+	f.svc.ResumeTimers(ctx)
+	if evs := got(); len(evs) != 2 { // got() is cumulative
+		t.Fatalf("a running timer finished early: %+v", evs)
+	}
+	f.clock.Advance(61 * time.Second)
+	if evs := got(); len(evs) != 3 {
+		t.Fatalf("armed timer: %+v", evs)
 	}
 }

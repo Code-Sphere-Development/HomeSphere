@@ -49,6 +49,13 @@ func pub(topic, payloadJSON string) string {
 	return fmt.Sprintf(`{"type":"mqtt_publish","topic":%q,"payload":%s}`, topic, payloadJSON)
 }
 
+// secRule is a rule that may publish (MQTT needs allow_security).
+func secRule(def string) Automation {
+	a := rule(def)
+	a.AllowSecurity = true
+	return a
+}
+
 func TestValidateMQTTPublish(t *testing.T) {
 	for _, ok := range []string{
 		pub("home/light", `"on"`),
@@ -56,7 +63,7 @@ func TestValidateMQTTPublish(t *testing.T) {
 		`{"type":"mqtt_publish","topic":"a/b"}`, // an empty payload (clears a retained message)
 		`{"type":"mqtt_publish","topic":"a/b","payload":"{state:lamp}"}`,
 	} {
-		if err := Validate(rule(eventDef(okTrigger, ``, ok)), newRefs()); err != nil {
+		if err := Validate(secRule(eventDef(okTrigger, ``, ok)), newRefs()); err != nil {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
@@ -72,18 +79,18 @@ func TestValidateMQTTPublish(t *testing.T) {
 		{"payload too large", `{"type":"mqtt_publish","topic":"a","payload":"` + strings.Repeat("x", mqtt.MaxPublishPayload+1) + `"}`, CodeInvalidValue},
 		{"unknown capability in the payload", `{"type":"mqtt_publish","topic":"a","payload":"{state:ghost}"}`, CodeUnknownRef},
 	} {
-		wantCode(t, Validate(rule(eventDef(okTrigger, ``, c.action)), newRefs()), c.code)
+		wantCode(t, Validate(secRule(eventDef(okTrigger, ``, c.action)), newRefs()), c.code)
 	}
 	// Only for rules of administrators.
 	refs := newRefs()
 	refs.nonAdmins = map[string]bool{"u1": true}
-	wantCode(t, Validate(rule(eventDef(okTrigger, ``, pub("a/b", `"x"`))), refs), CodeOwnerNotAdmin)
+	wantCode(t, Validate(secRule(eventDef(okTrigger, ``, pub("a/b", `"x"`))), refs), CodeOwnerNotAdmin)
 }
 
 func TestMQTTPublishAction(t *testing.T) {
 	f := newEngineFixture(t)
 	temp, _ := addThermometer(t, f)
-	a := f.rule(t, RunQueued, false,
+	a := f.rule(t, RunQueued, true,
 		`{"type":"state","capability_id":"`+temp+`","op":"gt","value":20,"id":"warm"}`, ``,
 		`{"type":"mqtt_publish","topic":"wall/temperature","payload":"{device}: {value} ({trigger_id}) lamp {state:$lamp}","retain":true,"qos":1}`)
 	f.report(t, "temp", `{"value":21.5}`)
@@ -120,7 +127,7 @@ func TestMQTTPublishJSONEscapesValues(t *testing.T) {
 	f := newEngineFixture(t)
 	_, text := addThermometer(t, f)
 	f.report(t, "text", `{"value":"x\" , \"admin\": true, \"y\":\"\\"}`)
-	a := f.rule(t, RunQueued, false, pressTrigger, ``,
+	a := f.rule(t, RunQueued, true, pressTrigger, ``,
 		`{"type":"mqtt_publish","topic":"t","format":"json","payload":"{\"text\":\"{state:`+text+`}\",\"n\":1}"}`)
 	f.press(t, "press")
 	tr := f.waitTraces(t, a.ID, 1)[0]
@@ -143,7 +150,7 @@ func TestMQTTPublishJSONEscapesValues(t *testing.T) {
 func TestMQTTPublishFailuresAndRights(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
-	a := f.rule(t, RunQueued, false, pressTrigger, ``, pub("a/b", `"x"`)+`,`+fanOn)
+	a := f.rule(t, RunQueued, true, pressTrigger, ``, pub("a/b", `"x"`)+`,`+fanOn)
 	// The broker is not running: the step says unavailable and the run ends.
 	f.mqtt.err = mqtt.ErrNotRunning
 	f.press(t, "press")
@@ -178,11 +185,63 @@ func TestMQTTPublishFailuresAndRights(t *testing.T) {
 // An engine without a broker cannot publish.
 func TestMQTTPublishWithoutABroker(t *testing.T) {
 	f := newEngineFixture(t)
-	a := f.rule(t, RunQueued, false, pressTrigger, ``, pub("a/b", `"x"`))
+	a := f.rule(t, RunQueued, true, pressTrigger, ``, pub("a/b", `"x"`))
 	plain := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help, Users: policy.NewIdentityLookup(f.ident),
 		Clock: f.clock, Location: time.UTC})
 	tr, err := plain.DryRun(context.Background(), a.ID, nil)
 	if err != nil || tr.Result != ResultError || stepAt(t, tr, "actions[0]").Reason != ReasonUnsupported {
 		t.Fatalf("%v %s %s", err, tr.Result, tr.Steps)
+	}
+}
+
+// Topics of plugins and of the core are not for rules, and publishing needs
+// allow_security, as steering a device behind a PIN or a lock does.
+func TestMQTTPublishGuardsTopicsAndNeedsPermission(t *testing.T) {
+	// Saving: reserved topics and the missing permission.
+	wantCode(t, Validate(secRule(eventDef(okTrigger, ``, pub("smarthome/x", `"x"`))), newRefs()), CodeInvalidValue)
+	wantCode(t, Validate(rule(eventDef(okTrigger, ``, pub("a/b", `"x"`))), newRefs()), CodeSecurityNotAllow)
+
+	f := newEngineFixture(t)
+	f.svc.UseTopicGuard(func(_ context.Context, topic string) error { return CheckReservedTopic(topic, []string{"zigbee2mqtt"}) })
+	ctx := context.Background()
+	wantCode(t, func() error {
+		_, err := f.svc.Draft(ctx, NewRule{Name: "x", Kind: KindEvent, OwnerUserID: f.owner.UserID, AllowSecurity: true,
+			Definition: []byte(eventDef(`{"type":"event","capability_id":"`+f.caps["button"]+`","events":["press"]}`, ``, pub("zigbee2mqtt/bridge/request/permit_join", `"x"`)))})
+		return err
+	}(), CodeInvalidValue)
+	for _, bad := range []string{"zigbee2mqtt", "zigbee2mqtt/Lampe/set", "smarthome/a", "homesphere"} {
+		if f.svc.CheckPublishTopic(ctx, bad) == nil {
+			t.Errorf("%s allowed", bad)
+		}
+	}
+	if err := f.svc.CheckPublishTopic(ctx, "zigbee2mqttx/a"); err != nil {
+		t.Errorf("a neighbour name is no prefix: %v", err)
+	}
+
+	// Running: a plugin can come after saving (guard asked again), and a rule without the permission is refused.
+	a := f.rule(t, RunQueued, true, pressTrigger, ``, pub("late/plugin/set", `"x"`))
+	f.press(t, "press")
+	f.waitTraces(t, a.ID, 1)
+	if len(f.mqtt.take()) != 1 {
+		t.Fatal("not published before the plugin existed")
+	}
+	f.svc.UseTopicGuard(func(_ context.Context, topic string) error { return CheckReservedTopic(topic, []string{"late/plugin"}) })
+	f.press(t, "press")
+	tr := f.waitTraces(t, a.ID, 2)[1]
+	if s := stepAt(t, tr, "actions[0]"); tr.Result != ResultRefused || s.Reason != ReasonReservedTopic || len(f.mqtt.take()) != 0 {
+		t.Fatalf("reserved topic at run time: %s %s", tr.Result, tr.Steps)
+	}
+	// A stored rule that lost its permission is refused too.
+	if _, err := f.db.Exec(`UPDATE automations SET allow_security = 0, revision = revision + 1 WHERE id = ?`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.UseTopicGuard(nil)
+	if err := f.eng.Reload(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.press(t, "press")
+	tr = f.waitTraces(t, a.ID, 3)[2]
+	if s := stepAt(t, tr, "actions[0]"); s.Reason != ReasonSecurity || len(f.mqtt.take()) != 0 {
+		t.Fatalf("without the permission: %s %s", tr.Result, tr.Steps)
 	}
 }
