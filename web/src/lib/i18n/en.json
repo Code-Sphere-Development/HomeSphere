@@ -577,8 +577,9 @@
       "backup_remote_failed": "cloud backup failed"
     },
     "problem_count": "{count} reports",
-    "problem_count_devices": "{count} reports on {devices} devices",
-    "problem_count_device": "{count} reports on 1 device",
+    "problem_count_one": "1 report",
+    "on_devices": "on {devices} devices",
+    "on_devices_one": "on 1 device",
     "last_seen": "last seen {time}",
     "grouped_values": "{count} values",
     "checked_at": "checked {time}",

@@ -16,7 +16,7 @@ export interface Problem {
  * once per user (two administrators without 2FA). Changing details (the
  * counts of a mass outage) are not part of it.
  */
-export function problemKey(p: Problem): string {
+export function problemKey(p: Omit<Problem, 'detail'> & { detail?: Record<string, unknown> | null }): string {
   const d = p.detail ?? {};
   const who = typeof d.user_id === 'string' ? d.user_id : '';
   return [p.kind, p.capability_id ?? '', p.device_id ?? '', p.plugin_id ?? '', who].join('/');

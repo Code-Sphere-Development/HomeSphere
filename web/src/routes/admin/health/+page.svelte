@@ -73,6 +73,7 @@
     { key: 'detail', label: t('admin.health.detail'), sortable: true, value: (p: Problem) => problemDetail(p, t, pluginName) },
     { key: 'since', label: t('admin.health.since'), sortable: true, value: (p: Problem) => formatDate(new Date(p.since)), sortValue: (p: Problem) => Date.parse(p.since) }
   ];
+  const uid = $props.id();
   const capName = (id?: string) => devices.flatMap((d) => d.capabilities).find((c) => c.id === id)?.name || id || '';
   const pluginCols = [
     { key: 'id', label: t('admin.plugins.name'), sortable: true, value: (p: PluginHealth) => pluginName(p.id) },
@@ -106,7 +107,7 @@
   <DataTable columns={problemCols} rows={groupProblems(report.problems)} rowKey={problemKey} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')}>
     {#snippet cell(p, col, text)}
       {text}
-      {#if col.key === 'detail' && p.count > 1}<ProblemMembers members={p.members} name={capName} id={`pm-${problemKey(p)}`} />{/if}
+      {#if col.key === 'detail' && p.count > 1}<ProblemMembers members={p.members} name={capName} id={`${uid}-pm-${[...problemKey(p)].map((c) => c.charCodeAt(0).toString(16)).join('')}`} />{/if}
     {/snippet}
   </DataTable>
 

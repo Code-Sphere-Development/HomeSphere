@@ -92,6 +92,22 @@
 // button) asks for the same with Attributes["security_relevant"] = true when
 // it is created; an admin can change it afterwards.
 //
+// # Silent values (health: "meldet sich nicht mehr")
+//
+// The core warns when a sensor has not reported for 6 hours (default). An
+// admin can set another limit per capability (stale_after_seconds, 0 removes
+// it; not declared by the plugin). A plugin that reports only changes and
+// has values that hardly ever change (OS, kernel, total memory) declares
+// them with Attributes["report_on_change"] = true (default: not set, every
+// sensor is judged on its own). Such a sensor counts as alive as long as
+// the same plugin keeps reporting other, undeclared values of the same
+// device; it is still reported when the whole device falls silent. Only
+// plain sensors qualify, and a capability with its own stale_after is
+// always judged on its own.
+//
+//	pluginsdk.Capability{Key: "kernel", Type: pluginsdk.TypeSensor,
+//		Attributes: map[string]any{"report_on_change": true}}
+//
 // # Media players and text
 //
 // A media player always accepts turn_on, turn_off, play, pause, next,
