@@ -7,18 +7,23 @@
    * The statistics and the settings button of a capability on the device page.
    * Without statistics an invisible placeholder keeps the pencils of all rows
    * in one column (reserve). Dimmed until hover or focus; always clearly
-   * visible on touch screens.
+   * visible on touch screens. blank: only invisible placeholders of both
+   * buttons (the further rows of a capability with parts keep the columns).
    */
   let {
     name,
     onsettings,
     onstats,
-    reserve = true
-  }: { name: string; onsettings: () => void; onstats?: () => void; reserve?: boolean } = $props();
+    reserve = true,
+    blank = false
+  }: { name: string; onsettings: () => void; onstats?: () => void; reserve?: boolean; blank?: boolean } = $props();
 </script>
 
-<div class="tools">
-  {#if onstats}
+<div class="tools" aria-hidden={blank ? 'true' : undefined}>
+  {#if blank}
+    <span class="icon-btn blank"></span>
+    <span class="icon-btn blank"></span>
+  {:else if onstats}
     <button
       type="button"
       class="icon-btn"
@@ -31,7 +36,7 @@
   {:else if reserve}
     <span class="icon-btn blank" aria-hidden="true"></span>
   {/if}
-  <button
+  {#if !blank}<button
     type="button"
     class="icon-btn"
     aria-label={t('admin.devices.cap_settings_for', { name })}
@@ -39,7 +44,7 @@
     onclick={onsettings}
   >
     <Icon path={appIcons.edit} size="1.1em" />
-  </button>
+  </button>{/if}
 </div>
 
 <style>

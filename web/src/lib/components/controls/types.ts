@@ -1,3 +1,4 @@
+import type { CapPart } from '$lib/admin/capParts';
 import type { Capability, CapabilityState } from '$lib/devices';
 
 /**
@@ -23,4 +24,10 @@ export interface ControlProps {
    * exactly as on the dashboard.
    */
   compact?: boolean;
+  /**
+   * Renders only this part of the control (a row of its own on the device
+   * page); the name of the row is the part's, the aria-label is "<name>: <part>".
+   * Only the light knows parts so far. Unset, the whole control as ever.
+   */
+  part?: CapPart;
 }

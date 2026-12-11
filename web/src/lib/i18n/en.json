@@ -178,6 +178,7 @@
     "brightness": "Brightness",
     "color_temp": "Colour temperature",
     "color": "Colour",
+    "power": "On/off",
     "speed": "Speed",
     "position": "Playback position",
     "current_temperature": "Current",

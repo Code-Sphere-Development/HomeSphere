@@ -205,3 +205,11 @@ test('non-button with unknown state still shows the "unknown" label', () => {
   const { container } = render(CapabilityControl, { cap: { ...c, state: { ...c.state, availability: 'unknown', reported: null } } as Capability });
   expect(container.querySelector('[data-status="unknown"]')).not.toBeNull();
 });
+
+test('a light without part keeps the whole dashboard control', () => {
+  render(CapabilityControl, {
+    cap: cap({ type: 'light', reported: { on: true, brightness: 50 }, commands: ['turn_on', 'turn_off', 'set_brightness'] })
+  });
+  expect(screen.getByText('Helligkeit: 50 %')).toBeTruthy();
+  expect(screen.getByRole('switch', { name: 'Haupt' })).toBeTruthy();
+});
