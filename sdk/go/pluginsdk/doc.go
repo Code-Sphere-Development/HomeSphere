@@ -108,6 +108,33 @@
 //	pluginsdk.Capability{Key: "kernel", Type: pluginsdk.TypeSensor,
 //		Attributes: map[string]any{"report_on_change": true}}
 //
+// # Device page: groups and featured values
+//
+// The administration's device page shows the main functions (vacuum, climate,
+// light, media player, cover, fan, alarm, camera, water heater) as a bar on
+// top and every other capability as a slim row in a box. Two optional
+// attributes shape it:
+//
+//   - "group" (string, in the system language, Client.Locale): names the box
+//     the capability belongs to, e.g. "Cleaning" or "Station". Surrounding
+//     spaces are trimmed, at most 40 characters count; an empty or non-text
+//     value is ignored. Boxes of a plugin appear in the order their first
+//     capability is reported; capabilities without a group land in the
+//     built-in boxes (settings, switches, actions, sensors).
+//   - "featured" (bool): shows the value additionally as a chip next to the
+//     main function ("Error  Mop pad too wet"). Batteries (sensor with
+//     DisplayHint "battery") are shown there without it. The capability stays
+//     a row in its box.
+//
+// A chip is highlighted as a warning when the reported state of its
+// capability contains "problem": true. The plugin sets the key when the
+// current value is a problem (e.g. an error other than "no error"); without
+// the key the chip stays neutral.
+//
+//	pluginsdk.Capability{Key: "error", Type: pluginsdk.TypeSensor,
+//		Attributes: map[string]any{"group": "Cleaning", "featured": true}}
+//	// reported: map[string]any{"value": "mop_pad_wet", "problem": true}
+//
 // # Media players and text
 //
 // A media player always accepts turn_on, turn_off, play, pause, next,

@@ -10,7 +10,7 @@
    * Alarm: picking a mode does nothing by itself; only swiping the slider
    * to the end sends it.
    */
-  let { current, disabled, commands, run }: ControlProps = $props();
+  let { current, disabled, commands, run, compact = false }: ControlProps = $props();
 
   const mode = $derived(str(current.reported, 'mode'));
   // The command that leads to the current mode is not offered again.
@@ -30,6 +30,7 @@
   };
 </script>
 
+{#if !compact}
 <p class="value big">
   {#if mode}
     <Icon path={mode === 'disarmed' ? appIcons.disarmed : appIcons.armed} />
@@ -38,6 +39,7 @@
     {t('state.unknown')}
   {/if}
 </p>
+{/if}
 <fieldset class="choices" {disabled}>
   <legend>{t('controls.choose_mode')}</legend>
   {#each choices as c (c)}

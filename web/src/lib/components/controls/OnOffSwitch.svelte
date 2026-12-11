@@ -6,8 +6,9 @@
     on,
     disabled,
     label,
+    compact = false,
     onchange
-  }: { on: boolean | undefined; disabled: boolean; label: string; onchange: (on: boolean) => void } = $props();
+  }: { on: boolean | undefined; disabled: boolean; label: string; compact?: boolean; onchange: (on: boolean) => void } = $props();
 </script>
 
 <button
@@ -16,13 +17,14 @@
   class="switch"
   class:on
   class:unknown={on === undefined}
+  class:compact
   aria-checked={on === true}
   aria-label={label}
   {disabled}
   onclick={() => onchange(!on)}
 >
   <span class="track" aria-hidden="true"><span class="knob"></span></span>
-  <span class="text">{on === undefined ? t('state.unknown') : on ? t('state.on') : t('state.off')}</span>
+  {#if !compact}<span class="text">{on === undefined ? t('state.unknown') : on ? t('state.on') : t('state.off')}</span>{/if}
 </button>
 
 <style>
@@ -38,6 +40,12 @@
     background: none;
     color: var(--color-text);
     font-weight: 600;
+  }
+  /* Compact (device page row): just the toggle, no text, no extra height. */
+  .switch.compact {
+    min-height: 0;
+    padding: 0;
+    margin-inline-start: 0;
   }
   .switch:hover:not(:disabled) {
     filter: none;
