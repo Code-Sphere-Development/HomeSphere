@@ -5,7 +5,7 @@
   import type { ControlProps } from './types';
 
   /** switch, and every group ("3 von 5 an"). */
-  let { cap, current, disabled, isGroup, run, commands }: ControlProps = $props();
+  let { cap, current, disabled, isGroup, run, commands, compact = false }: ControlProps = $props();
 
   const on = $derived(bool(current.reported, 'on'));
   const onCount = $derived(num(current.reported, 'on_count'));
@@ -17,6 +17,7 @@
     {on}
     disabled={disabled || !commands.includes('turn_on') || !commands.includes('turn_off')}
     label={cap.name}
+    {compact}
     onchange={(v) => run(v ? 'turn_on' : 'turn_off')}
   />
   {#if isGroup && onCount !== undefined && members !== undefined}

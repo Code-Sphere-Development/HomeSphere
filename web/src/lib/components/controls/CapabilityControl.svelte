@@ -34,8 +34,12 @@
    * relevant capabilities, PIN, errors, "wird geschaltet…" and skipped
    * group members (CommandFlow).
    */
-  let { cap, readOnly = false, isGroup = false }: { cap: Capability; readOnly?: boolean; isGroup?: boolean } =
-    $props();
+  let {
+    cap,
+    readOnly = false,
+    isGroup = false,
+    compact = false
+  }: { cap: Capability; readOnly?: boolean; isGroup?: boolean; compact?: boolean } = $props();
 
   const controls: Record<string, Component<ControlProps>> = {
     switch: SwitchControl,
@@ -79,7 +83,7 @@
   }
 </script>
 
-<div class="cap" data-type={cap.type}>
+<div class="cap" class:compact data-type={cap.type}>
   <div class="status" aria-live="polite">
     {#if unavailable}
       <span class="badge warn" data-status="unavailable">
@@ -100,7 +104,7 @@
     {/if}
   </div>
 
-  <Control {cap} {current} {disabled} {isGroup} {commands} {run} />
+  <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} />
 
   {#if flow.error}<p class="error" role="alert">{flow.error}</p>{/if}
   {#if flow.notice}
@@ -117,6 +121,25 @@
   .cap {
     display: grid;
     gap: 0.5rem;
+  }
+  /* Compact (row on the device page): status, control and messages side by side, right aligned;
+     errors and notes take a full line below. */
+  .cap.compact {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.25rem 0.5rem;
+  }
+  .cap.compact .badge {
+    font-size: 0.75rem;
+    padding: 0 0.4rem;
+  }
+  .cap.compact .error,
+  .cap.compact .toast {
+    flex-basis: 100%;
+    text-align: right;
+    font-size: 0.85rem;
   }
   .status {
     display: flex;

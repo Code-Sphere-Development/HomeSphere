@@ -1,0 +1,152 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import type { Capability } from '$lib/devices';
+import CapabilityControl from './CapabilityControl.svelte';
+
+// The slim form of the device page rows (prop compact) against the unchanged dashboard form.
+
+function cap(over: Partial<Capability> & { reported?: unknown } = {}): Capability {
+  const { reported = { on: false }, ...rest } = over;
+  return {
+    id: 'c1',
+    device_id: 'd1',
+    key: 'main',
+    name: 'Haupt',
+    type: 'switch',
+    display_type: 'switch',
+    security_relevant: false,
+    require_pin: false,
+    confirms_state: true,
+    attributes: {},
+    level: 'control',
+    state: {
+      availability: 'available',
+      reported,
+      reported_at: null,
+      desired: null,
+      desired_at: null,
+      pending: false,
+      unconfirmed: false
+    },
+    commands: ['turn_on', 'turn_off', 'toggle'],
+    ...rest
+  };
+}
+
+const select = () =>
+  cap({
+    type: 'select',
+    display_type: 'select',
+    reported: { option: 'low' },
+    attributes: { options: ['low', 'high'] },
+    commands: ['select_option']
+  });
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  locale.set('de');
+  fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ pending: true, skipped: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  );
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+test('compact switch is a toggle without text and still sends the command', async () => {
+  render(CapabilityControl, { props: { cap: cap(), compact: true } });
+  const toggle = screen.getByRole('switch', { name: 'Haupt' });
+  expect(toggle.textContent?.trim()).toBe('');
+  await fireEvent.click(toggle);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).toMatchObject({ name: 'turn_on' });
+});
+
+test('the dashboard form of the switch keeps its state word', () => {
+  render(CapabilityControl, { props: { cap: cap() } });
+  expect(screen.getByRole('switch', { name: 'Haupt' }).textContent).toContain('aus');
+});
+
+test('compact select is only the dropdown, named by aria-label, without label or value line', async () => {
+  const { container } = render(CapabilityControl, { props: { cap: select(), compact: true } });
+  const dropdown = screen.getByRole('combobox', { name: 'Haupt' }) as HTMLSelectElement;
+  expect(dropdown.value).toBe('low');
+  expect(screen.queryByText('Auswahl')).toBeNull();
+  // The current option appears only inside the dropdown, never as a second line.
+  expect(container.querySelectorAll('.value')).toHaveLength(0);
+  await fireEvent.change(dropdown, { target: { value: 'high' } });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string)).toMatchObject({
+    name: 'select_option',
+    args: { option: 'high' }
+  });
+});
+
+test('the dashboard form of the select keeps its label', () => {
+  render(CapabilityControl, { props: { cap: select() } });
+  expect(screen.getByText('Auswahl')).toBeTruthy();
+});
+
+test('compact number is an input with the unit behind it', () => {
+  render(CapabilityControl, {
+    props: {
+      cap: cap({ type: 'number', reported: { value: 20 }, attributes: { unit: 'm²' }, commands: ['set_value'] }),
+      compact: true
+    }
+  });
+  expect((screen.getByRole('spinbutton', { name: 'Haupt' }) as HTMLInputElement).value).toBe('20');
+  expect(screen.getByText('m²')).toBeTruthy();
+  expect(screen.queryByText(/Wert/)).toBeNull();
+});
+
+test('compact time text is the time picker without label', () => {
+  render(CapabilityControl, {
+    props: {
+      cap: cap({ type: 'text', display_type: 'time', reported: { value: '22:00' }, commands: ['set_value'] }),
+      compact: true
+    }
+  });
+  const input = screen.getByLabelText('Haupt') as HTMLInputElement;
+  expect(input.type).toBe('time');
+  expect(screen.queryByText('Uhrzeit')).toBeNull();
+});
+
+test('compact button is a small trigger button with the name', async () => {
+  render(CapabilityControl, { props: { cap: cap({ type: 'button', reported: null, commands: ['press'] }), compact: true } });
+  await fireEvent.click(screen.getByRole('button', { name: /Haupt/ }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+});
+
+test('compact lock keeps the swipe flow', async () => {
+  render(CapabilityControl, {
+    props: { cap: cap({ type: 'lock', reported: { locked: true }, commands: ['lock', 'unlock'] }), compact: true }
+  });
+  const slider = screen.getByRole('slider');
+  for (let i = 0; i < 10; i++) await fireEvent.keyDown(slider, { key: 'ArrowRight' });
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+});
+
+test('compact vacuum leaves the state to the main bar but keeps the commands', () => {
+  const vacuum = cap({ type: 'vacuum', reported: { state: 'docked' }, commands: ['start', 'pause'] });
+  const { container, unmount } = render(CapabilityControl, { props: { cap: vacuum, compact: true } });
+  expect(container.querySelectorAll('.value')).toHaveLength(0);
+  expect(screen.getAllByRole('button')).toHaveLength(2);
+  unmount();
+  const full = render(CapabilityControl, { props: { cap: vacuum } });
+  expect(full.container.querySelectorAll('.value')).toHaveLength(1);
+});
+
+test('compact keeps status and errors of the command flow', async () => {
+  fetchMock.mockImplementationOnce(
+    async () => new Response(JSON.stringify({ error: { code: 'device_error', message: 'Gerät antwortet nicht' } }), { status: 502, headers: { 'Content-Type': 'application/json' } })
+  );
+  render(CapabilityControl, { props: { cap: cap(), compact: true } });
+  await fireEvent.click(screen.getByRole('switch', { name: 'Haupt' }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+});

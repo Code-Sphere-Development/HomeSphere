@@ -17,4 +17,10 @@ export interface ControlProps {
   /** The commands the server accepts for this capability. */
   commands: string[];
   run: RunCommand;
+  /**
+   * The slim form of a row on the device page: the bare control without
+   * label or value line (the name is the aria-label). Off, the control looks
+   * exactly as on the dashboard.
+   */
+  compact?: boolean;
 }

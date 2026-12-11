@@ -11,7 +11,7 @@
    * type "time", text "HH:MM") gets the browser's time picker and is sent
    * when the picker closes or the field loses focus, without a button.
    */
-  let { cap, current, disabled, run, commands }: ControlProps = $props();
+  let { cap, current, disabled, run, commands, compact = false }: ControlProps = $props();
 
   const bounds = $derived(textBounds(cap.attributes));
   const announce = $derived(cap.display_type === 'announce' || cap.attributes.mode === 'announce');
@@ -33,7 +33,38 @@
 </script>
 
 {#if commands.includes('set_value')}
-{#if time}
+{#if compact}
+<!-- Device page row: the field without label (aria-label = name); a time still sends on leaving the field. -->
+<form class="text-control compact" onsubmit={send}>
+  {#if time}
+    <input
+      type="time"
+      aria-label={cap.name}
+      value={text}
+      {disabled}
+      aria-invalid={problem && text !== '' ? 'true' : undefined}
+      oninput={(e) => (draft = e.currentTarget.value)}
+      onblur={() => send()}
+    />
+  {:else}
+    <input
+      type="text"
+      aria-label={cap.name}
+      value={text}
+      {disabled}
+      minlength={bounds.min || undefined}
+      maxlength={bounds.max}
+      autocomplete="off"
+      aria-invalid={problem ? 'true' : undefined}
+      oninput={(e) => (draft = e.currentTarget.value)}
+    />
+    <button type="submit" disabled={!canSend}>{announce ? t('controls.announce_send') : t('controls.text_send')}</button>
+  {/if}
+  {#if problem && text !== ''}
+    <p class="error" role="alert">{time ? t('controls.time_invalid') : t(`controls.text_${problem}`, { min: bounds.min, max: bounds.max })}</p>
+  {/if}
+</form>
+{:else if time}
 <form class="text-control" onsubmit={send}>
   <label class="field">
     <span>{t('controls.time')}</span>
@@ -75,5 +106,19 @@
   .text-control {
     display: grid;
     gap: var(--space-2);
+  }
+  .text-control.compact {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .text-control.compact input[type='text'] {
+    width: 11rem;
+    max-width: 100%;
+  }
+  .text-control.compact .error {
+    flex-basis: 100%;
+    text-align: right;
   }
 </style>
