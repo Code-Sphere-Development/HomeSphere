@@ -14,6 +14,7 @@
   import { errorMessage } from '$lib/errors';
   import CapabilityChip from '$lib/components/admin/CapabilityChip.svelte';
   import CapabilityHero from '$lib/components/admin/CapabilityHero.svelte';
+  import CapabilityParts from '$lib/components/admin/CapabilityParts.svelte';
   import CapabilityRow from '$lib/components/admin/CapabilityRow.svelte';
   import CapabilityDialog from '$lib/components/admin/CapabilityDialog.svelte';
   import StatisticsDialog from '$lib/components/admin/StatisticsDialog.svelte';
@@ -91,7 +92,8 @@
   // the groups' attributes come from the viewer's form.
   const grouped = $derived(groupCapabilities(active, isControl, (c) => viewCaps.get(c.id)?.attributes));
   // Chips (battery, "featured") sit in the first main bar, or in a plain bar without one.
-  const groupTitle = (g: { name?: string; builtin?: string }) => g.name ?? t(`admin.devices.group_${g.builtin}`);
+  const groupTitle = (g: { name?: string; builtin?: string; main?: { name: string } }) =>
+    g.name ?? g.main?.name ?? t(`admin.devices.group_${g.builtin}`);
   // Disabled capabilities: only here, below the others; everywhere else they are hidden.
   const disabled = $derived(orderByKind((device?.capabilities ?? []).filter((c) => c.disabled), isControl));
   const settingsCap = $derived(device?.capabilities.find((c) => c.id === settingsId));
@@ -271,6 +273,15 @@
       onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
     />
   {/snippet}
+  {#snippet partRows(cap: typeof active[number])}
+    <CapabilityParts
+      {cap}
+      view={viewCaps.get(cap.id)}
+      isGroup={device.is_group}
+      onsettings={() => (settingsId = cap.id)}
+      onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
+    />
+  {/snippet}
   {#each grouped.heroes as cap, i (cap.id)}
     <CapabilityHero
       {cap}
@@ -289,8 +300,12 @@
     <div class="groups">
       {#each grouped.groups as g, i (g.key)}
         <section class="panel" aria-labelledby={`grp-${i}`}>
-          <h2 id={`grp-${i}`} class="panel-h">{groupTitle(g)} <span class="count">{g.caps.length}</span></h2>
-          {#each g.caps as cap (cap.id)}{@render capRow(cap)}{/each}
+          <h2 id={`grp-${i}`} class="panel-h">{groupTitle(g)}{#if !g.main} <span class="count">{g.caps.length}</span>{/if}</h2>
+          {#if g.main}
+            {@render partRows(g.main)}
+          {:else}
+            {#each g.caps as cap (cap.id)}{@render capRow(cap)}{/each}
+          {/if}
         </section>
       {/each}
     </div>

@@ -21,6 +21,37 @@ describe('groupName', () => {
   });
 });
 
+describe('capabilities with parts (light)', () => {
+  it('is no main bar any more but a box of its own, in front of the other groups', () => {
+    const r = run([
+      { id: 'sw', type: 'switch' },
+      { id: 'l', type: 'light' },
+      { id: 'v', type: 'vacuum' }
+    ]);
+    expect(ids(r.heroes)).toEqual(['v']);
+    expect(r.groups.map((g) => g.key)).toEqual(['main:l', 'builtin:switches']);
+    expect(r.groups[0].main?.id).toBe('l');
+    expect(ids(r.groups[0].caps)).toEqual(['l']);
+    expect(r.groups[0].name).toBeUndefined();
+    expect(r.groups[0].builtin).toBeUndefined();
+  });
+
+  it('takes the plugin group as the title and keeps its chip', () => {
+    const r = run([{ id: 'l', type: 'light', attrs: { group: 'Deckenlampe', featured: true } }]);
+    expect(r.groups[0].name).toBe('Deckenlampe');
+    expect(ids(r.chips)).toEqual(['l']);
+    expect(r.heroes).toEqual([]);
+  });
+
+  it('gives every light its own box', () => {
+    const r = run([
+      { id: 'a', type: 'light' },
+      { id: 'b', type: 'light' }
+    ]);
+    expect(r.groups.map((g) => g.key)).toEqual(['main:a', 'main:b']);
+  });
+});
+
 describe('groupCapabilities', () => {
   it('puts main functions on top and the rest into built-in groups by kind', () => {
     const r = run([

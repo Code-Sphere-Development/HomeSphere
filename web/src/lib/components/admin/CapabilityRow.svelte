@@ -2,6 +2,7 @@
   import type { AdminCapability } from '$lib/admin/types';
   import CapabilityControl from '$lib/components/controls/CapabilityControl.svelte';
   import { currentState, type Capability } from '$lib/devices';
+  import { PART_LABEL, type CapPart } from '$lib/admin/capParts';
   import { t } from '$lib/i18n';
   import { describe } from '$lib/widgets/builtin/describe';
   import { states } from '$lib/ws';
@@ -14,14 +15,29 @@
    * form, so confirmation, PIN, errors and status badges keep working.
    * view: the viewer's form (state, commands); missing while it is not loaded
    * and for disabled capabilities.
+   * part: the row shows only this part of the capability (a light: on/off,
+   * brightness …) under the part's name; only the row with tools = true has
+   * the statistics and settings buttons, the others an invisible placeholder.
    */
   let {
     cap,
     view,
     isGroup = false,
+    part,
+    tools = true,
     onsettings,
     onstats
-  }: { cap: AdminCapability; view?: Capability; isGroup?: boolean; onsettings: () => void; onstats?: () => void } = $props();
+  }: {
+    cap: AdminCapability;
+    view?: Capability;
+    isGroup?: boolean;
+    part?: CapPart;
+    tools?: boolean;
+    onsettings: () => void;
+    onstats?: () => void;
+  } = $props();
+
+  const rowName = $derived(part ? t(PART_LABEL[part]) : cap.name);
 
   const current = $derived(view ? currentState(view, $states.get(view.id)) : undefined);
   const hasControl = $derived((view?.commands ?? []).length > 0);
@@ -31,19 +47,26 @@
   const wide = $derived(cap.type === 'lock' || (cap.type === 'text' && (view?.display_type ?? cap.display_type) !== 'time'));
 </script>
 
-<div class="cap-row" role="group" aria-label={cap.name} data-type={cap.type} class:wide>
-  <div class="name" title={cap.name}>{cap.name}</div>
+<div
+  class="cap-row"
+  role="group"
+  aria-label={rowName}
+  data-type={cap.type}
+  data-part={part}
+  class:wide
+>
+  <div class="name" title={rowName}>{rowName}</div>
   <div class="ctl">
     {#if view && hasControl}
       <!-- Stays mounted when unavailable (then disabled, with its own "nicht verfügbar" badge): errors and an open PIN dialog must not vanish. -->
-      <CapabilityControl cap={view} {isGroup} compact />
+      <CapabilityControl cap={view} {isGroup} {part} compact />
     {:else if unavailable}
       <span class="na" data-status="unavailable">{t('controls.unavailable')}</span>
     {:else if value}
       <span class="val">{value}</span>
     {/if}
   </div>
-  <CapTools name={cap.name} {onsettings} {onstats} />
+  <CapTools name={cap.name} {onsettings} {onstats} blank={!tools} />
 </div>
 
 <style>

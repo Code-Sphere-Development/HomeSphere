@@ -6,7 +6,13 @@ import { orderByKind } from './capOrder';
 // kind. Pure and independent of the UI so it can be tested.
 
 /** Types that get a full bar above the groups. */
-export const HERO_TYPES = new Set(['vacuum', 'climate', 'light', 'media_player', 'cover', 'fan', 'alarm', 'camera', 'water_heater']);
+export const HERO_TYPES = new Set(['vacuum', 'climate', 'media_player', 'cover', 'fan', 'alarm', 'camera', 'water_heater']);
+
+/**
+ * Types that are no bar but a box of their own, with one row per part (see
+ * capParts.ts). fan, cover and climate can move here later.
+ */
+export const PART_TYPES = new Set(['light']);
 
 export type BuiltinGroup = 'settings' | 'switches' | 'actions' | 'sensors';
 const BUILTIN_ORDER: BuiltinGroup[] = ['settings', 'switches', 'actions', 'sensors'];
@@ -19,6 +25,8 @@ export interface CapGroup<T> {
   /** The plugin's text (system language); undefined for a built-in group, then builtin is set. */
   name?: string;
   builtin?: BuiltinGroup;
+  /** Set for the box of a capability with parts: the box holds only this one. */
+  main?: T;
   caps: T[];
 }
 
@@ -60,6 +68,7 @@ export function groupCapabilities<T extends { id: string; type: string; display_
   attrs: (cap: T) => Record<string, unknown> | undefined
 ): Grouped<T> {
   const heroes: T[] = [];
+  const own: CapGroup<T>[] = [];
   const chips: T[] = [];
   const plugin = new Map<string, T[]>();
   const builtin = new Map<BuiltinGroup, T[]>();
@@ -71,6 +80,11 @@ export function groupCapabilities<T extends { id: string; type: string; display_
       continue;
     }
     const name = groupName(a);
+    if (PART_TYPES.has(cap.type)) {
+      // Titled by the plugin's group if set, else by the capability's own name (the page).
+      own.push({ key: `main:${cap.id}`, name, main: cap, caps: [cap] });
+      continue;
+    }
     if (name !== undefined) {
       plugin.set(name, [...(plugin.get(name) ?? []), cap]);
     } else {
@@ -79,6 +93,7 @@ export function groupCapabilities<T extends { id: string; type: string; display_
     }
   }
   const groups: CapGroup<T>[] = [
+    ...own,
     // A Map keeps the insertion order: the order of each group's first capability.
     ...[...plugin].map(([name, list]) => ({ key: `plugin:${name}`, name, caps: orderByKind(list, isControl) })),
     ...BUILTIN_ORDER.filter((b) => builtin.has(b)).map((b) => ({

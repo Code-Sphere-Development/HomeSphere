@@ -336,3 +336,29 @@ test('main function and chips on top, then group boxes: plugin groups first, bui
   expect(rows).toEqual(['Saugstufe', 'Teppich-Boost']);
   expect(within(screen.getByRole('region', { name: /Basis Station/ })).getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual(['Fehler', 'Filter']);
 });
+
+test('a light is no main bar but a box of its own with one row per part', async () => {
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/admin/devices') {
+      const data = await (await base(url, init)).json();
+      data.devices[0].capabilities.push(adminCap('li', 'Licht', 'light', 'light'));
+      return json(data);
+    }
+    if (url === '/api/v1/devices/d1') {
+      const data = await (await base(url, init)).json();
+      data.capabilities.push(
+        viewCap('li', 'Licht', 'light', 'light', { on: true, brightness: 40 }, ['turn_on', 'turn_off', 'set_brightness'])
+      );
+      return json(data);
+    }
+    return base(url, init);
+  });
+  const { container } = render(Page);
+  const panel = within(await screen.findByRole('region', { name: /Licht/ }));
+  await waitFor(() => expect(panel.getAllByRole('group').map((r) => r.getAttribute('aria-label'))).toEqual(['An/Aus', 'Helligkeit']));
+  expect(container.querySelector('.cap-hero')).toBeNull();
+  await fireEvent.change(panel.getByRole('slider', { name: 'Licht: Helligkeit' }), { target: { value: '70' } });
+  await waitFor(() => expect(calls('POST', '/api/v1/capabilities/li/command')).toHaveLength(1));
+  expect(body(calls('POST', '/api/v1/capabilities/li/command')[0])).toMatchObject({ name: 'set_brightness', args: { value: 70 } });
+});
