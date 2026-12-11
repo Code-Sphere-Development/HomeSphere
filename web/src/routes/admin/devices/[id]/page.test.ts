@@ -312,10 +312,10 @@ test('main function and chips on top, then group boxes: plugin groups first, bui
       data.capabilities = [
         viewCap('vac', 'Saugroboter', 'vacuum', 'vacuum', { state: 'docked' }, ['start', 'pause']),
         viewCap('bat', 'Akku', 'sensor', 'battery', { value: 100, unit: '%' }, []),
-        viewCap('err', 'Fehler', 'sensor', 'text', { value: 'Wischpad zu nass', problem: true }, [], { attributes: { featured: true, group: 'Verschleiß' } }),
+        viewCap('err', 'Fehler', 'sensor', 'text', { value: 'Wischpad zu nass', problem: true }, [], { attributes: { featured: true, group: 'Basis Station' } }),
         viewCap('sw', 'Teppich-Boost', 'switch', 'switch', { on: false }, SWITCH, { attributes: { group: 'Reinigung' } }),
         viewCap('mode', 'Saugstufe', 'select', 'select', { option: 'low' }, ['select_option'], { attributes: { options: ['low', 'high'], group: 'Reinigung' } }),
-        viewCap('wear', 'Filter', 'sensor', 'sensor', { value: 82, unit: '%' }, [], { attributes: { group: 'Verschleiß' } }),
+        viewCap('wear', 'Filter', 'sensor', 'sensor', { value: 82, unit: '%' }, [], { attributes: { group: 'Basis Station' } }),
         viewCap('btn', 'Orten', 'button', 'button', null, ['press'])
       ];
       return json(data);
@@ -329,10 +329,10 @@ test('main function and chips on top, then group boxes: plugin groups first, bui
   expect(hero.getByText('Wischpad zu nass').closest('.chip')?.getAttribute('data-problem')).toBe('true');
   expect(hero.getByText('Akku').closest('.chip')?.getAttribute('data-problem')).toBeNull();
   const titles = (await screen.findAllByRole('heading', { level: 2 })).map((h) => h.textContent?.replace(/\d+$/, '').trim());
-  expect(titles.filter((t) => ['Verschleiß', 'Reinigung', 'Aktionen', 'Sensoren'].includes(t ?? ''))).toEqual(['Verschleiß', 'Reinigung', 'Aktionen', 'Sensoren']);
+  expect(titles.filter((t) => ['Basis Station', 'Reinigung', 'Aktionen', 'Sensoren'].includes(t ?? ''))).toEqual(['Basis Station', 'Reinigung', 'Aktionen', 'Sensoren']);
   // Inside the group: the input first, then the switch; the featured error stays a row of its group too.
   const reinigung = screen.getByRole('region', { name: /Reinigung/ });
   const rows = within(reinigung).getAllByRole('group').map((g) => g.getAttribute('aria-label'));
   expect(rows).toEqual(['Saugstufe', 'Teppich-Boost']);
-  expect(within(screen.getByRole('region', { name: /Verschleiß/ })).getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual(['Fehler', 'Filter']);
+  expect(within(screen.getByRole('region', { name: /Basis Station/ })).getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual(['Fehler', 'Filter']);
 });

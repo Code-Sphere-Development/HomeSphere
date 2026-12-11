@@ -22,7 +22,7 @@
 
 {#if view && current}
   <span class="chip" class:warn={problem} data-problem={problem ? 'true' : undefined}>
-    {#if problem}<Icon path={appIcons.unavailable} size="1em" /><span class="sr">{t('admin.devices.chip_problem')}</span>{/if}
+    {#if problem}<Icon path={appIcons.unavailable} size="1em" /><span class="sr-only">{t('admin.devices.chip_problem')}</span>{/if}
     <span class="chip-name">{cap.name}</span> <b>{text}</b>
   </span>
 {/if}
@@ -48,7 +48,7 @@
     color: var(--color-warn);
     border-color: currentColor;
   }
-  .sr {
+  .sr-only {
     position: absolute;
     width: 1px;
     height: 1px;

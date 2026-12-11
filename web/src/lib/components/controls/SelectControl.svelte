@@ -19,7 +19,7 @@
 </script>
 
 {#snippet dropdown(name?: string)}
-  <select aria-label={name} value={option ?? ''} {disabled} onchange={(e) => run('select_option', { option: e.currentTarget.value })}>
+  <select aria-label={name} class:compact-select={compact} value={option ?? ''} {disabled} onchange={(e) => run('select_option', { option: e.currentTarget.value })}>
     {#if !option}<option value="" disabled>–</option>{/if}
     {#each options as o (o)}<option value={o}>{text(o)}</option>{/each}
   </select>
@@ -36,3 +36,17 @@
     </label>
   {/if}
 {/if}
+
+<style>
+  /* Device page row: one width for all dropdowns; long options are cut in the closed field. */
+  .compact-select {
+    width: 10rem;
+    max-width: 100%;
+    text-overflow: ellipsis;
+  }
+  @media (max-width: 600px) {
+    .compact-select {
+      width: min(9rem, 45vw);
+    }
+  }
+</style>

@@ -39,7 +39,7 @@
   const value = $derived(
     view && current && cap.type !== 'camera' && !toggleSays ? describe(view, current, t, isGroup).text : ''
   );
-  const compact = $derived(cap.type === 'vacuum' || cap.type === 'alarm');
+  const compact = $derived(['vacuum', 'alarm', 'media_player'].includes(cap.type));
 </script>
 
 <section class="cap-hero" aria-label={cap.name} data-type={cap.type}>

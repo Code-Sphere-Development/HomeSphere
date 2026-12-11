@@ -47,7 +47,7 @@
     display: flex;
     gap: 0.1rem;
     flex: none;
-    opacity: 0.45;
+    opacity: 0.65;
     transition: opacity 0.15s;
   }
   /* The row (or bar) around it lights the tools up on hover and focus. */

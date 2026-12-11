@@ -5,7 +5,7 @@
   import OnOffSwitch from './OnOffSwitch.svelte';
   import type { ControlProps } from './types';
 
-  let { cap, current, disabled, run, commands }: ControlProps = $props();
+  let { cap, current, disabled, run, commands, compact = false }: ControlProps = $props();
 
   const on = $derived(bool(current.reported, 'on'));
   const playing = $derived(bool(current.reported, 'playing'));
@@ -39,9 +39,11 @@
     {on}
     disabled={disabled || !commands.includes('turn_on') || !commands.includes('turn_off')}
     label={cap.name}
+    {compact}
     onchange={(v) => run(v ? 'turn_on' : 'turn_off')}
   />
-  {#if playing !== undefined}<span class="meta">{playing ? t('state.playing') : t('state.paused')}</span>{/if}
+  <!-- Compact (main bar): the bar already says playing or paused. -->
+  {#if playing !== undefined && !compact}<span class="meta">{playing ? t('state.playing') : t('state.paused')}</span>{/if}
 </div>
 
 {#if media.title || media.artist || media.album || media.image}

@@ -197,6 +197,7 @@
     "slide_to_open": "Slide to open",
     "slide_to_lock": "Slide to lock",
     "slide_to_run": "Slide to run",
+    "slide_named": "{name}: {action}",
     "mute": "Mute",
     "unmute": "Unmute",
     "shuffle": "Shuffle",

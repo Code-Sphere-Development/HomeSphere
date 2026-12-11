@@ -93,12 +93,34 @@ test('a sensor row shows its value, bold, and keeps a hidden placeholder where t
   expect(container.querySelector('.icon-btn.blank')).not.toBeNull();
 });
 
-test('an unavailable capability shows the label instead of the control', () => {
+test('an unavailable capability shows the label and keeps its control mounted (disabled)', () => {
   const v = view({ availability: 'unavailable' });
   render(CapabilityRow, { props: { cap: admin({ availability: 'unavailable' }), view: v, onsettings: noop } });
   const row = screen.getByRole('group', { name: 'Saugstufe' });
   expect(within(row).getByText('nicht verfügbar')).toBeTruthy();
-  expect(within(row).queryByRole('switch')).toBeNull();
+  expect((within(row).getByRole('switch') as HTMLButtonElement).disabled).toBe(true);
+});
+
+test('an unavailable sensor shows just the label', () => {
+  const v = view({ type: 'sensor', reported: { value: 1 }, commands: [], level: 'view', availability: 'unavailable' });
+  render(CapabilityRow, { props: { cap: admin({ type: 'sensor', availability: 'unavailable' }), view: v, onsettings: noop } });
+  expect(within(screen.getByRole('group', { name: 'Saugstufe' })).getByText('nicht verfügbar')).toBeTruthy();
+});
+
+test('a lock row names its slider after the capability', () => {
+  const v = view({ name: 'Haustür', type: 'lock', display_type: 'lock', reported: { locked: true }, commands: ['lock', 'unlock'] });
+  render(CapabilityRow, { props: { cap: admin({ name: 'Haustür', type: 'lock' }), view: v, onsettings: noop } });
+  expect(screen.getByRole('slider', { name: 'Haustür: Zum Entriegeln schieben' })).toBeTruthy();
+});
+
+test('a time row stays in the row (not wide), a free text row is wide', () => {
+  const time = view({ type: 'text', display_type: 'time', reported: { value: '22:00' }, commands: ['set_value'] });
+  const a = render(CapabilityRow, { props: { cap: admin({ type: 'text', display_type: 'time' }), view: time, onsettings: noop } });
+  expect(a.container.querySelector('.cap-row')?.classList.contains('wide')).toBe(false);
+  a.unmount();
+  const text = view({ type: 'text', display_type: 'text', reported: { value: 'x' }, commands: ['set_value'] });
+  const b = render(CapabilityRow, { props: { cap: admin({ type: 'text', display_type: 'text' }), view: text, onsettings: noop } });
+  expect(b.container.querySelector('.cap-row')?.classList.contains('wide')).toBe(true);
 });
 
 test('the main bar shows name, state, control and chips; a problem chip is warn-coloured', async () => {

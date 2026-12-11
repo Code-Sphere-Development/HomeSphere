@@ -113,6 +113,9 @@
     align-items: center;
     justify-content: flex-end;
   }
+  .text-control.compact input[type='time'] {
+    width: 7.5rem;
+  }
   .text-control.compact input[type='text'] {
     width: 11rem;
     max-width: 100%;

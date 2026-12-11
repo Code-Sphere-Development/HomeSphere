@@ -287,9 +287,9 @@
   {/if}
   {#if grouped.groups.length > 0}
     <div class="groups">
-      {#each grouped.groups as g (g.key)}
-        <section class="panel" aria-labelledby={`grp-${g.key}`}>
-          <h2 id={`grp-${g.key}`} class="panel-h">{groupTitle(g)} <span class="count">{g.caps.length}</span></h2>
+      {#each grouped.groups as g, i (g.key)}
+        <section class="panel" aria-labelledby={`grp-${i}`}>
+          <h2 id={`grp-${i}`} class="panel-h">{groupTitle(g)} <span class="count">{g.caps.length}</span></h2>
           {#each g.caps as cap (cap.id)}{@render capRow(cap)}{/each}
         </section>
       {/each}

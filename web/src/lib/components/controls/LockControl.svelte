@@ -7,12 +7,17 @@
   import type { ControlProps } from './types';
 
   /** A lock never acts on a tap: the slider must be swiped to the end. */
-  let { current, disabled, commands, run, compact = false }: ControlProps = $props();
+  let { cap, current, disabled, commands, run, compact = false }: ControlProps = $props();
 
   const locked = $derived(bool(current.reported, 'locked'));
   let chosen = $state<string>('');
   // Known state: the opposite action. Unknown: the user picks one first ('open' has its own slider).
   const action = $derived(locked === true ? 'unlock' : locked === false ? 'lock' : chosen);
+  // Compact (a row among many): the slider's label names the lock, "Haustür: Zum Entriegeln schieben".
+  const named = (key: string) => (compact ? t('controls.slide_named', { name: cap.name, action: t(key) }) : undefined);
+  const key = $derived(action === 'unlock' ? 'controls.slide_to_unlock' : action === 'lock' ? 'controls.slide_to_lock' : 'controls.slide_to_run');
+  const baseLabel = $derived(t(key));
+  const slideLabel = $derived(named(key));
   const name = `lock-${Math.random().toString(36).slice(2)}`;
 </script>
 
@@ -34,7 +39,8 @@
     </fieldset>
   {/if}
   <ConfirmSlider
-    label={action === 'unlock' ? t('controls.slide_to_unlock') : action === 'lock' ? t('controls.slide_to_lock') : t('controls.slide_to_run')}
+    label={baseLabel}
+    ariaLabel={slideLabel}
     disabled={disabled || !action || !commands.includes(action)}
     oncomplete={() => {
       if (action) run(action, {}, true);
@@ -43,7 +49,7 @@
   />
   {#if commands.includes('open')}
     <!-- Locks that can unlatch: opening (the door springs open) is a swipe of its own. -->
-    <ConfirmSlider label={t('controls.slide_to_open')} {disabled} oncomplete={() => run('open', {}, true)} />
+    <ConfirmSlider label={t('controls.slide_to_open')} ariaLabel={named('controls.slide_to_open')} {disabled} oncomplete={() => run('open', {}, true)} />
   {/if}
 {/snippet}
 

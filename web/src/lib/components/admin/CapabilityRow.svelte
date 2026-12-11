@@ -27,17 +27,18 @@
   const hasControl = $derived((view?.commands ?? []).length > 0);
   const unavailable = $derived((current?.availability ?? cap.availability) === 'unavailable');
   const value = $derived(view && current ? describe(view, current, t, isGroup).text : '');
-  // A lock and a text field are wide: on a phone they get a line of their own below the name.
-  const wide = $derived(cap.type === 'lock' || cap.type === 'text');
+  // A lock and a free text field are wide (a time is narrow and stays in the row): on a phone they get a line of their own below the name.
+  const wide = $derived(cap.type === 'lock' || (cap.type === 'text' && (view?.display_type ?? cap.display_type) !== 'time'));
 </script>
 
 <div class="cap-row" role="group" aria-label={cap.name} data-type={cap.type} class:wide>
   <div class="name" title={cap.name}>{cap.name}</div>
   <div class="ctl">
-    {#if unavailable}
-      <span class="na" data-status="unavailable">{t('controls.unavailable')}</span>
-    {:else if view && hasControl}
+    {#if view && hasControl}
+      <!-- Stays mounted when unavailable (then disabled, with its own "nicht verfügbar" badge): errors and an open PIN dialog must not vanish. -->
       <CapabilityControl cap={view} {isGroup} compact />
+    {:else if unavailable}
+      <span class="na" data-status="unavailable">{t('controls.unavailable')}</span>
     {:else if value}
       <span class="val">{value}</span>
     {/if}

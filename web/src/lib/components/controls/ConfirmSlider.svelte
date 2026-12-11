@@ -12,9 +12,10 @@
    */
   let {
     label,
+    ariaLabel,
     disabled = false,
     oncomplete
-  }: { label: string; disabled?: boolean; oncomplete: () => void } = $props();
+  }: { label: string; ariaLabel?: string; disabled?: boolean; oncomplete: () => void } = $props();
 
   const STEP = 10;
   const DONE_AT = 95; // pointer: close enough to the end
@@ -111,7 +112,7 @@
     class="handle"
     role="slider"
     tabindex={disabled ? -1 : 0}
-    aria-label={label}
+    aria-label={ariaLabel ?? label}
     aria-valuemin="0"
     aria-valuemax="100"
     aria-valuenow={Math.round(value)}
