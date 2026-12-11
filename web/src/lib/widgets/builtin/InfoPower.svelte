@@ -3,6 +3,7 @@
   import { formatPower, watts } from '$lib/energy';
   import type { WidgetProps } from '../contract';
   import ChipBody from './ChipBody.svelte';
+  import { labelPosition } from '../display';
 
   /**
    * `info_power`: the power drawn right now ("1,2 kW Leistung"), the sum of
@@ -10,7 +11,7 @@
    * left out. Without a value: "–". Meters and sub-meters are not told apart,
    * so a whole-home meter beside sub-meters counts twice.
    */
-  let { bound, host }: WidgetProps = $props();
+  let { config, bound, host }: WidgetProps = $props();
 
   const total = $derived.by(() => {
     let sum: number | null = null;
@@ -23,4 +24,4 @@
   });
 </script>
 
-<ChipBody icon={mdiFlash} pairs={[{ value: total === null ? '–' : formatPower(total), label: host.t('widgets.energy.power') }]} />
+<ChipBody labelPosition={labelPosition(config)} icon={mdiFlash} pairs={[{ value: total === null ? '–' : formatPower(total), label: host.t('widgets.energy.power') }]} />

@@ -5,6 +5,7 @@
   import { t } from '$lib/i18n';
   import type { SizeLimits, WidgetV2 } from '$lib/layout';
   import type { BoundCapability } from '$lib/widgets/contract';
+  import { configuredTypes, ofTypes } from '$lib/widgets/display-types';
   import type { RegisteredWidget } from '$lib/widgets/registry';
   import Icon from '../Icon.svelte';
   import TileFrame from '../dashboard/TileFrame.svelte';
@@ -320,6 +321,12 @@
 
   const conditional = $derived(!!visibleIfOf(widget));
   const label = $derived(t('editor.tile_label', { title, x: widget.x + 1, y: widget.y + 1, w: widget.w, h: widget.h }));
+
+  /** A device widget listing display types (device_values) whose device has none of them for the viewer: the card would be empty. */
+  const noValues = $derived(
+    !!entry && entry.spec.binding === 'device' && !!entry.spec.displayTypes &&
+      ofTypes(bound, configuredTypes(widget.config, entry.spec.displayTypes)).length === 0
+  );
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -359,6 +366,8 @@
         <span class="meta">{t('editor.broken.hint')}</span>
       </div>
     </div>
+  {:else if noValues}
+    <p class="notice meta" role="note">{t('editor.no_values')}</p>
   {:else if entry}
     <div class="preview" inert>
       <TileFrame widget={widget} {entry} {bound} {formFactor} onDetails={() => {}} />

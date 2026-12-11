@@ -4,6 +4,7 @@
   import { average, infoDisplayType, measurement } from '../aggregate';
   import type { WidgetProps } from '../contract';
   import ChipBody from './ChipBody.svelte';
+  import { labelPosition } from '../display';
   import { unitOf } from './describe';
 
   /**
@@ -30,4 +31,4 @@
   });
 </script>
 
-<ChipBody icon={iconPath(null, dt)} pairs={[{ value, label: host.t(`widgets.info.average.${dt}`) }]} />
+<ChipBody labelPosition={labelPosition(config)} icon={iconPath(null, dt)} pairs={[{ value, label: host.t(`widgets.info.average.${dt}`) }]} />

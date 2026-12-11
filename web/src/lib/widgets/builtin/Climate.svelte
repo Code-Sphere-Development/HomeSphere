@@ -5,6 +5,7 @@
   import { formatNumber } from '$lib/i18n';
   import { iconPath } from '$lib/icons';
   import type { WidgetProps } from '../contract';
+  import { labelPosition } from '../display';
   import { climateTinted, tileStyle } from '../ha-widgets';
   import { isReadOnly, tileName, unavailableReason } from './describe';
   import Tile from './Tile.svelte';
@@ -18,7 +19,8 @@
    * `active_color` set and while it heats (hvac_action "heating", else mode
    * heat below the target); without `active_color` the tile is never tinted.
    * Pill style (`style`: "pill"): one row with −/+ inline, also one row high;
-   * `layout` "vertical": symbol above the name.
+   * `layout` "vertical": symbol above the name. `label_position`: "Soll"
+   * above (default) or below the target temperature (not in the pill).
    */
   let props: WidgetProps = $props();
   const host = $derived(props.host);
@@ -94,7 +96,7 @@
             <Icon path={mdiMinus} size="1.25rem" label={host.t('controls.colder')} />
           </button>
         {/if}
-        <span class="target">
+        <span class="target" class:stacked={!look.pill} class:below={labelPosition(props.config) === 'below'}>
           {#if !look.pill}<span class="label">{host.t('tile.target')}</span>{/if}
           {target !== undefined ? deg(target) : '–'}
         </span>
@@ -132,14 +134,17 @@
     width: 2.25rem;
     height: 2.25rem;
   }
-  /* One row: "Soll" above the number (no extra width, the label stays for screen readers too). */
-  .stack .target {
+  /* "Soll" above the number (label_position: below puts it under it); the label comes first in the source, so screen readers read "Soll 22 °C" either way. */
+  .target.stacked {
     display: flex;
     flex-direction: column;
     align-items: center;
     line-height: 1.2;
   }
-  .stack .label {
+  .target.stacked.below {
+    flex-direction: column-reverse;
+  }
+  .stacked .label {
     margin: 0;
     font-size: var(--font-size-xs, 0.75rem);
   }

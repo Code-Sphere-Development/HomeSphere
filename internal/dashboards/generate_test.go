@@ -83,8 +83,12 @@ func TestGenerateTemplateMapping(t *testing.T) {
 	if got, want := flat("security"), []string{"alarm", "camera", "door", "lock", "motion", "water", "window"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("security %v", got)
 	}
-	if got, want := flat("climate"), []string{"air", "climate", "fan", "heat", "hum", "temp"}; !reflect.DeepEqual(got, want) {
+	// The measured values (temp, hum, air) of a device share one device_values card (no capability of its own).
+	if got, want := flat("climate"), []string{"", "climate", "fan", "heat"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("climate %v", got)
+	}
+	if got := widgetRefs(Generate("climate", vis, nil, FFTablet))[0]; !reflect.DeepEqual(got, []string{"climate", "heat", "fan", "dev:d"}) {
+		t.Errorf("climate order %v", got)
 	}
 	if got := flat("energy"); len(got) != 0 {
 		t.Errorf("energy %v", got)
@@ -347,8 +351,8 @@ func TestGenerateSizesPerFormFactor(t *testing.T) {
 		want     map[FormFactor][2]int
 	}{
 		{"lighting", "light", map[FormFactor][2]int{FFPhone: {2, 1}, FFTablet: {2, 1}, FFDesktop: {3, 1}}},
-		{"climate", "climate", map[FormFactor][2]int{FFPhone: {4, 2}, FFTablet: {4, 2}, FFDesktop: {4, 2}}},
-		{"climate", "value", map[FormFactor][2]int{FFPhone: {1, 1}, FFTablet: {2, 1}, FFDesktop: {2, 1}}},
+		{"climate", "climate", map[FormFactor][2]int{FFPhone: {4, 2}, FFTablet: {8, 1}, FFDesktop: {5, 1}}},
+		{"climate", "device_values", map[FormFactor][2]int{FFPhone: {4, 1}, FFTablet: {4, 1}, FFDesktop: {4, 1}}},
 		{"security", "lock", map[FormFactor][2]int{FFPhone: {2, 1}, FFTablet: {2, 1}, FFDesktop: {2, 1}}},
 		{"security", "camera", map[FormFactor][2]int{FFPhone: {4, 2}, FFTablet: {4, 3}, FFDesktop: {6, 3}}},
 		{"security", "tile", map[FormFactor][2]int{FFPhone: {2, 1}, FFTablet: {2, 1}, FFDesktop: {2, 1}}},
@@ -378,7 +382,7 @@ func TestGenerateClimateGroupsByArea(t *testing.T) {
 		devView("d4", "Flur", nil, capView("c-air", "a", devices.CapSensor, "air_quality", lvl)),
 	}
 	l := Generate("climate", vis, nil, FFDesktop)
-	if got, want := widgetIDs(l), [][]string{{"c-hum", "c-temp", "c-liv"}, {"c-bed"}, {"c-air"}}; !reflect.DeepEqual(got, want) {
+	if got, want := widgetRefs(l), [][]string{{"c-liv", "dev:d3"}, {"c-bed"}, {"dev:d4"}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 	if l.Tabs[0].Sections[0].AreaID != "w" || l.Tabs[0].Sections[1].AreaID != "b" || l.Tabs[0].Sections[2].AreaID != "" {

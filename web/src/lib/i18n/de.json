@@ -2904,7 +2904,14 @@
       "news_field_source": "Feld Quelle (Standard: quelle)",
       "news_field_age": "Feld Alter (Standard: alter)",
       "news_field_category": "Feld Kategorie (Standard: kategorie)",
-      "news_field_important": "Feld Wichtig (Standard: wichtig)"
+      "news_field_important": "Feld Wichtig (Standard: wichtig)",
+      "label_position": "Beschriftung",
+      "label_positions": {
+        "above": "Über dem Wert (Standard)",
+        "below": "Unter dem Wert"
+      },
+      "display_types": "Messwerte (Typen, einer pro Zeile; leer: Temperatur, Luftfeuchte, Luftqualität)",
+      "label_position_climate": "Beschriftung „Soll“ (nicht im Pillen-Stil)"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -2971,7 +2978,8 @@
       "need_value": "Bitte einen Wert eingeben.",
       "badge": "bedingt",
       "badge_hint": "Wird nur angezeigt, wenn die Sichtbarkeitsbedingung erfüllt ist"
-    }
+    },
+    "no_values": "Keine passenden Werte"
   },
   "kiosk": {
     "exit_title": "Kiosk-Modus beenden?",

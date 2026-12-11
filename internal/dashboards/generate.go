@@ -2,9 +2,11 @@ package dashboards
 
 import (
 	"encoding/json"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"smarthome/internal/devices"
 	"smarthome/internal/policy"
@@ -97,10 +99,13 @@ type generated struct {
 }
 
 var (
-	genGroup  = generated{"group", same(2, 1)}
-	genTile   = generated{"tile", same(2, 1)}
-	genLight  = generated{"light", tileSize{Size{2, 1}, Size{2, 1}, Size{3, 1}}}
-	genClimat = generated{"climate", same(4, 2)}
+	genGroup = generated{"group", same(2, 1)}
+	genTile  = generated{"tile", same(2, 1)}
+	genLight = generated{"light", tileSize{Size{2, 1}, Size{2, 1}, Size{3, 1}}}
+	// Heating in the Raumklima dashboard: one row high (symbol, name and state,
+	// − target +) where there is room, two rows on the phone where the stepper
+	// moves below the name.
+	genClimat = generated{"climate", tileSize{Size{4, 2}, Size{8, 1}, Size{5, 1}}}
 	genValue  = generated{"value", tileSize{Size{1, 1}, Size{2, 1}, Size{2, 1}}}
 	genLock   = generated{"lock", same(2, 1)}
 	genCamera = generated{"camera", tileSize{Size{4, 2}, Size{4, 3}, Size{6, 3}}}
@@ -130,6 +135,86 @@ func generatedFor(template string, d devices.DeviceView, c devices.CapabilityVie
 		return genMedia
 	}
 	return genTile // alarm, door, window, motion, water, smoke, co, fan, heating
+}
+
+// climateValueTypes are the display types of the measured values that the
+// Raumklima dashboard gathers into one device_values card per device.
+var climateValueTypes = []devices.DisplayType{"temperature", "humidity", "air_quality"}
+
+func isClimateValue(dt devices.DisplayType) bool {
+	for _, v := range climateValueTypes {
+		if dt == v {
+			return true
+		}
+	}
+	return false
+}
+
+// isHeating tells whether a capability of the Raumklima dashboard is a
+// heating (a thermostat or a radiator): it comes first in its room and a room
+// with one comes first in the dashboard.
+func isHeating(dt devices.DisplayType) bool { return dt == "climate" || dt == "heating" }
+
+// Width estimate of a device_values card (rem). The card is made of the
+// device name (bold, one line, room for the "…" menu) and a row of values:
+// each a round symbol, a gap and the wider of its label (small, about 0.4 rem
+// per character) and its value (bold, about 0.6 rem per character; a measured
+// value such as "23,6 °C" or "1013,2 hPa" is taken as valueChars long). The
+// card's padding and the gaps between the values are added. A grid column is
+// taken as colRem wide including its gap; the numbers are deliberately on the
+// safe side (too wide wastes a little room, too narrow cuts values off).
+const (
+	dvPadding   = 1.5  // left and right padding of the card
+	dvMenu      = 2.0  // room kept free for the "…" menu next to the name
+	dvIcon      = 2.0  // round symbol
+	dvIconGap   = 0.5  // symbol to text
+	dvValueGap  = 1.5  // between two values
+	dvNameChar  = 0.55 // bold device name
+	dvLabelChar = 0.4  // small label
+	dvValueChar = 0.6  // bold value
+	valueChars  = 8    // "23,6 °C", "1013 hPa"
+	// Column width incl. gap per form factor: desktop 5.5 rem; on a tablet
+	// (8 columns) and a phone (4 columns) the columns are narrower.
+	colRemDesktop = 5.5
+	colRemTablet  = 5.0
+	colRemPhone   = 5.0
+)
+
+// deviceValuesSize is the size of a device_values card for a device called
+// name with values labelled labels (one entry per value; "" when unknown). The
+// width follows the room the name and the row of values need (at least 3
+// columns, at most the grid). When the row does not fit even the whole grid,
+// the card is two rows high and the values spread over two rows; on a phone
+// that is from three values on (they stand in two columns there).
+func deviceValuesSize(name string, labels []string, ff FormFactor) Size {
+	nameW := float64(utf8.RuneCountInString(name))*dvNameChar + dvMenu + dvPadding
+	row := dvPadding - dvValueGap
+	for _, l := range labels {
+		lw := float64(utf8.RuneCountInString(l)) * dvLabelChar
+		row += dvIcon + dvIconGap + max(lw, valueChars*dvValueChar) + dvValueGap
+	}
+	need := max(nameW, row)
+	cols, colRem := Columns(ff), colRemDesktop
+	switch ff {
+	case FFTablet:
+		colRem = colRemTablet
+	case FFPhone:
+		colRem = colRemPhone
+	}
+	if ff == FFPhone {
+		// One column of the phone grid is the whole width: the values stand in
+		// two columns from three on, or when the row is too wide for one.
+		h := 1
+		if len(labels) >= 3 || row > float64(cols)*colRem {
+			h = 2
+		}
+		return Size{W: cols, H: h}
+	}
+	w, h := max(3, int(math.Ceil(need/colRem))), 1
+	if w > cols {
+		w, h = cols, 2
+	}
+	return Size{W: w, H: h}
 }
 
 // TaskList is a task list the viewer may see, for the Aufgaben dashboard
@@ -177,23 +262,51 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 	if !ok || !tpl.Available {
 		return singleTab(false, secs)
 	}
+	// The Raumklima dashboard gathers the measured values of a device into one
+	// device_values card and puts heating first (see below).
+	climate := template == TemplateClimate
 	type entry struct {
 		dev  devices.DeviceView
-		cap  devices.CapabilityView
+		cap  devices.CapabilityView // the capability of a tile; the first value of a device_values card
+		vals []devices.CapabilityView
 		name string
+		heat bool
 	}
 	var entries []entry
+	heatAreas := map[string]bool{}
 	for _, d := range visible {
+		var vals []devices.CapabilityView
 		for _, c := range d.Capabilities {
-			if tpl.shows[c.DisplayType] && c.Level >= policy.LevelView {
-				entries = append(entries, entry{d, c, strings.ToLower(d.Name)})
+			if !tpl.shows[c.DisplayType] || c.Level < policy.LevelView {
+				continue
 			}
+			if climate && !d.IsGroup && isClimateValue(c.DisplayType) {
+				vals = append(vals, c)
+				continue
+			}
+			e := entry{dev: d, cap: c, name: strings.ToLower(d.Name), heat: climate && isHeating(c.DisplayType)}
+			if e.heat && d.Area != nil {
+				heatAreas[d.Area.ID] = true
+			}
+			entries = append(entries, e)
+		}
+		if len(vals) > 0 {
+			entries = append(entries, entry{dev: d, cap: vals[0], vals: vals, name: strings.ToLower(d.Name)})
 		}
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		a, b := entries[i], entries[j]
+		if climate {
+			// Rooms with a heating first; the rest (rooms without one, then no room) keep their order.
+			if ha, hb := a.dev.Area != nil && heatAreas[a.dev.Area.ID], b.dev.Area != nil && heatAreas[b.dev.Area.ID]; ha != hb {
+				return ha
+			}
+		}
 		if c := devices.CompareAreas(a.dev.Area, b.dev.Area); c != 0 {
 			return c < 0 // floor, then room name; no room last
+		}
+		if climate && a.heat != b.heat {
+			return a.heat // heating first in its room, then the devices
 		}
 		if a.name != b.name {
 			return a.name < b.name
@@ -218,12 +331,31 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 		if k := len(secs); k == 0 || secs[k-1].AreaID != areaID {
 			secs = append(secs, SectionV2{ID: "s" + strconv.Itoa(k+1), Title: title, AreaID: areaID, Widgets: []WidgetV2{}})
 		}
-		g := generatedFor(template, e.dev, e.cap)
-		sz := g.size.of(ff)
 		n++
 		s := &secs[len(secs)-1]
-		s.Widgets = append(s.Widgets, WidgetV2{ID: "w" + strconv.Itoa(n), Type: g.typ, W: min(sz.W, cols), H: sz.H,
-			CapabilityID: e.cap.ID, ReadOnly: e.cap.Level < policy.LevelControl})
+		id := "w" + strconv.Itoa(n)
+		if e.vals != nil {
+			labels := make([]string, len(e.vals))
+			for i, c := range e.vals {
+				labels[i] = c.Name
+			}
+			sz := deviceValuesSize(e.dev.Name, labels, ff)
+			types := make([]string, len(climateValueTypes))
+			for i, dt := range climateValueTypes {
+				types[i] = string(dt)
+			}
+			cfg, _ := json.Marshal(map[string]any{"display_types": types})
+			s.Widgets = append(s.Widgets, WidgetV2{ID: id, Type: "device_values", W: min(sz.W, cols), H: sz.H, DeviceID: e.dev.ID, Config: cfg})
+			continue
+		}
+		g := generatedFor(template, e.dev, e.cap)
+		sz := g.size.of(ff)
+		w := WidgetV2{ID: id, Type: g.typ, W: min(sz.W, cols), H: sz.H, CapabilityID: e.cap.ID, ReadOnly: e.cap.Level < policy.LevelControl}
+		if climate && g.typ == "climate" {
+			// A flame; the tile turns orange while it heats (active_color).
+			w.Config = json.RawMessage(`{"icon":"mdi:fire","active_color":"orange"}`)
+		}
+		s.Widgets = append(s.Widgets, w)
 	}
 	return withSubheader(Place(singleTab(false, secs), cols), subheaderFor(template, visible, lists))
 }

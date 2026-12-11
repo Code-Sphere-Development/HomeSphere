@@ -10,6 +10,7 @@ import ChoreWeek from './ChoreWeek.svelte';
 import Climate from './Climate.svelte';
 import Clock from './Clock.svelte';
 import Cover from './Cover.svelte';
+import DeviceValues from './DeviceValues.svelte';
 import EnergyByDevice from './EnergyByDevice.svelte';
 import EnergyUsage from './EnergyUsage.svelte';
 import Graph from './Graph.svelte';
@@ -66,6 +67,7 @@ const builtins: Record<string, Meta> = {
   media_remote: { title: { de: 'Fernbedienung', en: 'Remote control' }, icon: 'mdi:remote', component: MediaRemote },
   printer: { title: { de: '3D-Drucker', en: '3D printer' }, icon: 'mdi:printer-3d', component: Printer },
   value: { title: { de: 'Messwert', en: 'Value' }, icon: 'mdi:numeric', component: Value },
+  device_values: { title: { de: 'Gerätewerte', en: 'Device values' }, icon: 'mdi:thermometer-lines', component: DeviceValues },
   graph: { title: { de: 'Verlauf', en: 'Graph' }, icon: 'mdi:chart-line', component: Graph },
   area: { title: { de: 'Raum', en: 'Area' }, icon: 'mdi:door', component: Area },
   room: { title: { de: 'Raumkarte', en: 'Room card' }, icon: 'mdi:sofa', component: Room },

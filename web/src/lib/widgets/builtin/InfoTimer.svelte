@@ -5,6 +5,7 @@
   import { createCountdownClock } from '../countdown.svelte';
   import { timerText, timerView } from '../ha-widgets';
   import ChipBody from './ChipBody.svelte';
+  import { labelPosition } from '../display';
   import { tileName } from './describe';
 
   /**
@@ -32,5 +33,5 @@
 </script>
 
 {#if b}
-  <ChipBody {icon} pairs={[{ value: text, label: tileName(b, config) }]} onclick={() => host.openDetails(b.cap.id)} />
+  <ChipBody labelPosition={labelPosition(config)} {icon} pairs={[{ value: text, label: tileName(b, config) }]} onclick={() => host.openDetails(b.cap.id)} />
 {/if}

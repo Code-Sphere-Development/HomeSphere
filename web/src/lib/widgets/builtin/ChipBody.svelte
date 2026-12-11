@@ -1,18 +1,22 @@
 <script lang="ts">
   import Icon from '$lib/components/Icon.svelte';
+  import type { LabelPosition } from '../display';
 
   /**
    * The face of an info chip in the subheader: symbol, then one or more
    * value/label pairs (value large, label small). With `onclick` the chip is
    * a button (info_value opens the details); otherwise it is plain text.
+   * `labelPosition`: the label above the value (default) or below it.
    */
   let {
     icon,
     pairs,
+    labelPosition = 'above',
     onclick
   }: {
     icon: string;
     pairs: { value: string; label: string }[];
+    labelPosition?: LabelPosition;
     onclick?: () => void;
   } = $props();
 </script>
@@ -20,7 +24,7 @@
 {#snippet content()}
   <Icon path={icon} size="1.25em" />
   {#each pairs as p, i (i)}
-    <span class="pair"><span class="value">{p.value}</span> <span class="label">{p.label}</span></span>
+    <span class="pair" class:below={labelPosition === 'below'}><span class="label">{p.label}</span> <span class="value">{p.value}</span></span>
   {/each}
 {/snippet}
 
@@ -67,6 +71,10 @@
     flex-direction: column;
     line-height: 1.15;
     min-width: 0;
+  }
+  /* The label comes first in the source (and for screen readers: "Ø Temperatur 17,7 °C"); below puts it under the value. */
+  .pair.below {
+    flex-direction: column-reverse;
   }
   .pair + .pair {
     padding-inline-start: var(--space-2);
