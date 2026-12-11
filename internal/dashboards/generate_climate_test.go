@@ -133,22 +133,37 @@ func TestGenerateClimateDeviceValuesOnlyVisible(t *testing.T) {
 	}
 }
 
-func TestDeviceValuesSizeRule(t *testing.T) {
-	type sizes struct{ phone, tablet, desktop Size }
-	cases := map[int]sizes{
-		1:  {Size{4, 1}, Size{4, 1}, Size{3, 1}},
-		2:  {Size{4, 1}, Size{4, 1}, Size{3, 1}},
-		3:  {Size{4, 2}, Size{4, 1}, Size{4, 1}},
-		4:  {Size{4, 2}, Size{6, 1}, Size{6, 1}},
-		5:  {Size{4, 2}, Size{7, 1}, Size{7, 1}},
-		6:  {Size{4, 2}, Size{8, 1}, Size{8, 1}},
-		10: {Size{4, 2}, Size{8, 1}, Size{12, 1}},
-		12: {Size{4, 2}, Size{8, 1}, Size{12, 1}},
+func TestDeviceValuesSizeFollowsTheRoomNeeded(t *testing.T) {
+	zuhause := []string{"Temperatur", "Gefühlte Temperatur", "Luftfeuchte", "Höchsttemperatur heute", "Tiefsttemperatur heute"}
+	longName := "Ein sehr langer Gerätename eines Sensors im Badezimmer"
+	cases := []struct {
+		what   string
+		name   string
+		labels []string
+		want   map[FormFactor]Size
+	}{
+		// real labels need ten columns on the desktop; the tablet (8) cannot take them in one row: two rows
+		{"Zuhause", "Zuhause", zuhause, map[FormFactor]Size{FFDesktop: {10, 1}, FFTablet: {8, 2}, FFPhone: {4, 2}}},
+		{"drei Werte", "Sensor", []string{"Temperatur", "Luftfeuchte", "Druck"}, map[FormFactor]Size{FFDesktop: {5, 1}, FFTablet: {6, 1}, FFPhone: {4, 2}}},
+		{"langer Name", longName, []string{"Temperatur"}, map[FormFactor]Size{FFDesktop: {7, 1}, FFTablet: {7, 1}, FFPhone: {4, 1}}},
+		{"Anwesenheit", "AnwesenheitsSensor Badezimmer", []string{"Temperatur", "Luftfeuchte"}, map[FormFactor]Size{FFDesktop: {4, 1}, FFTablet: {4, 1}, FFPhone: {4, 1}}},
+		{"klein", "X", []string{""}, map[FormFactor]Size{FFDesktop: {3, 1}, FFTablet: {3, 1}, FFPhone: {4, 1}}},
 	}
-	for n, want := range cases {
-		got := sizes{deviceValuesSize(n, FFPhone), deviceValuesSize(n, FFTablet), deviceValuesSize(n, FFDesktop)}
-		if got != want {
-			t.Errorf("%d values: got %v want %v", n, got, want)
+	for _, c := range cases {
+		for ff, want := range c.want {
+			if got := deviceValuesSize(c.name, c.labels, ff); got != want {
+				t.Errorf("%s %s: got %v want %v", c.what, ff, got, want)
+			}
+		}
+	}
+	// never narrower than 3, never wider than the grid
+	for n := 1; n <= 12; n++ {
+		labels := make([]string, n)
+		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+			sz := deviceValuesSize("", labels, ff)
+			if sz.W < 3 || sz.W > Columns(ff) || sz.H < 1 || sz.H > 2 {
+				t.Errorf("%d values %s: %v", n, ff, sz)
+			}
 		}
 	}
 }
@@ -165,8 +180,8 @@ func TestGenerateClimateSizesPerFormFactor(t *testing.T) {
 		heaterDev("h", "Heizung", room),
 	}
 	want := map[FormFactor]map[string][2]int{
-		FFDesktop: {"climate": {5, 1}, "device_values": {7, 1}},
-		FFTablet:  {"climate": {8, 1}, "device_values": {7, 1}},
+		FFDesktop: {"climate": {5, 1}, "device_values": {8, 1}},
+		FFTablet:  {"climate": {8, 1}, "device_values": {8, 2}},
 		FFPhone:   {"climate": {4, 2}, "device_values": {4, 2}},
 	}
 	for ff, byType := range want {

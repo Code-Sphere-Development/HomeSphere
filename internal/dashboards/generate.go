@@ -2,9 +2,11 @@ package dashboards
 
 import (
 	"encoding/json"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"smarthome/internal/devices"
 	"smarthome/internal/policy"
@@ -153,28 +155,66 @@ func isClimateValue(dt devices.DisplayType) bool {
 // with one comes first in the dashboard.
 func isHeating(dt devices.DisplayType) bool { return dt == "climate" || dt == "heating" }
 
-// deviceValuesSize is the size of a device_values card with n values: three
-// cells wide up to two values (four on a tablet), else about 1.3 cells per
-// value (at most the grid), one row high; on the phone four wide, two rows
-// high from three values (they stand in two columns there).
-func deviceValuesSize(n int, ff FormFactor) Size {
-	wide := min(12, max(3, (13*n+9)/10)) // ceil(1.3 * n) in integers
+// Width estimate of a device_values card (rem). The card is made of the
+// device name (bold, one line, room for the "…" menu) and a row of values:
+// each a round symbol, a gap and the wider of its label (small, about 0.4 rem
+// per character) and its value (bold, about 0.6 rem per character; a measured
+// value such as "23,6 °C" or "1013,2 hPa" is taken as valueChars long). The
+// card's padding and the gaps between the values are added. A grid column is
+// taken as colRem wide including its gap; the numbers are deliberately on the
+// safe side (too wide wastes a little room, too narrow cuts values off).
+const (
+	dvPadding   = 1.5  // left and right padding of the card
+	dvMenu      = 2.0  // room kept free for the "…" menu next to the name
+	dvIcon      = 2.0  // round symbol
+	dvIconGap   = 0.5  // symbol to text
+	dvValueGap  = 1.5  // between two values
+	dvNameChar  = 0.55 // bold device name
+	dvLabelChar = 0.4  // small label
+	dvValueChar = 0.6  // bold value
+	valueChars  = 8    // "23,6 °C", "1013 hPa"
+	// Column width incl. gap per form factor: desktop 5.5 rem; on a tablet
+	// (8 columns) and a phone (4 columns) the columns are narrower.
+	colRemDesktop = 5.5
+	colRemTablet  = 5.0
+	colRemPhone   = 5.0
+)
+
+// deviceValuesSize is the size of a device_values card for a device called
+// name with values labelled labels (one entry per value; "" when unknown). The
+// width follows the room the name and the row of values need (at least 3
+// columns, at most the grid). When the row does not fit even the whole grid,
+// the card is two rows high and the values spread over two rows; on a phone
+// that is from three values on (they stand in two columns there).
+func deviceValuesSize(name string, labels []string, ff FormFactor) Size {
+	nameW := float64(utf8.RuneCountInString(name))*dvNameChar + dvMenu + dvPadding
+	row := dvPadding - dvValueGap
+	for _, l := range labels {
+		lw := float64(utf8.RuneCountInString(l)) * dvLabelChar
+		row += dvIcon + dvIconGap + max(lw, valueChars*dvValueChar) + dvValueGap
+	}
+	need := max(nameW, row)
+	cols, colRem := Columns(ff), colRemDesktop
 	switch ff {
-	case FFPhone:
-		if n >= 3 {
-			return Size{W: 4, H: 2}
-		}
-		return Size{W: 4, H: 1}
 	case FFTablet:
-		if n <= 2 {
-			return Size{W: 4, H: 1}
+		colRem = colRemTablet
+	case FFPhone:
+		colRem = colRemPhone
+	}
+	if ff == FFPhone {
+		// One column of the phone grid is the whole width: the values stand in
+		// two columns from three on, or when the row is too wide for one.
+		h := 1
+		if len(labels) >= 3 || row > float64(cols)*colRem {
+			h = 2
 		}
-		return Size{W: min(8, wide), H: 1}
+		return Size{W: cols, H: h}
 	}
-	if n <= 2 {
-		return Size{W: 3, H: 1}
+	w, h := max(3, int(math.Ceil(need/colRem))), 1
+	if w > cols {
+		w, h = cols, 2
 	}
-	return Size{W: wide, H: 1}
+	return Size{W: w, H: h}
 }
 
 // TaskList is a task list the viewer may see, for the Aufgaben dashboard
@@ -295,7 +335,11 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 		s := &secs[len(secs)-1]
 		id := "w" + strconv.Itoa(n)
 		if e.vals != nil {
-			sz := deviceValuesSize(len(e.vals), ff)
+			labels := make([]string, len(e.vals))
+			for i, c := range e.vals {
+				labels[i] = c.Name
+			}
+			sz := deviceValuesSize(e.dev.Name, labels, ff)
 			types := make([]string, len(climateValueTypes))
 			for i, dt := range climateValueTypes {
 				types[i] = string(dt)
