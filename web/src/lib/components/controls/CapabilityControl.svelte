@@ -104,7 +104,10 @@
     {/if}
   </div>
 
-  <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} />
+  <!-- Compact and unavailable: only the badge above ("nicht verfügbar") stands for the control; the flow's errors and dialogs below stay. -->
+  {#if !(compact && unavailable)}
+    <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} />
+  {/if}
 
   {#if flow.error}<p class="error" role="alert">{flow.error}</p>{/if}
   {#if flow.notice}

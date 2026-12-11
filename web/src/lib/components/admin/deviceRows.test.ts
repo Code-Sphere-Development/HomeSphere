@@ -93,12 +93,13 @@ test('a sensor row shows its value, bold, and keeps a hidden placeholder where t
   expect(container.querySelector('.icon-btn.blank')).not.toBeNull();
 });
 
-test('an unavailable capability shows the label and keeps its control mounted (disabled)', () => {
+test('an unavailable capability shows the label and shows only the label (the control component stays mounted)', () => {
   const v = view({ availability: 'unavailable' });
   render(CapabilityRow, { props: { cap: admin({ availability: 'unavailable' }), view: v, onsettings: noop } });
   const row = screen.getByRole('group', { name: 'Saugstufe' });
   expect(within(row).getByText('nicht verfügbar')).toBeTruthy();
-  expect((within(row).getByRole('switch') as HTMLButtonElement).disabled).toBe(true);
+  // Only the label: no second, disabled control beside it.
+  expect(within(row).queryByRole('switch')).toBeNull();
 });
 
 test('an unavailable sensor shows just the label', () => {

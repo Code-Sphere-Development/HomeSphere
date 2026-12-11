@@ -114,7 +114,7 @@
     justify-content: flex-end;
   }
   .text-control.compact input[type='time'] {
-    width: 7.5rem;
+    width: 8.75rem;
   }
   .text-control.compact input[type='text'] {
     width: 11rem;

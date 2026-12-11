@@ -150,3 +150,25 @@ test('compact keeps status and errors of the command flow', async () => {
   await fireEvent.click(screen.getByRole('switch', { name: 'Haupt' }));
   expect(await screen.findByRole('alert')).toBeTruthy();
 });
+
+test('compact and unavailable shows only the label, no input', () => {
+  const c = cap({ type: 'number', reported: { value: 1 }, commands: ['set_value'] });
+  c.state.availability = 'unavailable';
+  render(CapabilityControl, { props: { cap: c, compact: true } });
+  expect(screen.getByText('nicht verfügbar')).toBeTruthy();
+  expect(screen.queryByRole('spinbutton')).toBeNull();
+});
+
+test('compact keeps the flow error after the capability turns unavailable', async () => {
+  fetchMock.mockImplementationOnce(
+    async () => new Response(JSON.stringify({ error: { code: 'device_error', message: 'Gerät antwortet nicht' } }), { status: 502, headers: { 'Content-Type': 'application/json' } })
+  );
+  const view = render(CapabilityControl, { props: { cap: cap(), compact: true } });
+  await fireEvent.click(screen.getByRole('switch', { name: 'Haupt' }));
+  expect(await screen.findByRole('alert')).toBeTruthy();
+  const next = cap();
+  next.state.availability = 'unavailable';
+  await view.rerender({ cap: next, compact: true });
+  expect(screen.queryByRole('switch')).toBeNull();
+  expect(screen.getByRole('alert')).toBeTruthy();
+});
