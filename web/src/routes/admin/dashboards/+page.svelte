@@ -295,7 +295,7 @@
       <label class="field inline"><input type="checkbox" bind:checked={form.show_in_sidebar} /> {t('admin.dashboards.sidebar')}</label>
       {#if form.id}
         <label class="field inline"><input type="checkbox" bind:checked={form.fill_gaps} aria-describedby="fill-gaps-hint" /> {t('admin.dashboards.fill_gaps')}</label>
-        <p class="meta" id="fill-gaps-hint">{t('admin.dashboards.fill_gaps_hint')}</p>
+        <p class="meta hint" id="fill-gaps-hint">{t('admin.dashboards.fill_gaps_hint')}</p>
       {/if}
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
@@ -342,6 +342,10 @@
 <ConfirmHost c={confirm} />
 
 <style>
+  /* As in the editor's dashboard settings: the hint sits right under its switch. */
+  .hint {
+    margin: calc(-1 * var(--space-2)) 0 0;
+  }
   .more {
     display: flex;
     flex-wrap: wrap;

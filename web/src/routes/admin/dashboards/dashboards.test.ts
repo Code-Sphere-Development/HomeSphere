@@ -167,3 +167,32 @@ test('a standard dashboard is converted here, after a confirmation', async () =>
   await fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole('button', { name: 'In eigenes Dashboard umwandeln' }));
   await waitFor(() => expect(converted).toBe('/api/v1/admin/dashboards/std/convert'));
 });
+
+test('the edit dialog sends fill_gaps with the PATCH: on by default, off after switching', async () => {
+  const patched: { url: string; body: unknown }[] = [];
+  stub([dash('a', 'Anton', 1)], patched);
+  render(Page);
+  await screen.findByText('Anton');
+  const save = async (toggle: boolean) => {
+    await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+    const dlg = await screen.findByRole('dialog');
+    const sw = within(dlg).getByRole('checkbox', { name: 'Platz auffüllen' }) as HTMLInputElement;
+    if (toggle) await fireEvent.click(sw);
+    await fireEvent.click(within(dlg).getByRole('button', { name: 'Speichern' }));
+  };
+  await save(false);
+  await waitFor(() => expect(patched).toHaveLength(1));
+  expect(patched[0].body).toMatchObject({ fill_gaps: true });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await save(true);
+  await waitFor(() => expect(patched).toHaveLength(2));
+  expect(patched[1].body).toMatchObject({ fill_gaps: false });
+});
+
+test('the create dialog has no fill-gaps switch', async () => {
+  stub([dash('a', 'Anton', 1)]);
+  render(Page);
+  await screen.findByText('Anton');
+  await fireEvent.click(screen.getByRole('button', { name: 'Dashboard anlegen' }));
+  expect(screen.queryByRole('checkbox', { name: 'Platz auffüllen' })).toBeNull();
+});

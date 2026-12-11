@@ -1464,6 +1464,44 @@ func TestDashboardBackgroundRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDashboardFillGapsRoundTrip(t *testing.T) {
+	f, _ := seededFixture(t)
+	ctx := context.Background()
+	read := func(g *fixture) bool {
+		var v int
+		if err := g.db.QueryRow(`SELECT fill_gaps FROM dashboards WHERE id = ?`, dashHome).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v != 0
+	}
+	if _, err := f.db.Exec(`UPDATE dashboards SET fill_gaps = 0 WHERE id = ?`, dashHome); err != nil {
+		t.Fatal(err)
+	}
+	b := export(t, f)
+	g := freshInstall(t)
+	if _, err := g.svc.Import(ctx, b, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if read(g) {
+		t.Fatal("fill_gaps=false lost in the round trip")
+	}
+
+	// An older backup has no entry: the dashboard is "on" again.
+	var ds []Dashboard
+	if err := yaml.Unmarshal(b["dashboards.yaml"], &ds); err != nil {
+		t.Fatal(err)
+	}
+	for i := range ds {
+		ds[i].FillGaps = nil
+	}
+	if _, err := g.svc.Import(ctx, Bundle{"dashboards.yaml": mustYAML(t, ds)}, ImportOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !read(g) {
+		t.Fatal("missing fill_gaps should import as on")
+	}
+}
+
 const (
 	calSrcCaldav = "01CALSRCCALDAV000000000A"
 	calSrcICS    = "01CALSRCICS00000000000B"
