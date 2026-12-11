@@ -5,6 +5,7 @@ import type { Capability, CapabilityState, Device } from '$lib/devices';
 import { locale, t } from '$lib/i18n';
 import { boundCapabilities } from './host';
 import DeviceValues from './builtin/DeviceValues.svelte';
+import EditTile from '$lib/components/editor/EditTile.svelte';
 import type { BoundCapability, WidgetHost, WidgetProps } from './contract';
 import { configuredTypes, ofTypes } from './display-types';
 import { getWidget } from './registry';
@@ -191,4 +192,42 @@ test('configuredTypes: the config list, else the fallback; ofTypes narrows the b
   const d = device([cap('temperature', 1), cap('motion', true)]);
   const bound = d.capabilities.map((c) => ({ cap: c, device: d }));
   expect(ofTypes(bound, ['temperature']).map((b) => b.cap.display_type)).toEqual(['temperature']);
+});
+
+test('real labels: every value stays in the DOM with its full text in the title (nothing is dropped)', () => {
+  const labels = ['Temperatur', 'Gefühlte Temperatur', 'Luftfeuchte', 'Höchsttemperatur heute', 'Tiefsttemperatur heute'];
+  const caps = labels.map((l, i) => cap('temperature', 10 + i, { name: l, key: `k${i}` }));
+  const { container } = render(DeviceValues, setup(device(caps, 'Zuhause')).props);
+  expect(container.querySelectorAll('button.val')).toHaveLength(5);
+  expect([...container.querySelectorAll('.label')].map((l) => l.getAttribute('title'))).toEqual(labels);
+  expect([...container.querySelectorAll('.value')].map((v) => v.getAttribute('title'))).toEqual(['10 °C', '11 °C', '12 °C', '13 °C', '14 °C']);
+});
+
+test('three values and one value with a very long name: all values and the full name are there', () => {
+  const three = [cap('temperature', 1, { name: 'A' }), cap('humidity', 2, { name: 'B' }), cap('air_quality', 3, { name: 'C' })];
+  const a = render(DeviceValues, setup(device(three)).props);
+  expect(a.container.querySelectorAll('button.val')).toHaveLength(3);
+  cleanup();
+  const long = 'Ein sehr langer Gerätename eines Sensors im Badezimmer im Obergeschoss';
+  const b = render(DeviceValues, setup(device([cap('temperature', 20, { name: 'Temperatur' })], long)).props);
+  expect(b.container.querySelector('.name')?.textContent).toBe(long);
+  expect(b.container.querySelector('.name')?.getAttribute('title')).toBe(long);
+});
+
+test('editor: a device_values card without a matching visible capability says so instead of staying empty', () => {
+  const entry = getWidget('device_values')!;
+  const d = device([cap('motion', true)]);
+  const base = {
+    widget: { id: 'w1', type: 'device_values', x: 0, y: 0, w: 3, h: 1, device_id: 'dev' },
+    sectionId: 's1', cols: 12, title: 'Gerätewerte', broken: null, entry, formFactor: 'desktop', editable: false, selected: false,
+    limits: { minW: 1, minH: 1, maxW: 12, maxH: 2 }, helpId: 'h', onselect: () => {}, onkey: () => {}, onmove: () => {}, onmovesection: () => {}, onresize: () => {}, onconfig: () => {}, onremove: () => {}
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const empty = render(EditTile, { ...base, bound: d.capabilities.map((c) => ({ cap: c, device: d })) } as any);
+  expect(empty.container.textContent).toContain(t('editor.no_values'));
+  cleanup();
+  const d2 = device([cap('temperature', 1)]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const ok = render(EditTile, { ...base, bound: d2.capabilities.map((c) => ({ cap: c, device: d2 })) } as any);
+  expect(ok.container.textContent).not.toContain(t('editor.no_values'));
 });

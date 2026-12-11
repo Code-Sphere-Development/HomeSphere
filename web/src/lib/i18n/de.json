@@ -2910,7 +2910,8 @@
         "above": "Über dem Wert (Standard)",
         "below": "Unter dem Wert"
       },
-      "display_types": "Messwerte (Typen, einer pro Zeile; leer: Temperatur, Luftfeuchte, Luftqualität)"
+      "display_types": "Messwerte (Typen, einer pro Zeile; leer: Temperatur, Luftfeuchte, Luftqualität)",
+      "label_position_climate": "Beschriftung „Soll“ (nicht im Pillen-Stil)"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
@@ -2977,7 +2978,8 @@
       "need_value": "Bitte einen Wert eingeben.",
       "badge": "bedingt",
       "badge_hint": "Wird nur angezeigt, wenn die Sichtbarkeitsbedingung erfüllt ist"
-    }
+    },
+    "no_values": "Keine passenden Werte"
   },
   "kiosk": {
     "exit_title": "Kiosk-Modus beenden?",

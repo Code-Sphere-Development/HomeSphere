@@ -2910,7 +2910,8 @@
         "above": "Above the value (default)",
         "below": "Below the value"
       },
-      "display_types": "Values (types, one per line; empty: temperature, humidity, air quality)"
+      "display_types": "Values (types, one per line; empty: temperature, humidity, air quality)",
+      "label_position_climate": "Label “Target” (not in the pill style)"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",
@@ -2977,7 +2978,8 @@
       "need_value": "Please enter a value.",
       "badge": "conditional",
       "badge_hint": "Shown only while its visibility condition holds"
-    }
+    },
+    "no_values": "No matching values"
   },
   "kiosk": {
     "exit_title": "Leave kiosk mode?",

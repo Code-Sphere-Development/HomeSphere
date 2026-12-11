@@ -14,8 +14,10 @@
    * capability's name, small and muted), value (bold, larger); a tap on a
    * value opens the details of that capability. `label_position`: the label
    * above (default) or below the value. Up to two values stand side by side;
-   * from three on they are spread over one row (two equal columns on a
-   * narrow screen). Only capabilities the viewer may see are shown (`bound`
+   * from three on they are spread over one row. Nothing is ever cut off
+   * silently: one row high (h = 1) the values stay in one row and shrink,
+   * labels and values get an ellipsis (full text in the title); taller
+   * cards wrap them into a grid (two equal columns on a narrow screen). Only capabilities the viewer may see are shown (`bound`
    * holds exactly those of the device); a device without any of the wanted
    * types shows nothing.
    */
@@ -63,8 +65,8 @@
         <li class="item">
           <button type="button" class="val" class:below aria-haspopup="dialog" onclick={() => host.openDetails(v.id)}>
             <span class="vi" aria-hidden="true"><Icon path={v.icon} size="1.15rem" /></span>
-            <span class="label">{v.label}</span>
-            <span class="value" class:off={v.unavailable}>
+            <span class="label" title={v.label}>{v.label}</span>
+            <span class="value" class:off={v.unavailable} title={v.unavailable ? '' : v.text}>
               {#if v.unavailable}<span aria-hidden="true">–</span><span class="sr">{host.t('tile.unavailable')}</span>{:else}{v.text}{/if}
             </span>
           </button>
@@ -136,19 +138,30 @@
   .more:focus-visible {
     outline-offset: -3px;
   }
+  /* Taller than one row: a grid that wraps (as many equal columns as fit, at least 7.5rem each). */
   .vals {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
     gap: var(--space-1) var(--space-4);
     min-width: 0;
     font-variant-numeric: tabular-nums;
   }
-  /* From three values on: one row, evenly spread. */
-  .many .vals {
-    justify-content: space-between;
+  /* One row high: no room for a second row, so the values stay in one row (spread out) and shrink; ellipsis instead of a lost value. */
+  @container (max-height: 5.75rem) {
+    .vals {
+      display: flex;
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+    }
+    .many .vals {
+      justify-content: space-between;
+    }
+    .vals > .item {
+      flex: 0 1 auto;
+    }
   }
   .item {
     min-width: 0;
@@ -157,7 +170,7 @@
     all: unset;
     box-sizing: border-box;
     display: grid;
-    grid-template-columns: auto minmax(0, auto);
+    grid-template-columns: auto minmax(0, 1fr);
     justify-content: start;
     align-items: center;
     column-gap: var(--space-2);
@@ -204,6 +217,8 @@
     grid-row: 2;
     align-self: start;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 1.1rem;
     font-weight: 650;
     line-height: 1.15;
@@ -227,12 +242,5 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-  /* Narrow screen: many values in two equal columns. */
-  @media (max-width: 600px) {
-    .many .vals {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
   }
 </style>
