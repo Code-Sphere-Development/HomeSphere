@@ -2904,7 +2904,13 @@
       "news_field_source": "Source field (default: quelle)",
       "news_field_age": "Age field (default: alter)",
       "news_field_category": "Category field (default: kategorie)",
-      "news_field_important": "Important field (default: wichtig)"
+      "news_field_important": "Important field (default: wichtig)",
+      "label_position": "Label",
+      "label_positions": {
+        "above": "Above the value (default)",
+        "below": "Below the value"
+      },
+      "display_types": "Values (types, one per line; empty: temperature, humidity, air quality)"
     },
     "errors": {
       "too_many_widgets": "Too many widgets (at most 500).",

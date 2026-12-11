@@ -2904,7 +2904,13 @@
       "news_field_source": "Feld Quelle (Standard: quelle)",
       "news_field_age": "Feld Alter (Standard: alter)",
       "news_field_category": "Feld Kategorie (Standard: kategorie)",
-      "news_field_important": "Feld Wichtig (Standard: wichtig)"
+      "news_field_important": "Feld Wichtig (Standard: wichtig)",
+      "label_position": "Beschriftung",
+      "label_positions": {
+        "above": "Über dem Wert (Standard)",
+        "below": "Unter dem Wert"
+      },
+      "display_types": "Messwerte (Typen, einer pro Zeile; leer: Temperatur, Luftfeuchte, Luftqualität)"
     },
     "errors": {
       "too_many_widgets": "Zu viele Widgets (höchstens 500).",
