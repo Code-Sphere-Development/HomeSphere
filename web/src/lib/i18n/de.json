@@ -2419,6 +2419,7 @@
     }
   },
   "tile": {
+    "open_device": "Gerät öffnen: {name}",
     "open": "Offen",
     "closed": "Geschlossen",
     "open_percent": "{percent} % offen",

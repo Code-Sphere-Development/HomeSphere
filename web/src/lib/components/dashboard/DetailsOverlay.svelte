@@ -3,6 +3,8 @@
   import { currentState } from '$lib/devices';
   import { t } from '$lib/i18n';
   import { unavailableReason } from '$lib/widgets/builtin/describe';
+  import { goto } from '$app/navigation';
+  import { session } from '$lib/stores/session';
   import { states } from '$lib/ws';
   import CapabilityControl from '../controls/CapabilityControl.svelte';
   import Dialog from '../Dialog.svelte';
@@ -21,17 +23,47 @@
   }: { cap: Capability; device: Device; readOnly?: boolean; onclose: () => void } = $props();
 
   const title = $derived(device.capabilities.length > 1 && cap.name ? `${device.name} · ${cap.name}` : device.name);
+  const isAdmin = $derived(!!$session.state?.user?.is_admin);
+  // The device page also serves groups (/admin/devices/{id} loads them like devices).
+  const href = $derived(`/admin/devices/${encodeURIComponent(device.id)}`);
+  const linkLabel = $derived(t('tile.open_device', { name: device.name }));
+  const suffix = $derived(title.slice(device.name.length));
+
+  // Close the dialog first, then navigate (plain clicks only).
+  function open(e: MouseEvent) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    onclose();
+    void goto(href);
+  }
   const current = $derived(currentState(cap, $states.get(cap.id)));
   const reason = $derived(current.availability === 'unavailable' ? unavailableReason(current, t) : '');
 </script>
 
-<Dialog {title} oncancel={onclose} wide closable>
+{#snippet titleContent()}
+  <a class="device-link" {href} title={linkLabel} aria-label={linkLabel} onclick={open}>{device.name}</a>{suffix}
+{/snippet}
+
+<Dialog {title} titleContent={isAdmin ? titleContent : undefined} oncancel={onclose} wide closable>
   {#if device.area}<p class="meta area">{device.area.name}</p>{/if}
   {#if reason}<p class="reason" role="status">{t('tile.unavailable')}: {reason}</p>{/if}
   <CapabilityControl {cap} {readOnly} isGroup={device.is_group} />
 </Dialog>
 
 <style>
+  .device-link {
+    color: var(--color-accent);
+    text-decoration: none;
+    border-radius: 0.25rem;
+  }
+  .device-link:hover,
+  .device-link:focus-visible {
+    text-decoration: underline;
+  }
+  .device-link:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
   .area {
     margin: calc(-1 * var(--space-2)) 0 var(--space-3);
   }
