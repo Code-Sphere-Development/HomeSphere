@@ -33,8 +33,11 @@
   function open(e: MouseEvent) {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
+    // Read the target before closing: onclose() clears the parent's reference,
+    // after which the props (and thus href) can no longer be read.
+    const target = href;
     onclose();
-    void goto(href);
+    void goto(target);
   }
   const current = $derived(currentState(cap, $states.get(cap.id)));
   const reason = $derived(current.availability === 'unavailable' ? unavailableReason(current, t) : '');
