@@ -165,6 +165,7 @@
     <Grid
       tab={content}
       fit={kiosk || layout.fit}
+      fillGaps={dashboard.fill_gaps !== false}
       formFactor={layoutFor}
       {inheritedFrom}
       {devices}

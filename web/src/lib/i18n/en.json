@@ -1103,6 +1103,8 @@
       "icon": "Icon",
       "nav_icon": "Navigation icon",
       "sidebar": "In the sidebar",
+      "fill_gaps": "Fill empty space",
+      "fill_gaps_hint": "Moves widgets up when displayed if there is free space above them, e.g. because someone may not see a widget. Off: every widget stays exactly where it is saved.",
       "template": "Template",
       "blank": "Blank",
       "access": "Access",

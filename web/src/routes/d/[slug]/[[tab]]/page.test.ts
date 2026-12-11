@@ -296,7 +296,7 @@ test('saving the settings patches title, icon and background, then reloads the d
   const patch = calls.find((c) => c.method === 'PATCH');
   expect(patch?.url).toBe('/api/v1/admin/dashboards/dash1');
   // "home" is saved as the known icon name.
-  expect(patch?.body).toEqual({ title: 'Wohnung', icon: 'mdi:home', nav_icon: '', show_in_sidebar: true, background: { kind: 'preset', preset: 'ocean' } });
+  expect(patch?.body).toEqual({ title: 'Wohnung', icon: 'mdi:home', nav_icon: '', show_in_sidebar: true, fill_gaps: true, background: { kind: 'preset', preset: 'ocean' } });
   await waitFor(() => expect(calls.some((c) => c.url.includes('/me/navigation'))).toBe(true));
   expect(calls.some((c) => c.url.includes('/dashboards/mein'))).toBe(true);
   // Still in edit mode.

@@ -300,3 +300,34 @@ test('Grid without fit leaves the row height to the theme', () => {
   });
   expect((container.querySelector('.sections') as HTMLElement).style.getPropertyValue('--tile-row')).toBe('');
 });
+
+test('Grid: with fillGaps off a tile stays where it is saved, the hole above it remains', () => {
+  const b = cap('b');
+  const { container } = render(Grid, {
+    tab: layoutOf([
+      { id: 'w1', type: 'tile', x: 0, y: 0, w: 4, h: 1, capability_id: 'hidden' },
+      { id: 'w2', type: 'tile', x: 0, y: 1, w: 2, h: 1, capability_id: 'b' }
+    ]),
+    formFactor: 'phone',
+    devices: [dev(b)],
+    dashboardId: 'dash',
+    fillGaps: false
+  });
+  expect(container.querySelector('[data-widget="w1"]')).toBeNull();
+  expect(area(container.querySelector('[data-widget="w2"]'))).toBe('2 / 1 / span 1 / span 2');
+});
+
+test('Grid: with fillGaps on (the default) the tile moves up', () => {
+  const b = cap('b');
+  const { container } = render(Grid, {
+    tab: layoutOf([
+      { id: 'w1', type: 'tile', x: 0, y: 0, w: 4, h: 1, capability_id: 'hidden' },
+      { id: 'w2', type: 'tile', x: 0, y: 1, w: 2, h: 1, capability_id: 'b' }
+    ]),
+    formFactor: 'phone',
+    devices: [dev(b)],
+    dashboardId: 'dash',
+    fillGaps: true
+  });
+  expect(area(container.querySelector('[data-widget="w2"]'))).toBe('1 / 1 / span 1 / span 2');
+});

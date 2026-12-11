@@ -42,6 +42,7 @@
   let icon = $state(start.icon);
   let navIcon = $state(start.nav_icon ?? '');
   let sidebar = $state(start.show_in_sidebar);
+  let fillGaps = $state(start.fill_gaps !== false);
   const bg = start.background;
   // The url of the stored image, also one kept behind a preset (has_image);
   // older cores announce it only while it is shown.
@@ -160,6 +161,7 @@
         icon: iconOut,
         nav_icon: navOut,
         show_in_sidebar: sidebar,
+        fill_gaps: fillGaps,
         background: backgroundField()
       });
     } catch (err) {
@@ -197,6 +199,8 @@
       {#each ICON_NAMES as n (n)}<option value={n}></option>{/each}
     </datalist>
     <label class="field inline"><input type="checkbox" bind:checked={sidebar} /> {t('admin.dashboards.sidebar')}</label>
+    <label class="field inline"><input type="checkbox" bind:checked={fillGaps} aria-describedby="{uid}-fill-hint" /> {t('admin.dashboards.fill_gaps')}</label>
+    <p class="meta hint" id="{uid}-fill-hint">{t('admin.dashboards.fill_gaps_hint')}</p>
 
     <fieldset class="backgrounds">
       <legend>{t('editor.settings.background')}</legend>
@@ -252,6 +256,9 @@
 </Dialog>
 
 <style>
+  .hint {
+    margin: calc(-1 * var(--space-2)) 0 0;
+  }
   .backgrounds {
     border: 0;
     margin: var(--space-3) 0 0;
