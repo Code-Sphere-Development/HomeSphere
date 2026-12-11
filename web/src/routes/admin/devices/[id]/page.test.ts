@@ -389,4 +389,54 @@ test('a light with a plugin group joins that box, its rows first', async () => {
     expect(panel.getAllByRole('group').map((r) => r.getAttribute('aria-label'))).toEqual(['An/Aus', 'Helligkeit', 'Steckdose'])
   );
   expect(screen.getAllByRole('heading', { level: 2, name: /Lampe/ })).toHaveLength(1);
+  // The head counts the visible rows: two light parts and the switch.
+  expect(screen.getByRole('heading', { level: 2, name: /Lampe/ }).textContent).toMatch(/3$/);
+});
+
+test('several lights in one box name their rows after the light', async () => {
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/admin/devices') {
+      const data = await (await base(url, init)).json();
+      data.devices[0].capabilities.push(adminCap('a', 'Decke', 'light', 'light'), adminCap('b', 'Spot', 'light', 'light'));
+      return json(data);
+    }
+    if (url === '/api/v1/devices/d1') {
+      const data = await (await base(url, init)).json();
+      for (const [id, name] of [['a', 'Decke'], ['b', 'Spot']])
+        data.capabilities.push(viewCap(id, name, 'light', 'light', { on: true }, ['turn_on', 'turn_off', 'set_brightness'], { attributes: { group: 'Lampe' } }));
+      return json(data);
+    }
+    return base(url, init);
+  });
+  render(Page);
+  const panel = within(await screen.findByRole('region', { name: /Lampe/ }));
+  await waitFor(() =>
+    expect(panel.getAllByRole('group').map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Decke · An/Aus',
+      'Decke · Helligkeit',
+      'Spot · An/Aus',
+      'Spot · Helligkeit'
+    ])
+  );
+});
+
+test('the own box of a light counts its rows like the other boxes', async () => {
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/admin/devices') {
+      const data = await (await base(url, init)).json();
+      data.devices[0].capabilities.push(adminCap('li', 'Licht', 'light', 'light'));
+      return json(data);
+    }
+    if (url === '/api/v1/devices/d1') {
+      const data = await (await base(url, init)).json();
+      data.capabilities.push(viewCap('li', 'Licht', 'light', 'light', { on: true }, ['turn_on', 'turn_off', 'set_brightness']));
+      return json(data);
+    }
+    return base(url, init);
+  });
+  render(Page);
+  const h = await screen.findByRole('heading', { level: 2, name: /Licht/ });
+  await waitFor(() => expect(h.textContent).toMatch(/2$/));
 });

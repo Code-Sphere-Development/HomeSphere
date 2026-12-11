@@ -23,6 +23,7 @@
   import { createCapabilityWatcher } from '$lib/live';
   import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+  import { capParts } from '$lib/admin/capParts';
   import { groupCapabilities, PART_TYPES } from '$lib/admin/capGroups';
   import { orderByKind } from '$lib/admin/capOrder';
   import ReducedAccessView from '$lib/components/admin/ReducedAccess.svelte';
@@ -92,6 +93,9 @@
   // the groups' attributes come from the viewer's form.
   const grouped = $derived(groupCapabilities(active, isControl, (c) => viewCaps.get(c.id)?.attributes));
   // Chips (battery, "featured") sit in the first main bar, or in a plain bar without one.
+  // The rows a box shows: a capability with parts counts each of its parts.
+  const rowCount = (caps: { id: string; type: string }[]) =>
+    caps.reduce((n, c) => n + (PART_TYPES.has(c.type) ? Math.max(1, capParts(c.type, viewCaps.get(c.id)?.commands ?? []).length) : 1), 0);
   const groupTitle = (g: { name?: string; builtin?: string; main?: { name: string } }) =>
     g.name ?? g.main?.name ?? t(`admin.devices.group_${g.builtin}`);
   // Disabled capabilities: only here, below the others; everywhere else they are hidden.
@@ -273,9 +277,10 @@
       onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
     />
   {/snippet}
-  {#snippet partRows(cap: typeof active[number])}
+  {#snippet partRows(cap: typeof active[number], named: boolean)}
     <CapabilityParts
       {cap}
+      prefix={named ? cap.name : undefined}
       view={viewCaps.get(cap.id)}
       isGroup={device.is_group}
       onsettings={() => (settingsId = cap.id)}
@@ -300,12 +305,12 @@
     <div class="groups">
       {#each grouped.groups as g, i (g.key)}
         <section class="panel" aria-labelledby={`grp-${i}`}>
-          <h2 id={`grp-${i}`} class="panel-h">{groupTitle(g)}{#if !g.main} <span class="count">{g.caps.length}</span>{/if}</h2>
+          <h2 id={`grp-${i}`} class="panel-h">{groupTitle(g)} <span class="count">{rowCount(g.caps)}</span></h2>
           {#if g.main}
-            {@render partRows(g.main)}
+            {@render partRows(g.main, false)}
           {:else}
             {#each g.caps as cap (cap.id)}
-              {#if PART_TYPES.has(cap.type)}{@render partRows(cap)}{:else}{@render capRow(cap)}{/if}
+              {#if PART_TYPES.has(cap.type)}{@render partRows(cap, g.caps.filter((c) => PART_TYPES.has(c.type)).length > 1)}{:else}{@render capRow(cap)}{/if}
             {/each}
           {/if}
         </section>

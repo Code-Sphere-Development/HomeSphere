@@ -27,6 +27,16 @@
   );
   const color = $derived(str(current.reported, 'color') ?? sentColor ?? (isGroup ? '#ffffff' : undefined));
   const powerDisabled = $derived(disabled || !commands.includes('turn_on') || !commands.includes('turn_off'));
+  // The row of the device page: on/off by turn_on/turn_off, else by toggle (a light that offers only that).
+  const canToggle = $derived(commands.includes('toggle'));
+  const partPowerDisabled = $derived(disabled || !(commands.includes('turn_on') || commands.includes('turn_off') || canToggle));
+  function partPower(v: boolean) {
+    if (commands.includes('turn_on') && commands.includes('turn_off')) run(v ? 'turn_on' : 'turn_off');
+    else if (canToggle) run('toggle');
+    else run(v ? 'turn_on' : 'turn_off');
+  }
+  // A part's row exists by its command; without a reported value it shows a dash and a start value.
+  const startKelvin = $derived(Math.round((minK + maxK) / 2));
   // aria-label of a part's control: "<capability>: <part>".
   const partLabel = (key: string) => `${cap.name}: ${t(key)}`;
 
@@ -51,7 +61,7 @@
       {#if isGroup && onCount !== undefined && members !== undefined}
         <span class="meta">{t('controls.group_count', { on: onCount, total: members })}</span>
       {/if}
-      <OnOffSwitch compact {on} disabled={powerDisabled} label={partLabel('controls.power')} onchange={(v) => run(v ? 'turn_on' : 'turn_off')} />
+      <OnOffSwitch compact {on} disabled={partPowerDisabled} label={partLabel('controls.power')} onchange={partPower} />
     </span>
   {:else if part === 'brightness' && commands.includes('set_brightness')}
     <span class="part">
@@ -68,7 +78,7 @@
       />
       <span class="value">{brightness !== undefined ? `${brightness} %` : '–'}</span>
     </span>
-  {:else if part === 'color_temp' && commands.includes('set_color_temp') && kelvin !== undefined}
+  {:else if part === 'color_temp' && commands.includes('set_color_temp')}
     <span class="part">
       <input
         class="part-range"
@@ -77,16 +87,16 @@
         max={maxK}
         step="50"
         aria-label={partLabel('controls.color_temp')}
-        value={kelvin}
+        value={kelvin ?? startKelvin}
         {disabled}
         onchange={(e) => setKelvin(Number(e.currentTarget.value))}
       />
-      <span class="value">{kelvin} K</span>
+      <span class="value">{kelvin !== undefined ? `${kelvin} K` : '–'}</span>
     </span>
-  {:else if part === 'color' && commands.includes('set_color') && color !== undefined}
+  {:else if part === 'color' && commands.includes('set_color')}
     <span class="part">
-      <input type="color" aria-label={partLabel('controls.color')} value={color} {disabled} onchange={(e) => setColor(e.currentTarget.value)} />
-      <span class="value hex">{color.toUpperCase()}</span>
+      <input type="color" aria-label={partLabel('controls.color')} value={color ?? '#ffffff'} {disabled} onchange={(e) => setColor(e.currentTarget.value)} />
+      <span class="value hex">{color?.toUpperCase() ?? '–'}</span>
     </span>
   {/if}
 {:else}

@@ -2,6 +2,7 @@
   import type { AdminCapability } from '$lib/admin/types';
   import CapabilityControl from '$lib/components/controls/CapabilityControl.svelte';
   import { currentState, type Capability } from '$lib/devices';
+  import { PART_TYPES } from '$lib/admin/capGroups';
   import { PART_LABEL, type CapPart } from '$lib/admin/capParts';
   import { t } from '$lib/i18n';
   import { describe } from '$lib/widgets/builtin/describe';
@@ -24,6 +25,7 @@
     view,
     isGroup = false,
     part,
+    prefix,
     tools = true,
     onsettings,
     onstats
@@ -32,15 +34,18 @@
     view?: Capability;
     isGroup?: boolean;
     part?: CapPart;
+    /** With several lights in a box: the light's name in front of the part's ("Decke · Helligkeit"). */
+    prefix?: string;
     tools?: boolean;
     onsettings: () => void;
     onstats?: () => void;
   } = $props();
 
-  const rowName = $derived(part ? t(PART_LABEL[part]) : cap.name);
+  const rowName = $derived(part ? (prefix ? `${prefix} · ${t(PART_LABEL[part])}` : t(PART_LABEL[part])) : cap.name);
 
   const current = $derived(view ? currentState(view, $states.get(view.id)) : undefined);
-  const hasControl = $derived((view?.commands ?? []).length > 0);
+  // A capability with parts never gets its whole control into a slim row: only through a part's row.
+  const hasControl = $derived((view?.commands ?? []).length > 0 && (part !== undefined || !PART_TYPES.has(cap.type)));
   const unavailable = $derived((current?.availability ?? cap.availability) === 'unavailable');
   const value = $derived(view && current ? describe(view, current, t, isGroup).text : '');
   // A lock and a free text field are wide (a time is narrow and stays in the row): on a phone they get a line of their own below the name.

@@ -87,9 +87,36 @@ test('only rows for offered commands exist', () => {
   expect(screen.queryByLabelText('Licht: Farbe')).toBeNull();
 });
 
-test('colour temperature needs a reported value, without one there is no row', () => {
+test('colour temperature and colour rows exist by their commands, without a reported value they show a dash', () => {
   const { container } = mount(view(ALL, { on: true, brightness: 50 }));
-  expect(partsOf(container)).toEqual(['power', 'brightness']);
+  expect(partsOf(container)).toEqual(['power', 'brightness', 'color_temp', 'color']);
+  const kelvinRow = container.querySelector('[data-part="color_temp"]') as HTMLElement;
+  const colorRow = container.querySelector('[data-part="color"]') as HTMLElement;
+  expect(within(kelvinRow).getByText('–')).toBeTruthy();
+  expect(within(colorRow).getByText('–')).toBeTruthy();
+});
+
+test('a mode change of the lamp does not remove a row', async () => {
+  const r = mount(view(ALL, FULL));
+  expect(partsOf(r.container)).toHaveLength(4);
+  await r.rerender({ cap: admin, view: view(ALL, { on: true, brightness: 50 }), onsettings: r.onsettings, onstats: r.onstats });
+  expect(partsOf(r.container)).toEqual(['power', 'brightness', 'color_temp', 'color']);
+});
+
+test('a light that only offers toggle gets the on/off row, which sends toggle', async () => {
+  const { container } = mount(view(['toggle'], { on: false }));
+  expect(partsOf(container)).toEqual(['power']);
+  await fireEvent.click(screen.getByRole('switch', { name: 'Licht: An/Aus' }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(sent()[0]).toMatchObject({ name: 'toggle' });
+});
+
+test('a light without any known part never gets the whole dashboard control into a slim row', () => {
+  const { container } = mount(view(['set_effect'], { on: true, brightness: 50 }));
+  expect(partsOf(container)).toEqual([null]);
+  expect(screen.queryByRole('switch')).toBeNull();
+  expect(screen.queryByRole('slider')).toBeNull();
+  expect(container.querySelector('.field')).toBeNull();
 });
 
 test('every control is named "<capability>: <part>"', () => {
@@ -163,6 +190,26 @@ test('an unavailable light says so once, in the first row; the other controls ar
   expect(container.querySelector('[data-part="power"] [data-status="unavailable"]')).not.toBeNull();
   expect((screen.getByRole('slider', { name: 'Licht: Helligkeit' }) as HTMLInputElement).disabled).toBe(true);
   expect((screen.getByLabelText('Licht: Farbe') as HTMLInputElement).disabled).toBe(true);
+});
+
+test('the local "wird geschaltet" of a command stays in the row that sent it', async () => {
+  const { container } = mount(view(ALL, FULL));
+  await fireEvent.change(screen.getByRole('slider', { name: 'Licht: Helligkeit' }), { target: { value: '70' } });
+  const row = container.querySelector('[data-part="brightness"]') as HTMLElement;
+  await waitFor(() => expect(row.querySelector('[data-status="pending"]')).not.toBeNull());
+  expect(container.querySelectorAll('[data-status="pending"]')).toHaveLength(1);
+});
+
+test('with several lights in a box their rows carry the light\'s name', () => {
+  const { container } = mount(view(ALL, FULL), { prefix: 'Decke' });
+  expect([...container.querySelectorAll('.cap-row')].map((r) => r.getAttribute('aria-label'))).toEqual([
+    'Decke · An/Aus',
+    'Decke · Helligkeit',
+    'Decke · Farbtemperatur',
+    'Decke · Farbe'
+  ]);
+  expect(screen.getByText('Decke · Helligkeit')).toBeTruthy();
+  expect(screen.getByRole('slider', { name: 'Licht: Helligkeit' })).toBeTruthy();
 });
 
 test('a pending state shows its badge only in the first row', () => {

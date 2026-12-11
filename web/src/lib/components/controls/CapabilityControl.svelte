@@ -90,26 +90,30 @@
 </script>
 
 <div class="cap" class:compact={flat} data-type={cap.type}>
-  <!-- showStatus off (the further rows of a capability with parts): the badges stand once, in the first row; the control is only disabled. -->
-  {#if showStatus}<div class="status" aria-live="polite">
-    {#if unavailable}
-      <span class="badge warn" data-status="unavailable">
-        <Icon path={appIcons.unavailable} size="1.1em" />{t('controls.unavailable')}
-      </span>
-    {:else if current.availability !== 'available' && cap.type !== 'button'}
-      <span class="badge" data-status="unknown"><Icon path={appIcons.unknown} size="1.1em" />{t('controls.unknown')}</span>
+  <!-- showStatus off (the further rows of a capability with parts): the shared state badges (unavailable, unknown,
+       pending from the server, unconfirmed, read-only) stand once, in the first row; here only the local "wird
+       geschaltet" of a command this row sent shows. -->
+  <div class="status" aria-live="polite">
+    {#if showStatus}
+      {#if unavailable}
+        <span class="badge warn" data-status="unavailable">
+          <Icon path={appIcons.unavailable} size="1.1em" />{t('controls.unavailable')}
+        </span>
+      {:else if current.availability !== 'available' && cap.type !== 'button'}
+        <span class="badge" data-status="unknown"><Icon path={appIcons.unknown} size="1.1em" />{t('controls.unknown')}</span>
+      {/if}
     {/if}
-    {#if pending && !unavailable}
+    {#if (showStatus ? pending : flow.pending) && !unavailable}
       <span class="badge" data-status="pending"><Icon path={appIcons.pending} size="1.1em" />{t('controls.pending')}</span>
-    {:else if current.unconfirmed}
+    {:else if showStatus && current.unconfirmed}
       <span class="badge warn" data-status="unconfirmed">
         <Icon path={appIcons.unavailable} size="1.1em" />{t('controls.unconfirmed')}
       </span>
     {/if}
-    {#if locked && commands.length > 0}
+    {#if showStatus && locked && commands.length > 0}
       <span class="badge" data-status="read-only"><Icon path={appIcons.readOnly} size="1.1em" />{t('controls.read_only')}</span>
     {/if}
-  </div>{/if}
+  </div>
 
   <!-- Compact and unavailable: only the badge above ("nicht verfügbar") stands for the control; the flow's errors and dialogs below stay. -->
   {#if !(compact && unavailable && showStatus)}
