@@ -10,7 +10,7 @@
    * then show the value last sent from here; the server sends a command only
    * to the members that support it.
    */
-  let { cap, current, disabled, isGroup, commands, run }: ControlProps = $props();
+  let { cap, current, disabled, isGroup, commands, run, part }: ControlProps = $props();
 
   let sentBrightness = $state<number>();
   let sentKelvin = $state<number>();
@@ -26,12 +26,74 @@
     num(current.reported, 'color_temp') ?? sentKelvin ?? (isGroup ? Math.round((minK + maxK) / 2) : undefined)
   );
   const color = $derived(str(current.reported, 'color') ?? sentColor ?? (isGroup ? '#ffffff' : undefined));
+  const powerDisabled = $derived(disabled || !commands.includes('turn_on') || !commands.includes('turn_off'));
+  // aria-label of a part's control: "<capability>: <part>".
+  const partLabel = (key: string) => `${cap.name}: ${t(key)}`;
+
+  function setBrightness(value: number) {
+    sentBrightness = value;
+    run('set_brightness', { value });
+  }
+  function setKelvin(value: number) {
+    sentKelvin = value;
+    run('set_color_temp', { kelvin: value });
+  }
+  function setColor(rgb: string) {
+    sentColor = rgb;
+    run('set_color', { rgb });
+  }
 </script>
 
+{#if part}
+  <!-- One row of the device page: only this part, the bare control with its value; the row's name is the part's. -->
+  {#if part === 'power'}
+    <span class="part">
+      {#if isGroup && onCount !== undefined && members !== undefined}
+        <span class="meta">{t('controls.group_count', { on: onCount, total: members })}</span>
+      {/if}
+      <OnOffSwitch compact {on} disabled={powerDisabled} label={partLabel('controls.power')} onchange={(v) => run(v ? 'turn_on' : 'turn_off')} />
+    </span>
+  {:else if part === 'brightness' && commands.includes('set_brightness')}
+    <span class="part">
+      <input
+        class="part-range"
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        aria-label={partLabel('controls.brightness')}
+        value={brightness ?? 0}
+        {disabled}
+        onchange={(e) => setBrightness(Number(e.currentTarget.value))}
+      />
+      <span class="value">{brightness !== undefined ? `${brightness} %` : '–'}</span>
+    </span>
+  {:else if part === 'color_temp' && commands.includes('set_color_temp') && kelvin !== undefined}
+    <span class="part">
+      <input
+        class="part-range"
+        type="range"
+        min={minK}
+        max={maxK}
+        step="50"
+        aria-label={partLabel('controls.color_temp')}
+        value={kelvin}
+        {disabled}
+        onchange={(e) => setKelvin(Number(e.currentTarget.value))}
+      />
+      <span class="value">{kelvin} K</span>
+    </span>
+  {:else if part === 'color' && commands.includes('set_color') && color !== undefined}
+    <span class="part">
+      <input type="color" aria-label={partLabel('controls.color')} value={color} {disabled} onchange={(e) => setColor(e.currentTarget.value)} />
+      <span class="value hex">{color.toUpperCase()}</span>
+    </span>
+  {/if}
+{:else}
 <div class="row">
   <OnOffSwitch
     {on}
-    disabled={disabled || !commands.includes('turn_on') || !commands.includes('turn_off')}
+    disabled={powerDisabled}
     label={cap.name}
     onchange={(v) => run(v ? 'turn_on' : 'turn_off')}
   />
@@ -49,10 +111,7 @@
       step="1"
       value={brightness ?? 0}
       {disabled}
-      onchange={(e) => {
-        sentBrightness = Number(e.currentTarget.value);
-        run('set_brightness', { value: sentBrightness });
-      }}
+      onchange={(e) => setBrightness(Number(e.currentTarget.value))}
     />
   </label>
 {/if}
@@ -66,25 +125,44 @@
       step="50"
       value={kelvin}
       {disabled}
-      onchange={(e) => {
-        sentKelvin = Number(e.currentTarget.value);
-        run('set_color_temp', { kelvin: sentKelvin });
-      }}
+      onchange={(e) => setKelvin(Number(e.currentTarget.value))}
     />
   </label>
 {/if}
 {#if commands.includes('set_color') && color !== undefined}
   <label class="field inline color">
     <span>{t('controls.color')}</span>
-    <input type="color" value={color} {disabled} onchange={(e) => {
-        sentColor = e.currentTarget.value;
-        run('set_color', { rgb: sentColor });
-      }} />
+    <input type="color" value={color} {disabled} onchange={(e) => setColor(e.currentTarget.value)} />
     <span class="hex">{color.toUpperCase()}</span>
   </label>
 {/if}
+{/if}
 
 <style>
+  .part {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  /* Same width as a dropdown in the device page rows. */
+  .part-range {
+    width: 10rem;
+    max-width: 100%;
+  }
+  .part .value {
+    min-width: 3.25rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-muted);
+  }
+  .part .hex {
+    min-width: 0;
+    font-size: 0.8rem;
+  }
+  @media (max-width: 600px) {
+    .part-range {
+      width: min(7rem, 35vw);
+    }
+  }
   .color .hex {
     font-variant-numeric: tabular-nums;
     color: var(--color-text-muted);

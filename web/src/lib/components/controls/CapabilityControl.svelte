@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Component } from 'svelte';
+  import type { CapPart } from '$lib/admin/capParts';
   import { currentState, type Capability } from '$lib/devices';
   import { t } from '$lib/i18n';
   import { appIcons } from '$lib/icons';
@@ -38,8 +39,9 @@
     cap,
     readOnly = false,
     isGroup = false,
-    compact = false
-  }: { cap: Capability; readOnly?: boolean; isGroup?: boolean; compact?: boolean } = $props();
+    compact = false,
+    part
+  }: { cap: Capability; readOnly?: boolean; isGroup?: boolean; compact?: boolean; part?: CapPart } = $props();
 
   const controls: Record<string, Component<ControlProps>> = {
     switch: SwitchControl,
@@ -109,7 +111,7 @@
 
   <!-- Compact and unavailable: only the badge above ("nicht verfügbar") stands for the control; the flow's errors and dialogs below stay. -->
   {#if !(compact && unavailable)}
-    <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} />
+    <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} {part} />
   {/if}
 
   {#if flow.error}<p class="error" role="alert">{flow.error}</p>{/if}

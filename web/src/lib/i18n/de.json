@@ -178,6 +178,7 @@
     "brightness": "Helligkeit",
     "color_temp": "Farbtemperatur",
     "color": "Farbe",
+    "power": "An/Aus",
     "speed": "Geschwindigkeit",
     "position": "Wiedergabeposition",
     "current_temperature": "Aktuell",
