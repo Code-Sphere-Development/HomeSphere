@@ -88,3 +88,25 @@ test('Klick schließt den Dialog und navigiert', async () => {
   expect(onclose).toHaveBeenCalledTimes(1);
   expect(nav.goto).toHaveBeenCalledWith('/admin/devices/d%201');
 });
+
+test('Admin: Startfokus liegt nicht auf dem Link, sondern wie ohne Link auf dem Schließen-Button', () => {
+  setAdmin(true);
+  const d = dev();
+  render(DetailsOverlay, { cap: d.capabilities[0], device: d, onclose: () => {} });
+  const link = screen.getByRole('link');
+  expect(document.activeElement).not.toBe(link);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Schließen' }));
+  cleanup();
+  setAdmin(false);
+  render(DetailsOverlay, { cap: d.capabilities[0], device: d, onclose: () => {} });
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Schließen' }));
+});
+
+test('Der Link ist per Tab erreichbar', async () => {
+  setAdmin(true);
+  const d = dev();
+  render(DetailsOverlay, { cap: d.capabilities[0], device: d, onclose: () => {} });
+  // Der Fokus startet auf dem Schließen-Button (letztes fokussierbares Element); Tab springt zum Link.
+  await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Tab' });
+  expect(document.activeElement).toBe(screen.getByRole('link'));
+});

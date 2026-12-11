@@ -41,10 +41,14 @@
   // inside the dialog (selecting text) that ends beside it keeps the edits.
   let downOnBackdrop = false;
   let box = $state<HTMLDivElement>();
+  let heading = $state<HTMLHeadingElement>();
 
   onMount(() => {
     const before = document.activeElement as HTMLElement | null;
-    (box?.querySelector<HTMLElement>(FOCUSABLE) ?? box)?.focus();
+    // Links inside titleContent are skipped: the initial focus stays as it was
+    // without them (they remain reachable with Tab).
+    const first = [...(box?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].find((el) => !heading?.contains(el));
+    (first ?? box)?.focus();
     return () => before?.focus?.();
   });
 
@@ -90,7 +94,7 @@
 >
   <div class="dialog" class:wide class:xwide class:framed={!!footer} role="dialog" aria-modal="true" aria-labelledby={titleContent ? undefined : id} aria-label={titleContent ? title : undefined} bind:this={box} {onkeydown} tabindex="-1">
     <div class="head">
-      <h2 {id}>{#if titleContent}{@render titleContent()}{:else}{title}{/if}</h2>
+      <h2 {id} bind:this={heading}>{#if titleContent}{@render titleContent()}{:else}{title}{/if}</h2>
       {#if closable}
         <button type="button" class="close secondary" aria-label={t('common.close')} onclick={oncancel}>
           <span aria-hidden="true">×</span>
