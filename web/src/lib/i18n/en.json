@@ -966,6 +966,11 @@
         "tablet": "Tablet"
       },
       "sensors": "Sensors",
+      "group_settings": "Settings",
+      "group_switches": "Switches",
+      "group_actions": "Actions",
+      "group_sensors": "Sensors",
+      "chip_problem": "Problem:",
       "disabled_section": "Disabled",
       "disabled_badge": "Disabled",
       "disable": "Disable",

@@ -1,29 +1,23 @@
-// Order of the capability cards on the device page. The cards differ a lot in
-// height (a vacuum or climate card with several controls, a select with its
-// dropdown, a plain switch), and in a grid a short card next to a tall one
-// looks oversized. So cards of a similar size are kept together: composite
-// controls first, then the ones with an input row, then the compact ones.
-// Within a group the device's own order stays (stable sort).
-
-const LARGE = new Set(['vacuum', 'climate', 'light', 'media_player', 'cover', 'fan', 'water_heater', 'alarm', 'camera']);
-const SMALL = new Set(['switch', 'lock', 'binary_sensor', 'sensor', 'event']);
+// Order of the capabilities inside a group on the device page. It is explicit
+// and does not depend on the database or the plugin's luck: first by kind
+// (inputs, switches, buttons, plain values), then in the device's own order.
 
 /**
- * 0 = composite card, 1 = card with an input row (select, number, text …),
- * 2 = compact card with a toggle or value, 3 = button (kept together, so the
- * actions form their own block after the settings).
+ * 0 = input (select, number, text and every other control), 1 = switch or
+ * lock, 2 = button, 3 = plain value (no commands). Whether a capability is a
+ * control is decided by the caller (isControl on the device page).
  */
-export function capSizeRank(type: string): number {
-  if (LARGE.has(type)) return 0;
-  if (SMALL.has(type)) return 2;
-  if (type === 'button') return 3;
-  return 1;
+export function capKindRank(type: string, control: boolean): number {
+  if (!control) return 3;
+  if (type === 'switch' || type === 'lock') return 1;
+  if (type === 'button') return 2;
+  return 0;
 }
 
-/** The capabilities ordered by card size, keeping the given order within a size. */
-export function orderBySize<T extends { type: string }>(caps: readonly T[]): T[] {
+/** The capabilities ordered by kind, keeping the given order within a kind (stable). */
+export function orderByKind<T extends { type: string }>(caps: readonly T[], isControl: (cap: T) => boolean): T[] {
   return caps
-    .map((c, i) => ({ c, i, r: capSizeRank(c.type) }))
+    .map((c, i) => ({ c, i, r: capKindRank(c.type, isControl(c)) }))
     .sort((a, b) => a.r - b.r || a.i - b.i)
     .map((x) => x.c);
 }

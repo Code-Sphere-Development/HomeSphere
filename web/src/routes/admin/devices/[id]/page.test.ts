@@ -111,7 +111,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const card = async (name: string) => within(await screen.findByRole('region', { name }));
+// A capability is one row (a group with its name) in a group box.
+const card = async (name: string) => within(await screen.findByRole('group', { name }));
 
 test('each capability shows its formatted live value; exactly the device capabilities are watched', async () => {
   render(Page);
@@ -288,4 +289,50 @@ test('deleting a device happens in the edit dialog, asks first and returns to th
   await fireEvent.click(within(screen.getAllByRole('dialog').at(-1)!).getByRole('button', { name: 'Löschen' }));
   await waitFor(() => expect(calls('DELETE', '/api/v1/admin/devices/d1')).toHaveLength(1));
   await waitFor(() => expect(vi.mocked(goto)).toHaveBeenCalledWith('/admin/devices'));
+});
+
+test('main function and chips on top, then group boxes: plugin groups first, built-in ones after', async () => {
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/admin/devices') {
+      const data = await (await base(url, init)).json();
+      data.devices[0].capabilities = [
+        adminCap('vac', 'Saugroboter', 'vacuum', 'vacuum'),
+        adminCap('bat', 'Akku', 'sensor', 'battery'),
+        adminCap('err', 'Fehler', 'sensor', 'text'),
+        adminCap('sw', 'Teppich-Boost', 'switch', 'switch'),
+        adminCap('mode', 'Saugstufe', 'select', 'select'),
+        adminCap('wear', 'Filter', 'sensor', 'sensor'),
+        adminCap('btn', 'Orten', 'button', 'button')
+      ];
+      return json(data);
+    }
+    if (url === '/api/v1/devices/d1') {
+      const data = await (await base(url, init)).json();
+      data.capabilities = [
+        viewCap('vac', 'Saugroboter', 'vacuum', 'vacuum', { state: 'docked' }, ['start', 'pause']),
+        viewCap('bat', 'Akku', 'sensor', 'battery', { value: 100, unit: '%' }, []),
+        viewCap('err', 'Fehler', 'sensor', 'text', { value: 'Wischpad zu nass', problem: true }, [], { attributes: { featured: true, group: 'Verschleiß' } }),
+        viewCap('sw', 'Teppich-Boost', 'switch', 'switch', { on: false }, SWITCH, { attributes: { group: 'Reinigung' } }),
+        viewCap('mode', 'Saugstufe', 'select', 'select', { option: 'low' }, ['select_option'], { attributes: { options: ['low', 'high'], group: 'Reinigung' } }),
+        viewCap('wear', 'Filter', 'sensor', 'sensor', { value: 82, unit: '%' }, [], { attributes: { group: 'Verschleiß' } }),
+        viewCap('btn', 'Orten', 'button', 'button', null, ['press'])
+      ];
+      return json(data);
+    }
+    return base(url, init);
+  });
+  render(Page);
+  const hero = within(await screen.findByRole('region', { name: 'Saugroboter' }));
+  // The chips of the bar: battery and the featured error (warn-coloured through problem: true).
+  expect(hero.getByText('Akku')).toBeTruthy();
+  expect(hero.getByText('Wischpad zu nass').closest('.chip')?.getAttribute('data-problem')).toBe('true');
+  expect(hero.getByText('Akku').closest('.chip')?.getAttribute('data-problem')).toBeNull();
+  const titles = (await screen.findAllByRole('heading', { level: 2 })).map((h) => h.textContent?.replace(/\d+$/, '').trim());
+  expect(titles.filter((t) => ['Verschleiß', 'Reinigung', 'Aktionen', 'Sensoren'].includes(t ?? ''))).toEqual(['Verschleiß', 'Reinigung', 'Aktionen', 'Sensoren']);
+  // Inside the group: the input first, then the switch; the featured error stays a row of its group too.
+  const reinigung = screen.getByRole('region', { name: /Reinigung/ });
+  const rows = within(reinigung).getAllByRole('group').map((g) => g.getAttribute('aria-label'));
+  expect(rows).toEqual(['Saugstufe', 'Teppich-Boost']);
+  expect(within(screen.getByRole('region', { name: /Verschleiß/ })).getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual(['Fehler', 'Filter']);
 });

@@ -12,7 +12,9 @@
   import type { Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
-  import CapabilityCard from '$lib/components/admin/CapabilityCard.svelte';
+  import CapabilityChip from '$lib/components/admin/CapabilityChip.svelte';
+  import CapabilityHero from '$lib/components/admin/CapabilityHero.svelte';
+  import CapabilityRow from '$lib/components/admin/CapabilityRow.svelte';
   import CapabilityDialog from '$lib/components/admin/CapabilityDialog.svelte';
   import StatisticsDialog from '$lib/components/admin/StatisticsDialog.svelte';
   import { STAT_TYPES } from '$lib/statistics';
@@ -20,7 +22,8 @@
   import { createCapabilityWatcher } from '$lib/live';
   import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
-  import { orderBySize } from '$lib/admin/capOrder';
+  import { groupCapabilities } from '$lib/admin/capGroups';
+  import { orderByKind } from '$lib/admin/capOrder';
   import ReducedAccessView from '$lib/components/admin/ReducedAccess.svelte';
 
   const id = $derived(page.params.id ?? '');
@@ -84,11 +87,13 @@
     return v ? (v.commands ?? []).length > 0 : !readOnlyTypes.has(cap.type);
   };
   const active = $derived((device?.capabilities ?? []).filter((c) => !c.disabled));
-  // Cards of a similar height side by side (see orderBySize); sensors are all compact.
-  const controls = $derived(orderBySize(active.filter(isControl)));
-  const sensors = $derived(active.filter((c) => !isControl(c)));
+  // Main functions on top, everything else as rows in groups (a plugin's "group" attribute, else by kind);
+  // the groups' attributes come from the viewer's form.
+  const grouped = $derived(groupCapabilities(active, isControl, (c) => viewCaps.get(c.id)?.attributes));
+  // Chips (battery, "featured") sit in the first main bar, or in a plain bar without one.
+  const groupTitle = (g: { name?: string; builtin?: string }) => g.name ?? t(`admin.devices.group_${g.builtin}`);
   // Disabled capabilities: only here, below the others; everywhere else they are hidden.
-  const disabled = $derived((device?.capabilities ?? []).filter((c) => c.disabled));
+  const disabled = $derived(orderByKind((device?.capabilities ?? []).filter((c) => c.disabled), isControl));
   const settingsCap = $derived(device?.capabilities.find((c) => c.id === settingsId));
   const statsCap = $derived(device?.capabilities.find((c) => c.id === statsId));
   const statsUnit = $derived.by(() => {
@@ -238,16 +243,12 @@
   </div>
   {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
   {#if device.disabled}<p class="meta" role="status">{t('admin.devices.disabled_device_hint')}</p>{/if}
-  <div class="about">
-    {#if device.manufacturer || device.model}
-      <p class="meta">{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</p>
-    {/if}
-    <dl class="facts">
-      <!-- A mobile device without a room shows none: it moves with its person. -->
-      {#if device.area_id || !isMobile(device)}<div><dt>{t('admin.devices.area')}</dt><dd>{areaName}</dd></div>{/if}
-      <div><dt>{t('admin.devices.category')}</dt><dd>{device.category || '–'}</dd></div>
-    </dl>
-  </div>
+  <!-- One meta line under the title: manufacturer · model, room, category. A mobile device without a room shows none: it moves with its person. -->
+  <p class="meta about">
+    {#if device.manufacturer || device.model}<span>{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</span>{/if}
+    {#if device.area_id || !isMobile(device)}<span>{t('admin.devices.area')} <b>{areaName}</b></span>{/if}
+    <span>{t('admin.devices.category')} <b>{device.category || '–'}</b></span>
+  </p>
 
   {#if reduced}
     {#if reduced.length === 0}
@@ -258,30 +259,47 @@
   {/if}
 
   {#if viewError}<p class="error" role="alert">{viewError}</p>{/if}
-  {#snippet capGrid(caps: typeof active)}
-    <div class="caps">
-      {#each caps as cap (cap.id)}
-        <CapabilityCard
-          {cap}
-          view={viewCaps.get(cap.id)}
-          isGroup={device.is_group}
-          onsettings={() => (settingsId = cap.id)}
-          onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
-        />
+  {#snippet chipList()}
+    {#each grouped.chips as c (c.id)}<CapabilityChip cap={c} view={viewCaps.get(c.id)} isGroup={device.is_group} />{/each}
+  {/snippet}
+  {#snippet capRow(cap: typeof active[number])}
+    <CapabilityRow
+      {cap}
+      view={viewCaps.get(cap.id)}
+      isGroup={device.is_group}
+      onsettings={() => (settingsId = cap.id)}
+      onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
+    />
+  {/snippet}
+  {#each grouped.heroes as cap, i (cap.id)}
+    <CapabilityHero
+      {cap}
+      view={viewCaps.get(cap.id)}
+      isGroup={device.is_group}
+      onsettings={() => (settingsId = cap.id)}
+      onstats={!device.is_group && STAT_TYPES.has(cap.type) ? () => (statsId = cap.id) : undefined}
+    >
+      {#if i === 0 && grouped.chips.length > 0}{@render chipList()}{/if}
+    </CapabilityHero>
+  {/each}
+  {#if grouped.heroes.length === 0 && grouped.chips.length > 0}
+    <div class="chipbar">{@render chipList()}</div>
+  {/if}
+  {#if grouped.groups.length > 0}
+    <div class="groups">
+      {#each grouped.groups as g (g.key)}
+        <section class="panel" aria-labelledby={`grp-${g.key}`}>
+          <h2 id={`grp-${g.key}`} class="panel-h">{groupTitle(g)} <span class="count">{g.caps.length}</span></h2>
+          {#each g.caps as cap (cap.id)}{@render capRow(cap)}{/each}
+        </section>
       {/each}
     </div>
-  {/snippet}
-  {#each [{ key: 'controls', caps: controls }, { key: 'sensors', caps: sensors }] as part (part.key)}
-    {#if part.caps.length > 0}
-      <h2 class="caps-h">{t(`admin.devices.${part.key}`)}</h2>
-      {@render capGrid(part.caps)}
-    {/if}
-  {/each}
+  {/if}
   {#if disabled.length > 0}
     <!-- Disabled capabilities fold away; open or closed is remembered in this browser for every device. -->
-    <details class="disabled-caps" open={showDisabled} ontoggle={(e) => rememberDisabled((e.currentTarget as HTMLDetailsElement).open)}>
-      <summary><h2 class="caps-h">{t('admin.devices.disabled_section')} <span class="count">({disabled.length})</span></h2></summary>
-      {#if showDisabled}{@render capGrid(disabled)}{/if}
+    <details class="panel disabled-caps" open={showDisabled} ontoggle={(e) => rememberDisabled((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary><h2 class="panel-h">{t('admin.devices.disabled_section')} <span class="count">{disabled.length}</span></h2></summary>
+      {#if showDisabled}{#each disabled as cap (cap.id)}{@render capRow(cap)}{/each}{/if}
     </details>
   {/if}
 
@@ -371,12 +389,20 @@
 <ConfirmHost c={confirm} />
 
 <style>
-  /* Below the page head: manufacturer/model, room and category. */
+  /* Below the page head: manufacturer/model, room and category in one line. */
   .about {
-    margin-top: calc(-1 * var(--space-2));
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.6rem;
+    margin: calc(-1 * var(--space-2)) 0 var(--space-4);
   }
-  .about .meta {
-    margin: 0;
+  .about span + span::before {
+    content: '·';
+    margin-right: 0.6rem;
+  }
+  .about b {
+    color: var(--color-text);
+    font-weight: 500;
   }
   .merge {
     margin-top: var(--space-5);
@@ -387,45 +413,62 @@
     font-size: 1.1rem;
     margin: 0 0 0.6rem;
   }
-  .facts {
+  /* Without a main function the chips stand in a plain bar above the groups. */
+  .chipbar {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.2rem 1.5rem;
-    margin: 0.4rem 0 0;
+    gap: var(--space-2);
+    margin-bottom: var(--space-4);
   }
-  .facts div {
+  /* Group boxes: two columns on wide screens (a box is never split), one on a phone. */
+  .groups {
+    columns: 2 30rem;
+    column-gap: var(--space-4);
+  }
+  .panel {
+    break-inside: avoid;
+    background: var(--color-surface-raised);
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-l);
+    margin: 0 0 var(--space-4);
+    overflow: hidden;
+  }
+  .panel-h {
     display: flex;
-    gap: 0.4rem;
-  }
-  dt {
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0.7rem var(--space-4) 0.35rem;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
     color: var(--color-text-muted);
   }
-  dd {
-    margin: 0;
-  }
-  .caps-h {
-    margin-top: 1.5rem;
+  .count {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 400;
   }
   .disabled-caps > summary {
     cursor: pointer;
-    list-style: revert;
+    list-style: none;
+    display: block;
   }
-  .disabled-caps > summary .caps-h {
-    display: inline;
+  .disabled-caps > summary::-webkit-details-marker {
+    display: none;
   }
-  .count {
-    color: var(--color-text-muted);
-    font-weight: 400;
-    font-size: 0.9em;
+  .disabled-caps > summary .panel-h::before {
+    content: '▸';
+    margin-right: var(--space-2);
   }
-  .caps {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
-    gap: var(--space-3);
-    margin-bottom: 1rem;
-    /* A card keeps its own height: next to a tall card (vacuum, select) a
-       switch must not stretch to the height of the row. */
-    align-items: start;
+  .disabled-caps[open] > summary .panel-h::before {
+    content: '▾';
+  }
+  .disabled-caps > summary .panel-h {
+    justify-content: flex-start;
+  }
+  .disabled-caps > summary .count {
+    margin-left: auto;
   }
   /* Deleting sits apart from cancel and save, at the start of the row. */
   .actions .delete {
