@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { AdminCapability } from '$lib/admin/types';
   import CapabilityControl from '$lib/components/controls/CapabilityControl.svelte';
-  import { currentState, type Capability } from '$lib/devices';
+  import { bool, currentState, type Capability } from '$lib/devices';
   import { t } from '$lib/i18n';
   import { describe } from '$lib/widgets/builtin/describe';
   import { states } from '$lib/ws';
@@ -36,8 +36,16 @@
   // The on/off toggle already says "An · 60 %", the camera has nothing to say; a vacuum and an alarm
   // leave their state to the bar (compact), everything else shows its own extras below the value.
   const toggleSays = $derived(hasControl && (isGroup || ['light', 'fan'].includes(cap.type)));
+  // A media player's title stands in its now-playing block: the bar says only playing or paused.
+  const playerState = $derived.by(() => {
+    if (cap.type !== 'media_player' || !current || isGroup) return '';
+    const playing = bool(current.reported, 'playing');
+    if (bool(current.reported, 'on') !== true || playing === undefined) return '';
+    const s = t(playing ? 'state.playing' : 'state.paused');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  });
   const value = $derived(
-    view && current && cap.type !== 'camera' && !toggleSays ? describe(view, current, t, isGroup).text : ''
+    playerState || (view && current && cap.type !== 'camera' && !toggleSays ? describe(view, current, t, isGroup).text : '')
   );
   const compact = $derived(['vacuum', 'alarm', 'media_player'].includes(cap.type));
 </script>

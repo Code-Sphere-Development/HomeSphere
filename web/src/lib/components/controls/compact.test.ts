@@ -172,3 +172,15 @@ test('compact keeps the flow error after the capability turns unavailable', asyn
   expect(screen.queryByRole('switch')).toBeNull();
   expect(screen.getByRole('alert')).toBeTruthy();
 });
+
+test('compact media player keeps the dashboard grid and drops only the repeated state text', () => {
+  const player = cap({
+    type: 'media_player',
+    reported: { on: true, playing: true, media_title: 'Lied' },
+    commands: ['turn_on', 'turn_off', 'play', 'pause']
+  });
+  const { container } = render(CapabilityControl, { props: { cap: player, compact: true } });
+  expect(container.querySelector('.cap')?.classList.contains('compact')).toBe(false);
+  expect(screen.queryByText('spielt')).toBeNull();
+  expect(screen.getByRole('switch', { name: 'Haupt' }).textContent?.trim()).toBe('');
+});

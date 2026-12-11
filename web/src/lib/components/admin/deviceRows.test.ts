@@ -157,3 +157,18 @@ test('a chip without the viewer form renders nothing', () => {
   const { container } = render(CapabilityChip, { props: { cap: admin({ type: 'sensor' }) } });
   expect(container.querySelector('.chip')).toBeNull();
 });
+
+test('the main bar of a media player says only playing, without the title, and keeps the grid layout', () => {
+  const player = view({
+    id: 'mp',
+    type: 'media_player',
+    display_type: 'media_player',
+    name: 'Radio',
+    reported: { on: true, playing: true, media_title: 'Mein Lied' },
+    commands: ['turn_on', 'turn_off', 'play', 'pause']
+  });
+  const { container } = render(CapabilityHero, { props: { cap: admin({ id: 'mp', type: 'media_player', name: 'Radio' }), view: player, onsettings: noop } });
+  expect(container.querySelector('.state')?.textContent).toMatch(/^Spielt|^Wiedergabe/i);
+  expect(container.querySelector('.state')?.textContent).not.toContain('Mein Lied');
+  expect(container.querySelector('.cap')?.classList.contains('compact')).toBe(false);
+});
