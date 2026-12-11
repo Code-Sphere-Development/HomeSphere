@@ -184,6 +184,7 @@ type Dashboard struct {
 	Template      *string        `yaml:"template"`
 	Tabs          []Tab          `yaml:"tabs"`
 	Background    Background     `yaml:"background"`
+	FillGaps      *bool          `yaml:"fill_gaps,omitempty"` // nil (older backup): true
 	Layouts       map[string]any `yaml:"layouts"`
 	Access        []Access       `yaml:"access"`
 }
@@ -747,10 +748,12 @@ func loadDashboards(ctx context.Context, q querier, c *config) error {
 			d             Dashboard
 			nav, template sql.NullString
 			bg            string
+			fill          bool
 		)
-		if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &nav, &d.ShowInSidebar, &d.Position, &template, &bg); err != nil {
+		if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &nav, &d.ShowInSidebar, &d.Position, &template, &bg, &fill); err != nil {
 			return err
 		}
+		d.FillGaps = &fill
 		d.Background = exportBackground(bg)
 		if nav.Valid {
 			d.NavIcon = &nav.String
@@ -762,7 +765,7 @@ func loadDashboards(ctx context.Context, q querier, c *config) error {
 		index[d.ID] = len(c.Dashboards)
 		c.Dashboards = append(c.Dashboards, d)
 		return nil
-	}, `SELECT id, slug, title, icon, nav_icon, show_in_sidebar, position, template, background FROM dashboards ORDER BY id`)
+	}, `SELECT id, slug, title, icon, nav_icon, show_in_sidebar, position, template, background, fill_gaps FROM dashboards ORDER BY id`)
 	if err != nil {
 		return err
 	}

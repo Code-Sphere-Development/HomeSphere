@@ -972,12 +972,12 @@ func (im *importer) dashboard(d Dashboard) error {
 	if err != nil {
 		return err
 	}
-	if err := im.exec("dashboard", d.ID, `INSERT INTO dashboards (id, slug, title, icon, nav_icon, show_in_sidebar, position, template, created_at, background)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	if err := im.exec("dashboard", d.ID, `INSERT INTO dashboards (id, slug, title, icon, nav_icon, show_in_sidebar, position, template, created_at, background, fill_gaps)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET slug = excluded.slug, title = excluded.title, icon = excluded.icon, nav_icon = excluded.nav_icon,
 		show_in_sidebar = excluded.show_in_sidebar, position = excluded.position, template = excluded.template,
-		background = excluded.background`,
-		d.ID, d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, d.Template, im.now, bg.JSON()); err != nil {
+		background = excluded.background, fill_gaps = excluded.fill_gaps`,
+		d.ID, d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, d.Template, im.now, bg.JSON(), b2i(d.FillGaps == nil || *d.FillGaps)); err != nil {
 		return err
 	}
 	// Imported layouts get a revision above every earlier one, so an editor
