@@ -921,6 +921,11 @@ Vorlage an.
   Datei je Dashboard, Name ist die Dashboard-ID) und gehören **nicht** zur YAML-Sicherung: `dashboards.yaml` enthält nur
   die Einstellung (auch die Datenbanksicherung enthält die Bilder nicht). Wer die Bilder behalten will, sichert das
   Verzeichnis mit; fehlt ein Bild nach einem Import, zeigt das Dashboard keinen Hintergrund.
+- **Platz auffüllen:** Der Schalter in den Dashboard-Einstellungen (und im Bearbeiten-Dialog unter Verwaltung →
+  Dashboards, auch für Standard-Dashboards) steuert, ob die Anzeige Widgets nach oben schiebt, wenn darüber Platz frei ist,
+  z. B. weil jemand ein Widget nicht sehen darf. Standard ist **an** (bisheriges Verhalten). Aus: Jedes Widget steht genau
+  an seiner gespeicherten Stelle, freie Zeilen und Spalten bleiben frei, auch Lücken durch nicht sichtbare Widgets. Der
+  Editor ist davon unberührt. Das gilt für Gerätetypen mit eigenem Layout; erbt ein Typ (z. B. ein Tablet das Desktop-Layout), ordnet die Anzeige es für dessen Spaltenzahl neu an, die Positionen sind dort also nicht 1:1. Die Einstellung steht als `fill_gaps` in `dashboards.yaml` (fehlt sie, gilt „an“).
 - **Standard-Dashboards umwandeln:** Ein Standard-Dashboard lässt sich erst bearbeiten, nachdem es mit „Umwandeln“ in ein
   eigenes Dashboard überführt wurde (die erzeugten Layouts werden übernommen). Die Vorlage wird danach wieder angeboten.
 - **Gleichzeitiges Bearbeiten:** Speichert jemand anderes zwischendurch, meldet der Editor einen Konflikt, statt dessen

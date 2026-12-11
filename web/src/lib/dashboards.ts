@@ -15,6 +15,8 @@ export interface Dashboard {
   created_at: string;
   /** Absent in answers of older cores: no background. */
   background?: DashboardBackground;
+  /** Display moves widgets up into free space above them. Absent in answers of older cores: true. */
+  fill_gaps?: boolean;
 }
 
 /** The fixed background presets (CSS tokens --dash-bg-<id>, light and dark). */
@@ -55,6 +57,7 @@ export interface DashboardPatch {
   icon?: string;
   nav_icon?: string;
   show_in_sidebar?: boolean;
+  fill_gaps?: boolean;
   background?: { kind: 'none' } | { kind: 'preset'; preset: BackgroundPreset } | { kind: 'image'; dim: number };
 }
 

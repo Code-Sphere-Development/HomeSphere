@@ -31,6 +31,7 @@ type dashboardView struct {
 	Template      *string        `json:"template"`
 	CreatedAt     time.Time      `json:"created_at"`
 	Background    backgroundView `json:"background"`
+	FillGaps      bool           `json:"fill_gaps"`
 }
 
 // backgroundView is the background of a dashboard. HasImage and URL are set
@@ -59,7 +60,7 @@ func viewBackground(b dashboards.Background) backgroundView {
 
 func viewDashboard(d dashboards.Dashboard) dashboardView {
 	v := dashboardView{ID: d.ID, Slug: d.Slug, Title: d.Title, Icon: d.Icon, ShowInSidebar: d.ShowInSidebar,
-		Position: d.Position, CreatedAt: d.CreatedAt, Background: viewBackground(d.Background)}
+		Position: d.Position, CreatedAt: d.CreatedAt, Background: viewBackground(d.Background), FillGaps: d.FillGaps}
 	if d.NavIcon != "" {
 		v.NavIcon = &d.NavIcon
 	}
@@ -460,6 +461,7 @@ func (s *server) adminPatchDashboard(w http.ResponseWriter, r *http.Request) {
 		ShowInSidebar *bool   `json:"show_in_sidebar"`
 		Position      *int    `json:"position"`
 		Slug          *string `json:"slug"`
+		FillGaps      *bool   `json:"fill_gaps"`
 		Background    *struct {
 			Kind   string `json:"kind"`
 			Preset string `json:"preset"`
@@ -483,7 +485,7 @@ func (s *server) adminPatchDashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := s.deps.Dashboards.Update(r.Context(), id, dashboards.Patch{Title: req.Title, Icon: req.Icon, NavIcon: req.NavIcon,
-		ShowInSidebar: req.ShowInSidebar, Position: req.Position, Slug: req.Slug, Background: bg})
+		ShowInSidebar: req.ShowInSidebar, Position: req.Position, Slug: req.Slug, Background: bg, FillGaps: req.FillGaps})
 	if err != nil {
 		s.dashboardError(w, r, err)
 		return

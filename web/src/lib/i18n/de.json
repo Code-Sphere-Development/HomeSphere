@@ -1103,6 +1103,8 @@
       "icon": "Symbol",
       "nav_icon": "Navigationssymbol",
       "sidebar": "In der Seitenleiste",
+      "fill_gaps": "Platz auffüllen",
+      "fill_gaps_hint": "Schiebt Widgets beim Anzeigen nach oben, wenn darüber Platz frei ist, z. B. weil jemand ein Widget nicht sehen darf. Aus: Jedes Widget bleibt genau dort, wo es gespeichert ist.",
       "template": "Vorlage",
       "blank": "Leer",
       "access": "Zugriff",

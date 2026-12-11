@@ -240,3 +240,21 @@ test('save and cancel sit in the dialog footer', () => {
   expect(within(foot as HTMLElement).getByRole('button', { name: 'Speichern' }).getAttribute('type')).toBe('submit');
   expect(within(foot as HTMLElement).getByRole('button', { name: 'Abbrechen' })).toBeTruthy();
 });
+
+test('the fill-gaps switch is on by default, shows its hint and is saved with the PATCH', async () => {
+  const onclose = vi.fn();
+  render(DashboardSettings, { dashboard: base, onclose });
+  const sw = screen.getByRole('checkbox', { name: 'Platz auffüllen' }) as HTMLInputElement;
+  expect(sw.checked).toBe(true);
+  expect(screen.getByText(/Jedes Widget bleibt genau dort, wo es gespeichert ist/)).toBeTruthy();
+  await fireEvent.click(sw);
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(onclose).toHaveBeenCalledWith(true));
+  const patch = calls.find((c) => c.method === 'PATCH')!;
+  expect(JSON.parse(patch.body as string).fill_gaps).toBe(false);
+});
+
+test('the fill-gaps switch shows a stored false', () => {
+  render(DashboardSettings, { dashboard: { ...base, fill_gaps: false }, onclose: vi.fn() });
+  expect((screen.getByRole('checkbox', { name: 'Platz auffüllen' }) as HTMLInputElement).checked).toBe(false);
+});

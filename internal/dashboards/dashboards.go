@@ -54,6 +54,8 @@ type Dashboard struct {
 	Template                       string
 	CreatedAt                      time.Time
 	Background                     Background
+	// FillGaps: the display moves widgets up when there is room above them.
+	FillGaps bool
 }
 
 // NewDashboard describes a dashboard to create. With Template, empty Title
@@ -72,6 +74,7 @@ type Patch struct {
 	Position                   *int
 	// Background: kind "image" needs a stored image (SetBackgroundImage).
 	Background *Background
+	FillGaps   *bool
 }
 
 // TemplateInfo is a template and whether a dashboard of it exists now.
@@ -183,19 +186,20 @@ func validText(s string, max int) bool {
 	return strings.TrimSpace(s) != "" && len([]rune(s)) <= max
 }
 
-const dashCols = `id, slug, title, icon, COALESCE(nav_icon,''), show_in_sidebar, position, COALESCE(template,''), created_at, background`
+const dashCols = `id, slug, title, icon, COALESCE(nav_icon,''), show_in_sidebar, position, COALESCE(template,''), created_at, background, fill_gaps`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanDashboard(r rowScanner) (Dashboard, error) {
 	var d Dashboard
-	var show int
+	var show, fill int
 	var created, bg string
-	if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &d.NavIcon, &show, &d.Position, &d.Template, &created, &bg); err != nil {
+	if err := r.Scan(&d.ID, &d.Slug, &d.Title, &d.Icon, &d.NavIcon, &show, &d.Position, &d.Template, &created, &bg, &fill); err != nil {
 		return Dashboard{}, err
 	}
 	d.Background = ParseBackground(bg)
 	d.ShowInSidebar = show != 0
+	d.FillGaps = fill != 0
 	d.CreatedAt, _ = store.ParseTime(created)
 	return d, nil
 }
@@ -497,6 +501,9 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (Dashboard, er
 		if p.Background != nil {
 			d.Background = *p.Background
 		}
+		if p.FillGaps != nil {
+			d.FillGaps = *p.FillGaps
+		}
 		if p.Slug != nil {
 			taken, err := slugTaken(ctx, tx, *p.Slug, id)
 			if err != nil {
@@ -507,8 +514,8 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (Dashboard, er
 			}
 			d.Slug = *p.Slug
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE dashboards SET slug=?, title=?, icon=?, nav_icon=NULLIF(?,''), show_in_sidebar=?, position=?, background=? WHERE id=?`,
-			d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, d.Background.JSON(), id)
+		_, err = tx.ExecContext(ctx, `UPDATE dashboards SET slug=?, title=?, icon=?, nav_icon=NULLIF(?,''), show_in_sidebar=?, position=?, background=?, fill_gaps=? WHERE id=?`,
+			d.Slug, d.Title, d.Icon, d.NavIcon, b2i(d.ShowInSidebar), d.Position, d.Background.JSON(), b2i(d.FillGaps), id)
 		return err
 	})
 	if err != nil {

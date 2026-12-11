@@ -21,7 +21,7 @@
    * Renders the sections of one tab as the tile grid of the form factor (4/8/12
    * columns). Sections flow left to right by their width and wrap into
    * rows (top-aligned, each as high as its content). An inherited layout is reflowed from the grid it was made
-   * for; in view mode the layout is compacted, so tiles the viewer may not
+   * for; in view mode the layout is compacted (unless `fillGaps` is off), so tiles the viewer may not
    * see leave no holes. Tiles are only rendered with what the viewer may see
    * (`devices`); live states are subscribed for exactly those capabilities.
    */
@@ -33,6 +33,7 @@
     dashboardId,
     editing = false,
     fit = false,
+    fillGaps = true,
     labelNoArea = true,
     empty
   }: {
@@ -45,6 +46,8 @@
     editing?: boolean;
     /** Fill the viewport height: the row height is derived from the number of rows (kiosk, layout.fit). */
     fit?: boolean;
+    /** View mode moves tiles up into free space (compact); false keeps every tile where it is saved (dashboard setting fill_gaps). */
+    fillGaps?: boolean;
     /** Untitled sections without an area are labelled "Ohne Raum" (false: dashboards not made of rooms, e.g. Aufgaben). */
     labelNoArea?: boolean;
     /** Shown instead of the generic empty message when the tab has no sections. */
@@ -100,7 +103,7 @@
     );
     l = from !== cols ? reflow(l, from, cols, (type) => getWidget(type)?.spec.sizes) : place(l, cols);
     if (!editing) {
-      l = compact(l, cols);
+      if (fillGaps) l = compact(l, cols);
       // Conditional widgets that are hidden now leave their cells empty: they are only dropped after compacting.
       l = { ...l, sections: l.sections.map((s) => ({ ...s, widgets: s.widgets.filter(conditionOk) })).filter((s) => s.widgets.length > 0) };
     }

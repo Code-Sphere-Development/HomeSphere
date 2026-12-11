@@ -96,6 +96,7 @@
     nav_icon: string;
     position: number; // kept for a new dashboard (last place), never shown
     show_in_sidebar: boolean;
+    fill_gaps: boolean;
     template: string;
   }>(null);
   let accessForm = $state<null | { id: string; title: string; entries: AccessEntry[]; template: string }>(null);
@@ -103,7 +104,7 @@
   const openCreate = () => {
     act.error = '';
     const next = rows.reduce((m, d) => Math.max(m, d.position), 0) + 1;
-    form = { id: '', title: '', slug: '', icon: '', nav_icon: '', position: next, show_in_sidebar: true, template: '' };
+    form = { id: '', title: '', slug: '', icon: '', nav_icon: '', position: next, show_in_sidebar: true, fill_gaps: true, template: '' };
   };
   const openEdit = (d: Row) => {
     act.error = '';
@@ -115,6 +116,7 @@
       nav_icon: d.nav_icon ?? '',
       position: d.position,
       show_in_sidebar: d.show_in_sidebar,
+      fill_gaps: d.fill_gaps !== false,
       template: d.template ?? ''
     };
   };
@@ -130,7 +132,8 @@
             slug: f.slug,
             icon: f.icon,
             nav_icon: f.nav_icon,
-            show_in_sidebar: f.show_in_sidebar
+            show_in_sidebar: f.show_in_sidebar,
+            fill_gaps: f.fill_gaps
           })
         : request('POST', '/admin/dashboards', {
             title: f.title,
@@ -290,6 +293,10 @@
       <label class="field"><span>{t('admin.dashboards.icon')}</span><input bind:value={form.icon} autocomplete="off" /></label>
       <label class="field"><span>{t('admin.dashboards.nav_icon')}</span><input bind:value={form.nav_icon} autocomplete="off" /></label>
       <label class="field inline"><input type="checkbox" bind:checked={form.show_in_sidebar} /> {t('admin.dashboards.sidebar')}</label>
+      {#if form.id}
+        <label class="field inline"><input type="checkbox" bind:checked={form.fill_gaps} aria-describedby="fill-gaps-hint" /> {t('admin.dashboards.fill_gaps')}</label>
+        <p class="meta hint" id="fill-gaps-hint">{t('admin.dashboards.fill_gaps_hint')}</p>
+      {/if}
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
@@ -335,6 +342,10 @@
 <ConfirmHost c={confirm} />
 
 <style>
+  /* As in the editor's dashboard settings: the hint sits right under its switch. */
+  .hint {
+    margin: calc(-1 * var(--space-2)) 0 0;
+  }
   .more {
     display: flex;
     flex-wrap: wrap;
