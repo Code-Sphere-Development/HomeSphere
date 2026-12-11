@@ -109,7 +109,12 @@ type Capability struct {
 	// "value_labels" (text sensor values and select options) and
 	// "mode_labels" (climate modes), each a map raw value → text. The core
 	// shows the text; states, commands and automations keep the raw value,
-	// so a change of the system language never breaks an automation.
+	// so a change of the system language never breaks an automation. Two
+	// attributes shape the administration's device page: "group" (text in the
+	// system language, at most 40 characters: the box the capability is
+	// listed in) and "featured" (bool: also show the value as a chip next to
+	// the main function; a chip turns into a warning when the reported state
+	// has "problem": true).
 	Attributes map[string]any
 }
 
