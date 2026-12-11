@@ -123,8 +123,10 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
       if (!mode) return { text: cap1(t('state.unknown')), active: undefined };
       return { text: label(t, 'alarm_modes', mode), active: mode !== 'disarmed' };
     }
-    case 'vacuum':
-      return { text: str(r, 'state') ?? '–', active: undefined };
+    case 'vacuum': {
+      const state = str(r, 'state');
+      return { text: state ? cap1(vacuumStateText(cap, state, t)) : '–', active: undefined };
+    }
     case 'button':
       return { text: t('commands.press'), active: undefined };
     case 'camera':
@@ -204,6 +206,14 @@ export function valueLabel(cap: Pick<Capability, 'attributes'>, raw: string, att
   if (!labels || typeof labels !== 'object' || Array.isArray(labels)) return undefined;
   const v = (labels as Record<string, unknown>)[raw];
   return typeof v === 'string' && v.trim() ? v : undefined;
+}
+
+/**
+ * The state of a vacuum in words: the plugin's text (value_labels, in the system language), else a built-in text
+ * for the common states (cleaning, docked …), else the raw identifier.
+ */
+export function vacuumStateText(cap: Pick<Capability, 'attributes'>, raw: string, t: Translate): string {
+  return valueLabel(cap, raw) ?? label(t, 'vacuum_states', raw);
 }
 
 /**

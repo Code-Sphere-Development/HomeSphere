@@ -357,6 +357,7 @@ const byDisplayType: Record<string, string> = {
   connectivity: mdiLanConnect,
   presence: mdiAccount,
   announce: mdiBullhorn,
+  time: mdiClockOutline,
   text: mdiTextBoxOutline,
   water: mdiWater,
   smoke: mdiSmokeDetector,

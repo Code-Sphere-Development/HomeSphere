@@ -210,6 +210,8 @@
     "more_keys": "More keys",
     "cover": "Cover art",
     "text": "Text",
+    "time": "Time",
+    "time_invalid": "Please choose a valid time (HH:MM).",
     "text_send": "Send",
     "announce": "Announcement",
     "announce_send": "Speak",
@@ -277,6 +279,15 @@
     "heat_cool": "Heat/cool",
     "dry": "Dry",
     "fan_only": "Fan only"
+  },
+  "vacuum_states": {
+    "cleaning": "cleaning",
+    "docked": "docked",
+    "returning": "returning",
+    "paused": "paused",
+    "idle": "idle",
+    "charging": "charging",
+    "error": "error"
   },
   "alarm_modes": {
     "disarmed": "Disarmed",
@@ -501,7 +512,8 @@
     "timestamp": "Point in time",
     "presence": "Presence",
     "text": "Text",
-    "announce": "Announcement"
+    "announce": "Announcement",
+    "time": "Time of day"
   },
   "dashboard": {
     "empty": "There is nothing here (yet) that you may see.",

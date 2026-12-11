@@ -174,6 +174,7 @@ const COMPAT: Record<string, string[]> = {
   connectivity: ['binary_sensor'],
   presence: ['binary_sensor'],
   announce: ['text'],
+  time: ['text'],
   water: ['binary_sensor'],
   smoke: ['binary_sensor'],
   co: ['binary_sensor'],

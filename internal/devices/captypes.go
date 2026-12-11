@@ -304,6 +304,7 @@ var displayCompat = map[DisplayType][]CapType{
 	"binary_sensor": {CapBinarySensor},
 	"text":          {CapText},
 	"announce":      {CapText}, // text that is spoken or shown, not stored (a speaker's announcement)
+	"time":          {CapText}, // a time of day "HH:MM", picked with a time picker
 	"number":        {CapNumber},
 	"select":        {CapSelect},
 	"camera":        {CapCamera},

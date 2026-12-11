@@ -335,3 +335,43 @@ test('a lock that can unlatch has a slider of its own for "open"', async () => {
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   expect(sentBodies()[0]).toEqual({ name: 'open', args: {}, confirm: true });
 });
+
+test('vacuum shows the plugin text, then a built-in text, then the raw state', () => {
+  const vac = (state: string, attributes: Record<string, unknown> = {}) =>
+    cap({ type: 'vacuum', display_type: 'vacuum', reported: { state }, attributes, commands: ['start', 'pause'] });
+  const { unmount } = render(CapabilityControl, { props: { cap: vac('washing_paused', { value_labels: { washing_paused: 'Waschen pausiert' } }) } });
+  expect(screen.getByText('Waschen pausiert')).toBeTruthy();
+  unmount();
+  const second = render(CapabilityControl, { props: { cap: vac('docked') } });
+  expect(screen.getByText('in der Station')).toBeTruthy();
+  second.unmount();
+  render(CapabilityControl, { props: { cap: vac('something_new') } });
+  expect(screen.getByText('something_new')).toBeTruthy();
+});
+
+test('a time text gets a time picker and is sent once on leaving the field', async () => {
+  const pattern = '^([01][0-9]|2[0-3]):[0-5][0-9]$';
+  render(CapabilityControl, {
+    props: {
+      cap: cap({
+        type: 'text',
+        display_type: 'time',
+        reported: { value: '22:00' },
+        attributes: { min_length: 5, max_length: 5, pattern },
+        commands: ['set_value']
+      })
+    }
+  });
+  const input = screen.getByLabelText('Uhrzeit') as HTMLInputElement;
+  expect(input.type).toBe('time');
+  expect(input.value).toBe('22:00');
+  expect(screen.queryByRole('button', { name: 'Senden' })).toBeNull();
+  await fireEvent.input(input, { target: { value: '23:00' } });
+  await fireEvent.input(input, { target: { value: '23:30' } });
+  expect(fetchMock).not.toHaveBeenCalled();
+  await fireEvent.blur(input);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(sentBodies()[0]).toMatchObject({ name: 'set_value', args: { value: '23:30' } });
+  await fireEvent.blur(input);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});

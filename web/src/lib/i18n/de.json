@@ -210,6 +210,8 @@
     "more_keys": "Weitere Tasten",
     "cover": "Titelbild",
     "text": "Text",
+    "time": "Uhrzeit",
+    "time_invalid": "Bitte eine gültige Uhrzeit (HH:MM) wählen.",
     "text_send": "Senden",
     "announce": "Durchsage",
     "announce_send": "Sprechen",
@@ -277,6 +279,15 @@
     "heat_cool": "Heizen/Kühlen",
     "dry": "Entfeuchten",
     "fan_only": "Nur Lüfter"
+  },
+  "vacuum_states": {
+    "cleaning": "reinigt",
+    "docked": "in der Station",
+    "returning": "kehrt zurück",
+    "paused": "pausiert",
+    "idle": "bereit",
+    "charging": "lädt",
+    "error": "Fehler"
   },
   "alarm_modes": {
     "disarmed": "Unscharf",
@@ -501,7 +512,8 @@
     "timestamp": "Zeitpunkt",
     "presence": "Anwesenheit",
     "text": "Text",
-    "announce": "Durchsage"
+    "announce": "Durchsage",
+    "time": "Uhrzeit"
   },
   "dashboard": {
     "empty": "Hier gibt es (noch) nichts, was du sehen darfst.",

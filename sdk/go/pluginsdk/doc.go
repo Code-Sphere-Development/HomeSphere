@@ -133,6 +133,14 @@
 // mode "announce" (or DisplayHint "announce") the text is spoken or shown
 // and not stored (a speaker's announcement): the core then expects no
 // reported value as confirmation.
+// With DisplayHint "time" the text is a time of day "HH:MM" (give it the
+// pattern ^([01][0-9]|2[0-3]):[0-5][0-9]$): the core shows a time picker.
+//
+// A capability of type TypeVacuum reports its state under "state" as an
+// identifier (cleaning, docked, returning, paused, idle, charging, error or
+// the device's own, e.g. washing_paused). The core has texts for the common
+// identifiers; texts for the others go into "value_labels" like for a text
+// sensor.
 //
 // A binary_sensor with DisplayHint "presence" is a person: on = at home or
 // online, off = away or offline.
