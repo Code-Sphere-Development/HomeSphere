@@ -10,6 +10,7 @@
   import { states } from '$lib/ws';
   import '$lib/widgets/builtin';
   import type { BoundCapability } from '$lib/widgets/contract';
+  import { configuredTypes, ofTypes } from '$lib/widgets/display-types';
   import { boundCapabilities } from '$lib/widgets/host';
   import { getWidget, widgetRevision, zoneOf, type RegisteredWidget } from '$lib/widgets/registry';
   import DetailsOverlay from './DetailsOverlay.svelte';
@@ -65,8 +66,10 @@
     const m = new Map<string, Resolved>();
     for (const s of tab.sections) {
       for (const w of s.widgets) {
-        const bound = boundCapabilities(w, devices);
+        let bound = boundCapabilities(w, devices);
         const entry = getWidget(w.type) ?? (w.capability_id && bound.length > 0 ? getWidget('tile') : undefined);
+        // A device widget that lists display types (device_values) only gets the capabilities of those types: a device without any leaves no empty card.
+        if (entry?.spec.binding === 'device' && entry.spec.displayTypes) bound = ofTypes(bound, configuredTypes(w.config, entry.spec.displayTypes));
         if (!entry || zoneOf(entry.spec) !== 'grid' || (entry.spec.binding !== 'none' && bound.length === 0)) continue;
         m.set(w.id, { entry, bound });
       }

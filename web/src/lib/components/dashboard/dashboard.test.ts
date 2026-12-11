@@ -300,3 +300,29 @@ test('Grid without fit leaves the row height to the theme', () => {
   });
   expect((container.querySelector('.sections') as HTMLElement).style.getPropertyValue('--tile-row')).toBe('');
 });
+
+test('Grid: device_values shows a device with its values, leaves no card (and no hole) for a device without them', () => {
+  const temp = cap('t1', { type: 'sensor', display_type: 'temperature', name: 'Temperatur', reported: { value: 21.5, unit: '°C' }, commands: [], level: 'view', device_id: 'dv' });
+  const motion = cap('m1', { type: 'sensor', display_type: 'motion', reported: { on: true }, commands: [], level: 'view', device_id: 'dm' });
+  const other = cap('o1');
+  const devices: Device[] = [
+    { id: 'dv', name: 'Sensor', area: null, manufacturer: '', model: '', category: '', is_group: false, capabilities: [temp] },
+    { id: 'dm', name: 'Melder', area: null, manufacturer: '', model: '', category: '', is_group: false, capabilities: [motion] },
+    dev(other)
+  ];
+  const { container } = render(Grid, {
+    tab: layoutOf([
+      { id: 'w1', type: 'device_values', x: 0, y: 0, w: 3, h: 1, device_id: 'dm' },
+      { id: 'w2', type: 'device_values', x: 0, y: 1, w: 3, h: 1, device_id: 'dv' },
+      { id: 'w3', type: 'tile', x: 3, y: 1, w: 2, h: 1, capability_id: 'o1' }
+    ]),
+    formFactor: 'desktop',
+    devices,
+    dashboardId: 'dash'
+  });
+  expect(container.querySelector('[data-widget="w1"]')).toBeNull();
+  expect(container.querySelector('[data-widget="w2"] [data-testid="device-values"]')?.textContent).toContain('21,5 °C');
+  // the hidden card leaves no hole: the others move up to the left
+  expect(area(container.querySelector('[data-widget="w2"]'))).toBe('1 / 1 / span 1 / span 3');
+  expect(area(container.querySelector('[data-widget="w3"]'))).toBe('1 / 4 / span 1 / span 2');
+});
