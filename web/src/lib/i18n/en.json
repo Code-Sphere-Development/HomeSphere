@@ -2417,6 +2417,7 @@
     }
   },
   "tile": {
+    "open_device": "Open device: {name}",
     "open": "Open",
     "closed": "Closed",
     "open_percent": "{percent} % open",

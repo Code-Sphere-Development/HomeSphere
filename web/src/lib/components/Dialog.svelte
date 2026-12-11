@@ -14,6 +14,7 @@
    */
   let {
     title,
+    titleContent,
     oncancel,
     children,
     footer,
@@ -23,6 +24,8 @@
     backdropCancel = false
   }: {
     title: string;
+    /** Optional rich heading (e.g. with a link); title stays the accessible name. */
+    titleContent?: Snippet;
     oncancel: () => void;
     children: Snippet;
     footer?: Snippet;
@@ -85,9 +88,9 @@
     downOnBackdrop = false;
   }}
 >
-  <div class="dialog" class:wide class:xwide class:framed={!!footer} role="dialog" aria-modal="true" aria-labelledby={id} bind:this={box} {onkeydown} tabindex="-1">
+  <div class="dialog" class:wide class:xwide class:framed={!!footer} role="dialog" aria-modal="true" aria-labelledby={titleContent ? undefined : id} aria-label={titleContent ? title : undefined} bind:this={box} {onkeydown} tabindex="-1">
     <div class="head">
-      <h2 {id}>{title}</h2>
+      <h2 {id}>{#if titleContent}{@render titleContent()}{:else}{title}{/if}</h2>
       {#if closable}
         <button type="button" class="close secondary" aria-label={t('common.close')} onclick={oncancel}>
           <span aria-hidden="true">×</span>
