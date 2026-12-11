@@ -5,6 +5,7 @@
   import { configIds, createCalendarFeed, now } from '$lib/calendar/store.svelte';
   import type { WidgetProps } from '../contract';
   import ChipBody from './ChipBody.svelte';
+  import { labelPosition } from '../display';
 
   /**
    * `info_calendar` (Nächster Termin): the next event of today that is
@@ -29,4 +30,4 @@
   });
 </script>
 
-<ChipBody icon={mdiCalendar} pairs={[pair]} />
+<ChipBody labelPosition={labelPosition(config)} icon={mdiCalendar} pairs={[pair]} />

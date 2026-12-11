@@ -21,6 +21,12 @@ import { idList, openingRows, presenceRows, sortByIncludeOrder, temperatureGroup
  * presence) or the device id (power, consumption by device).
  */
 
+/** Where the label of a value stands: above it (default) or below it. */
+export type LabelPosition = 'above' | 'below';
+
+/** `label_position` of a widget config: "below", anything else (also missing) is "above". */
+export const labelPosition = (config: Record<string, unknown>): LabelPosition => (config.label_position === 'below' ? 'below' : 'above');
+
 /** A `show_*` flag: everything is shown unless the config says `false`. */
 export const shows = (config: Record<string, unknown>, key: string): boolean => config[key] !== false;
 

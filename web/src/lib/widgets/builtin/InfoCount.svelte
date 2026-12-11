@@ -4,6 +4,7 @@
   import { infoDisplayType, isActive } from '../aggregate';
   import type { WidgetProps } from '../contract';
   import ChipBody from './ChipBody.svelte';
+  import { labelPosition } from '../display';
 
   /**
    * `info_count`: how many of the capabilities of a display type are active
@@ -21,6 +22,7 @@
 </script>
 
 <ChipBody
+  labelPosition={labelPosition(config)}
   icon={iconPath(null, dt)}
   pairs={[{ value: bound.length === 0 ? '–' : formatNumber(count), label: host.t(`widgets.info.count.${dt}`) }]}
 />

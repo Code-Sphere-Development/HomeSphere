@@ -2,6 +2,7 @@
   import { infoValueIcon } from '../info-icon';
   import type { WidgetProps } from '../contract';
   import ChipBody from './ChipBody.svelte';
+  import { labelPosition } from '../display';
   import { describe, tileName } from './describe';
 
   /** `info_value`: the state of one capability with its name ("Alarmanlage · Scharf"); a click opens its details. */
@@ -16,5 +17,5 @@
 </script>
 
 {#if b}
-  <ChipBody icon={infoValueIcon(b.cap, s, config.icon)} pairs={[{ value: text, label: tileName(b, config) }]} onclick={() => host.openDetails(b.cap.id)} />
+  <ChipBody labelPosition={labelPosition(config)} icon={infoValueIcon(b.cap, s, config.icon)} pairs={[{ value: text, label: tileName(b, config) }]} onclick={() => host.openDetails(b.cap.id)} />
 {/if}

@@ -10,6 +10,7 @@
   import { weatherIcon } from '../weather-icons';
   import { mdiWeatherCloudyAlert } from '@mdi/js';
   import ChipBody from './ChipBody.svelte';
+  import { labelPosition } from '../display';
 
   /**
    * `info_weather`: the current weather as a chip ("7,4 °C Leicht bewölkt")
@@ -26,6 +27,7 @@
 </script>
 
 <ChipBody
+  labelPosition={labelPosition(config)}
   icon={view ? weatherIcon(view.condition, view.isDay) : mdiWeatherCloudyAlert}
   pairs={[{ value: view?.temperature == null ? '–' : `${formatNumber(view.temperature, { maximumFractionDigits: 1 })} °C`, label: view?.conditionLabel ?? host.t('widgets.weather.title') }]}
 />
