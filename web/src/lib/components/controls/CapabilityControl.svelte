@@ -92,7 +92,7 @@
       <span class="badge warn" data-status="unavailable">
         <Icon path={appIcons.unavailable} size="1.1em" />{t('controls.unavailable')}
       </span>
-    {:else if current.availability !== 'available'}
+    {:else if current.availability !== 'available' && cap.type !== 'button'}
       <span class="badge" data-status="unknown"><Icon path={appIcons.unknown} size="1.1em" />{t('controls.unknown')}</span>
     {/if}
     {#if pending && !unavailable}

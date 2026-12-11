@@ -184,3 +184,24 @@ test('compact media player keeps the dashboard grid and drops only the repeated 
   expect(screen.queryByText('spielt')).toBeNull();
   expect(screen.getByRole('switch', { name: 'Haupt' }).textContent?.trim()).toBe('');
 });
+
+// A button has no state, so the plugin reports none: no "Zustand unbekannt" label (compact or not),
+// but "nicht verfügbar" stays.
+const button = (availability: 'unknown' | 'unavailable') => {
+  const c = cap({ type: 'button', display_type: 'button', commands: ['press'] });
+  return { ...c, state: { ...c.state, availability, reported: null } } as Capability;
+};
+
+test.each([true, false])('button: no "unknown" label, unavailable stays (compact=%s)', (compact) => {
+  const a = render(CapabilityControl, { cap: button('unknown'), compact });
+  expect(a.container.querySelector('[data-status="unknown"]')).toBeNull();
+  a.unmount();
+  const b = render(CapabilityControl, { cap: button('unavailable'), compact });
+  expect(b.container.querySelector('[data-status="unavailable"]')).not.toBeNull();
+});
+
+test('non-button with unknown state still shows the "unknown" label', () => {
+  const c = cap();
+  const { container } = render(CapabilityControl, { cap: { ...c, state: { ...c.state, availability: 'unknown', reported: null } } as Capability });
+  expect(container.querySelector('[data-status="unknown"]')).not.toBeNull();
+});
