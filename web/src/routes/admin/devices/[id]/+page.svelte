@@ -424,6 +424,8 @@
   .groups {
     columns: 2 30rem;
     column-gap: var(--space-4);
+    /* The last box's bottom margin is lost at the end of the columns, so the gap to what follows (the folded "disabled" box) is set here. */
+    margin-bottom: var(--space-4);
   }
   .panel {
     break-inside: avoid;
