@@ -156,9 +156,20 @@ test('an error of a part stays with its row', async () => {
   await waitFor(() => expect(within(row).getByRole('alert')).toBeTruthy());
 });
 
-test('an unavailable light says so', () => {
-  mount(view(ALL, FULL, 'unavailable'));
-  expect(screen.getAllByText('nicht verfügbar').length).toBeGreaterThan(0);
+test('an unavailable light says so once, in the first row; the other controls are only disabled', () => {
+  const { container } = mount(view(ALL, FULL, 'unavailable'));
+  expect(container.querySelectorAll('[data-status]')).toHaveLength(1);
+  expect(screen.getAllByText('nicht verfügbar')).toHaveLength(1);
+  expect(container.querySelector('[data-part="power"] [data-status="unavailable"]')).not.toBeNull();
+  expect((screen.getByRole('slider', { name: 'Licht: Helligkeit' }) as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByLabelText('Licht: Farbe') as HTMLInputElement).disabled).toBe(true);
+});
+
+test('a pending state shows its badge only in the first row', () => {
+  const v = view(ALL, FULL);
+  const { container } = mount({ ...v, state: { ...v.state, pending: true } } as Capability);
+  expect(container.querySelectorAll('[data-status="pending"]')).toHaveLength(1);
+  expect(container.querySelector('[data-part="power"] [data-status="pending"]')).not.toBeNull();
 });
 
 test('without the viewer form it is the plain row with the capability name', () => {

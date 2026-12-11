@@ -40,8 +40,9 @@
     readOnly = false,
     isGroup = false,
     compact = false,
-    part
-  }: { cap: Capability; readOnly?: boolean; isGroup?: boolean; compact?: boolean; part?: CapPart } = $props();
+    part,
+    showStatus = true
+  }: { cap: Capability; readOnly?: boolean; isGroup?: boolean; compact?: boolean; part?: CapPart; showStatus?: boolean } = $props();
 
   const controls: Record<string, Component<ControlProps>> = {
     switch: SwitchControl,
@@ -89,7 +90,8 @@
 </script>
 
 <div class="cap" class:compact={flat} data-type={cap.type}>
-  <div class="status" aria-live="polite">
+  <!-- showStatus off (the further rows of a capability with parts): the badges stand once, in the first row; the control is only disabled. -->
+  {#if showStatus}<div class="status" aria-live="polite">
     {#if unavailable}
       <span class="badge warn" data-status="unavailable">
         <Icon path={appIcons.unavailable} size="1.1em" />{t('controls.unavailable')}
@@ -107,10 +109,10 @@
     {#if locked && commands.length > 0}
       <span class="badge" data-status="read-only"><Icon path={appIcons.readOnly} size="1.1em" />{t('controls.read_only')}</span>
     {/if}
-  </div>
+  </div>{/if}
 
   <!-- Compact and unavailable: only the badge above ("nicht verfügbar") stands for the control; the flow's errors and dialogs below stay. -->
-  {#if !(compact && unavailable)}
+  {#if !(compact && unavailable && showStatus)}
     <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} {part} />
   {/if}
 

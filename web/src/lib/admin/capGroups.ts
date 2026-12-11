@@ -52,6 +52,11 @@ function builtinOf(type: string, control: boolean): BuiltinGroup {
   return 'settings';
 }
 
+/** A plugin group's capabilities: those with parts (a light) first and together, then the rest by kind. */
+function partsFirst<T extends { type: string }>(list: T[], isControl: (cap: T) => boolean): T[] {
+  return [...list.filter((c) => PART_TYPES.has(c.type)), ...orderByKind(list.filter((c) => !PART_TYPES.has(c.type)), isControl)];
+}
+
 /** Whether a capability is shown as a chip: a battery sensor or one the plugin marked "featured". */
 export function isChip(type: string, displayType: string | undefined, attributes: Record<string, unknown> | undefined): boolean {
   return (type === 'sensor' && displayType === 'battery') || attributes?.featured === true;
@@ -80,9 +85,9 @@ export function groupCapabilities<T extends { id: string; type: string; display_
       continue;
     }
     const name = groupName(a);
-    if (PART_TYPES.has(cap.type)) {
-      // Titled by the plugin's group if set, else by the capability's own name (the page).
-      own.push({ key: `main:${cap.id}`, name, main: cap, caps: [cap] });
+    if (PART_TYPES.has(cap.type) && name === undefined) {
+      // Without a plugin group: a box of its own, titled by the capability's name (the page).
+      own.push({ key: `main:${cap.id}`, main: cap, caps: [cap] });
       continue;
     }
     if (name !== undefined) {
@@ -95,7 +100,7 @@ export function groupCapabilities<T extends { id: string; type: string; display_
   const groups: CapGroup<T>[] = [
     ...own,
     // A Map keeps the insertion order: the order of each group's first capability.
-    ...[...plugin].map(([name, list]) => ({ key: `plugin:${name}`, name, caps: orderByKind(list, isControl) })),
+    ...[...plugin].map(([name, list]) => ({ key: `plugin:${name}`, name, caps: partsFirst(list, isControl) })),
     ...BUILTIN_ORDER.filter((b) => builtin.has(b)).map((b) => ({
       key: `builtin:${b}`,
       builtin: b,

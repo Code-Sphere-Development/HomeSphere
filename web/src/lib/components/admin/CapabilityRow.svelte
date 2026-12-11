@@ -59,7 +59,7 @@
   <div class="ctl">
     {#if view && hasControl}
       <!-- Stays mounted when unavailable (then disabled, with its own "nicht verfügbar" badge): errors and an open PIN dialog must not vanish. -->
-      <CapabilityControl cap={view} {isGroup} {part} compact />
+      <CapabilityControl cap={view} {isGroup} {part} showStatus={tools} compact />
     {:else if unavailable}
       <span class="na" data-status="unavailable">{t('controls.unavailable')}</span>
     {:else if value}

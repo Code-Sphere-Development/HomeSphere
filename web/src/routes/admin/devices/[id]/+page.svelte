@@ -23,7 +23,7 @@
   import { createCapabilityWatcher } from '$lib/live';
   import { onAccessChanged, onDeviceChanged, onReconnected } from '$lib/ws';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
-  import { groupCapabilities } from '$lib/admin/capGroups';
+  import { groupCapabilities, PART_TYPES } from '$lib/admin/capGroups';
   import { orderByKind } from '$lib/admin/capOrder';
   import ReducedAccessView from '$lib/components/admin/ReducedAccess.svelte';
 
@@ -304,7 +304,9 @@
           {#if g.main}
             {@render partRows(g.main)}
           {:else}
-            {#each g.caps as cap (cap.id)}{@render capRow(cap)}{/each}
+            {#each g.caps as cap (cap.id)}
+              {#if PART_TYPES.has(cap.type)}{@render partRows(cap)}{:else}{@render capRow(cap)}{/if}
+            {/each}
           {/if}
         </section>
       {/each}

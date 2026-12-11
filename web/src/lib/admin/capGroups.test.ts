@@ -36,9 +36,15 @@ describe('capabilities with parts (light)', () => {
     expect(r.groups[0].builtin).toBeUndefined();
   });
 
-  it('takes the plugin group as the title and keeps its chip', () => {
-    const r = run([{ id: 'l', type: 'light', attrs: { group: 'Deckenlampe', featured: true } }]);
-    expect(r.groups[0].name).toBe('Deckenlampe');
+  it('joins the plugin group of its name, lights first, instead of a second box', () => {
+    const r = run([
+      { id: 'sw', type: 'switch', attrs: { group: 'Deckenlampe' } },
+      { id: 'l', type: 'light', attrs: { group: 'Deckenlampe', featured: true } },
+      { id: 'sel', type: 'select', attrs: { group: 'Deckenlampe' } }
+    ]);
+    expect(r.groups.map((g) => g.key)).toEqual(['plugin:Deckenlampe']);
+    expect(r.groups[0].main).toBeUndefined();
+    expect(ids(r.groups[0].caps)).toEqual(['l', 'sel', 'sw']);
     expect(ids(r.chips)).toEqual(['l']);
     expect(r.heroes).toEqual([]);
   });
