@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mdiArrowDown, mdiArrowUp, mdiStop } from '@mdi/js';
   import Icon from '$lib/components/Icon.svelte';
+  import { coverCommandLabel } from '$lib/coverKinds';
   import type { WidgetProps } from '../contract';
   import { isReadOnly } from './describe';
   import Tile from './Tile.svelte';
@@ -32,7 +33,7 @@
             disabled={s.availability === 'unavailable'}
             onclick={() => void props.host.command(b.cap.id, c.name).catch(() => {})}
           >
-            <Icon path={c.icon} size="1.25rem" label={props.host.t(`commands.${c.name}`)} />
+            <Icon path={c.icon} size="1.25rem" label={coverCommandLabel(props.host.t, b.cap.display_type, c.name)} />
           </button>
         {/each}
       </div>

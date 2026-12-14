@@ -1,4 +1,5 @@
 import { ApiError, request } from './api';
+import { coverCommandLabel } from './coverKinds';
 import { t } from './i18n';
 import type { Capability, Device } from './devices';
 
@@ -471,7 +472,8 @@ export function paramsFor(command: string, capType?: string): ParamDef[] {
   return COMMAND_PARAMS[command] ?? [];
 }
 
-export const commandLabel = (name: string): string => {
+export const commandLabel = (name: string, cap?: { type: string; display_type?: string }): string => {
+  if (cap?.type === 'cover' && ['open', 'close', 'stop'].includes(name)) return coverCommandLabel(t, cap.display_type, name);
   const key = `commands.${name}`;
   const s = t(key);
   return s === key ? name : s;
@@ -1321,7 +1323,8 @@ export function describeAction(r: SummaryRefs, n: Node): string {
   switch (n.type) {
     case 'command': {
       const args = n.args && typeof n.args === 'object' ? Object.values(n.args as Record<string, unknown>) : [];
-      return `${commandLabel(str(n, 'name'))}${args.length ? ` (${args.join(', ')})` : ''}: ${typeof n.area_id === 'string' ? roomLights(r, n) : capText(r, n.capability_id)}`;
+      const target = typeof n.capability_id === 'string' && typeof n.area_id !== 'string' ? r.cap(n.capability_id) : undefined;
+      return `${commandLabel(str(n, 'name'), target)}${args.length ? ` (${args.join(', ')})` : ''}: ${typeof n.area_id === 'string' ? roomLights(r, n) : capText(r, n.capability_id)}`;
     }
     case 'mqtt_publish':
       return t('automations.sum.mqtt_publish', { topic: str(n, 'topic') || '…' });

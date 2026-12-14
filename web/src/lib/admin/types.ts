@@ -183,7 +183,15 @@ const COMPAT: Record<string, string[]> = {
   battery: ['sensor'],
   air_quality: ['sensor'],
   timestamp: ['sensor'],
-  heating: ['climate', 'switch']
+  heating: ['climate', 'switch'],
+  shade: ['cover'],
+  blind: ['cover'],
+  curtain: ['cover'],
+  awning: ['cover'],
+  garage: ['cover'],
+  gate: ['cover'],
+  window_cover: ['cover'],
+  desk: ['cover']
 };
 
 export function displayTypesFor(capType: string): string[] {

@@ -181,6 +181,7 @@
     "power": "An/Aus",
     "speed": "Geschwindigkeit",
     "position": "Wiedergabeposition",
+    "cover_position": "Position",
     "current_temperature": "Aktuell",
     "target_temperature": "Soll",
     "colder": "Kälter",
@@ -483,6 +484,30 @@
     },
     "steps": "{n} Schritte"
   },
+  "cover_kinds": {
+    "awning": {
+      "open": "Ausfahren",
+      "close": "Einfahren",
+      "stop": "Stopp",
+      "position": "Ausfahrweite",
+      "state_open": "Ausgefahren",
+      "state_closed": "Eingefahren",
+      "state_percent": "{percent} % ausgefahren",
+      "state_opening": "Fährt aus",
+      "state_closing": "Fährt ein"
+    },
+    "desk": {
+      "open": "Hoch",
+      "close": "Runter",
+      "stop": "Stopp",
+      "position": "Höhe",
+      "state_open": "Oben",
+      "state_closed": "Unten",
+      "state_percent": "{percent} %",
+      "state_opening": "Fährt hoch",
+      "state_closing": "Fährt runter"
+    }
+  },
   "display_types": {
     "light": "Licht",
     "outlet": "Steckdose",
@@ -501,6 +526,14 @@
     "switch": "Schalter",
     "lock": "Schloss",
     "cover": "Rollladen/Abdeckung",
+    "shade": "Rollladen",
+    "blind": "Jalousie",
+    "curtain": "Vorhang",
+    "awning": "Markise",
+    "garage": "Garagentor",
+    "gate": "Tor",
+    "window_cover": "Fenster (motorisiert)",
+    "desk": "Schreibtisch",
     "climate": "Klima",
     "fan": "Ventilator",
     "vacuum": "Staubsauger",
@@ -2430,6 +2463,8 @@
     "open": "Offen",
     "closed": "Geschlossen",
     "open_percent": "{percent} % offen",
+    "opening": "Öffnet",
+    "closing": "Schließt",
     "camera": "Kamera",
     "details": "Details zu {name}",
     "unavailable": "Nicht verfügbar",

@@ -1,4 +1,5 @@
 import { reasonText } from '$lib/admin/health';
+import { coverMotion, coverWord } from '$lib/coverKinds';
 import { bool, field, formatEvent, num, str, type Capability, type CapabilityState } from '$lib/devices';
 import { formatDate, formatNumber } from '$lib/i18n';
 import { isTimerCap, timerText, timerView } from '../ha-widgets';
@@ -75,10 +76,13 @@ export function describe(cap: Capability, s: CapabilityState, t: Translate, isGr
     }
     case 'cover': {
       const p = num(r, 'position');
+      const dt = cap.display_type;
+      const motion = coverMotion(r);
+      if (motion) return { text: coverWord(t, dt, motion === 'opening' ? 'state_opening' : 'state_closing'), active: true };
       if (p === undefined) return { text: cap1(t('state.unknown')), active: undefined };
-      if (p <= 0) return { text: t('tile.closed'), active: false };
-      if (p >= 100) return { text: t('tile.open'), active: true };
-      return { text: t('tile.open_percent', { percent: formatNumber(Math.round(p)) }), active: true };
+      if (p <= 0) return { text: coverWord(t, dt, 'state_closed'), active: false };
+      if (p >= 100) return { text: coverWord(t, dt, 'state_open'), active: true };
+      return { text: coverWord(t, dt, 'state_percent', { percent: formatNumber(Math.round(p)) }), active: true };
     }
     case 'climate': {
       const mode = str(r, 'mode');

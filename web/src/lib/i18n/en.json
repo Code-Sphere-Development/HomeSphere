@@ -181,6 +181,7 @@
     "power": "On/off",
     "speed": "Speed",
     "position": "Playback position",
+    "cover_position": "Position",
     "current_temperature": "Current",
     "target_temperature": "Target",
     "colder": "Colder",
@@ -483,6 +484,30 @@
     },
     "steps": "{n} steps"
   },
+  "cover_kinds": {
+    "awning": {
+      "open": "Extend",
+      "close": "Retract",
+      "stop": "Stop",
+      "position": "Extension",
+      "state_open": "Extended",
+      "state_closed": "Retracted",
+      "state_percent": "{percent} % extended",
+      "state_opening": "Extending",
+      "state_closing": "Retracting"
+    },
+    "desk": {
+      "open": "Up",
+      "close": "Down",
+      "stop": "Stop",
+      "position": "Height",
+      "state_open": "Top",
+      "state_closed": "Bottom",
+      "state_percent": "{percent} %",
+      "state_opening": "Moving up",
+      "state_closing": "Moving down"
+    }
+  },
   "display_types": {
     "light": "Light",
     "outlet": "Outlet",
@@ -501,6 +526,14 @@
     "switch": "Switch",
     "lock": "Lock",
     "cover": "Cover",
+    "shade": "Shutter",
+    "blind": "Blind",
+    "curtain": "Curtain",
+    "awning": "Awning",
+    "garage": "Garage door",
+    "gate": "Gate",
+    "window_cover": "Window (motorized)",
+    "desk": "Desk",
     "climate": "Climate",
     "fan": "Fan",
     "vacuum": "Vacuum",
@@ -2430,6 +2463,8 @@
     "open": "Open",
     "closed": "Closed",
     "open_percent": "{percent} % open",
+    "opening": "Opening",
+    "closing": "Closing",
     "camera": "Camera",
     "details": "Details of {name}",
     "unavailable": "Unavailable",

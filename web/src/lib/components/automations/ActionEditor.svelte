@@ -219,8 +219,8 @@
       <Field label={t('automations.fields.name')} issues={at('name')}>
         <select value={str(node, 'name')} onchange={setCommand}>
           {#if !str(node, 'name')}<option value="">{t('automations.choose')}</option>{/if}
-          {#if str(node, 'name') && !commandChoices.includes(str(node, 'name'))}<option value={str(node, 'name')}>{commandLabel(str(node, 'name'))}</option>{/if}
-          {#each commandChoices as c (c)}<option value={c}>{commandLabel(c)}</option>{/each}
+          {#if str(node, 'name') && !commandChoices.includes(str(node, 'name'))}<option value={str(node, 'name')}>{commandLabel(str(node, 'name'), room ? undefined : cap)}</option>{/if}
+          {#each commandChoices as c (c)}<option value={c}>{commandLabel(c, room ? undefined : cap)}</option>{/each}
         </select>
       </Field>
       {#each params as p (p.name)}
