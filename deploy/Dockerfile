@@ -20,7 +20,7 @@
 # LICENSE, which the image leaves out, is shipped from the matching tag.
 # Update with the image digest (and NODE_LICENSE_SHA256 in the runtime
 # stage); the build fails if they disagree.
-ARG NODE_VERSION=22.23.5
+ARG NODE_VERSION=22.24.0
 
 # --- Web UI (architecture independent, built once on the build host) -------
 # Node 22: SvelteKit 3 needs Node 22.17 or newer (same image as the matter stage).

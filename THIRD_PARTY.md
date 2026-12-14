@@ -26,7 +26,7 @@ the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
 
 ## Node.js
 
-- Version: 22.23.5, taken from the digest-pinned `node:22-bookworm-slim` image
+- Version: 22.24.0, taken from the digest-pinned `node:22-bookworm-slim` image
   (`deploy/Dockerfile`); the `node` binary is copied to `/usr/local/bin/node`.
 - License: MIT (with the licenses of its bundled components); the full text
   of that version is in the image at `/usr/share/doc/smarthome/LICENSE.nodejs`.
