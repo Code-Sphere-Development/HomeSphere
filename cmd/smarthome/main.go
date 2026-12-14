@@ -30,8 +30,9 @@ func main() {
 	case "serve":
 		err := serve(os.Args[2:])
 		if errors.Is(err, app.ErrRestart) {
-			// A restore was staged: the restart policy starts the core
-			// again, which applies it.
+			// A restart was requested (a staged restore, or an administrator):
+			// the restart policy starts the core again, which applies a
+			// staged restore.
 			os.Exit(backup.ExitRestart)
 		}
 		if err != nil {

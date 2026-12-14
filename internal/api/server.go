@@ -595,6 +595,7 @@ func (s *server) adminRoutes(r chi.Router) {
 	if s.deps.SelfUpdate != nil {
 		s.systemUpdateRoutes(r)
 	}
+	r.Post("/system/restart", s.adminRestartSystem)
 	if s.deps.SysInfo != nil {
 		r.Get("/system/info", s.adminGetSystemInfo)
 	}

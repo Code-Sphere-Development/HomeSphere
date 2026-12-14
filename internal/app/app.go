@@ -862,7 +862,8 @@ func (a *App) afterCalendarImport(changes []backup.Change, before map[string][]c
 		Payload: calendar.ChangedEvent{CalendarIDs: ids, Before: prev}, At: time.Now()})
 }
 
-// requestRestart ends Run with ErrRestart (after a restore was staged).
+// requestRestart ends Run with ErrRestart (after a restore was staged or an
+// administrator asked for a restart).
 func (a *App) requestRestart() {
 	select {
 	case a.restart <- struct{}{}:
@@ -1118,9 +1119,9 @@ func (a *App) Run(ctx context.Context) (err error) {
 		return fmt.Errorf("app: http server: %w", err)
 	case <-ctx.Done():
 	case <-a.restart:
-		// The response that staged the restore is sent: Shutdown waits for
-		// it.
-		slog.Info("restore staged, shutting down to apply it", "exit_code", backup.ExitRestart)
+		// The response that asked for the restart is sent: Shutdown waits
+		// for it.
+		slog.Info("restart requested, shutting down", "exit_code", backup.ExitRestart)
 		restart = true
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)

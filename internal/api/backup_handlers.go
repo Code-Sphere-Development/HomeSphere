@@ -225,14 +225,7 @@ func (s *server) adminDownloadBackup(w http.ResponseWriter, r *http.Request) {
 // restart (it shuts down gracefully, after this response is sent).
 func (s *server) staged(w http.ResponseWriter, r *http.Request, source string) {
 	s.recordAdmin(r, "backup.restore", "backup", source, source, nil)
-	restarting := s.deps.Restart != nil
-	writeJSON(w, http.StatusAccepted, map[string]any{"restarting": restarting})
-	if f, ok := w.(http.Flusher); ok {
-		f.Flush()
-	}
-	if restarting {
-		s.deps.Restart()
-	}
+	s.answerAndRestart(w)
 }
 
 func (s *server) adminRestoreBackup(w http.ResponseWriter, r *http.Request) {
