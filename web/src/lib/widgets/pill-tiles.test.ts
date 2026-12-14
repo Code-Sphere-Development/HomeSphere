@@ -228,6 +228,63 @@ test('default style keeps the range slider of a two-row light and has no fill', 
   expect(container.querySelector('.fill')).toBeNull();
 });
 
+test('a dimmable light is draggable over the whole tile in the default style, one row (drag and arrow keys)', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { props, command } = setup(lamp({ on: true, brightness: 40 }));
+  const { container } = render(Light, props);
+  const face = container.querySelector('.face') as HTMLElement;
+  expect(face.classList.contains('leveled')).toBe(true);
+  await drag(face, 10, 60);
+  expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'set_brightness', { value: 65 });
+  await vi.advanceTimersByTimeAsync(100);
+  await fireEvent.keyDown(face, { key: 'ArrowRight' });
+  await vi.advanceTimersByTimeAsync(450);
+  expect(command).toHaveBeenLastCalledWith(props.bound[0].cap.id, 'set_brightness', { value: 70 });
+});
+
+test('a dimmable light is draggable in the vertical layout, one row', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const { props, command } = setup(lamp({ on: true, brightness: 40 }), { layout: 'vertical' });
+  const { container } = render(Light, props);
+  const face = container.querySelector('.face') as HTMLElement;
+  expect(container.querySelector('.tile.vertical')).toBeTruthy();
+  expect((container.querySelector('.fill') as HTMLElement).style.width).toBe('40%');
+  await drag(face, 10, 60);
+  expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'set_brightness', { value: 65 });
+  await vi.advanceTimersByTimeAsync(100);
+  await fireEvent.keyDown(face, { key: 'ArrowLeft' });
+  await vi.advanceTimersByTimeAsync(450);
+  expect(command).toHaveBeenLastCalledWith(props.bound[0].cap.id, 'set_brightness', { value: 60 });
+});
+
+test('two rows: the range slider sets the brightness, the tile itself is not draggable', async () => {
+  for (const layout of ['horizontal', 'vertical']) {
+    cleanup();
+    const { props, command } = setup(lamp({ on: true, brightness: 40 }), { layout }, { size: { w: 2, h: 2 } });
+    const { container } = render(Light, props);
+    expect(container.querySelector('input[type="range"]')).toBeTruthy();
+    const face = container.querySelector('.face') as HTMLElement;
+    expect(face.classList.contains('leveled')).toBe(false);
+    await drag(face, 10, 60);
+    await fireEvent.keyDown(face, { key: 'ArrowRight' });
+    expect(command).not.toHaveBeenCalled();
+  }
+});
+
+test('not dimmable or read-only: no drag over the tile in the default and vertical layouts', () => {
+  for (const layout of ['horizontal', 'vertical']) {
+    for (const [c, ro] of [
+      [lamp({ on: true, brightness: 40 }, ['turn_on', 'turn_off', 'toggle']), false],
+      [lamp({ on: true, brightness: 40 }), true]
+    ] as [Capability, boolean][]) {
+      cleanup();
+      const { container } = render(Light, setup(c, { layout }, { readOnly: ro }).props);
+      expect(container.querySelector('.fill')).toBeNull();
+      expect(container.querySelector('.face.leveled')).toBeNull();
+    }
+  }
+});
+
 test('climate: tinted only with active_color AND while heating, in every size alike', () => {
   const cfg = { active_color: 'orange' };
   for (const size of [{ w: 4, h: 2 }, { w: 4, h: 1 }, { w: 2, h: 1 }]) {
@@ -288,16 +345,13 @@ test('climate one row: the target number stays in the DOM (visually hidden when 
   expect(container.querySelector('.tile.row:not(.nomore) button.more')).toBeTruthy();
 });
 
-test('default-style light: the fill is only shown, no drag or arrow keys; the level is clamped', async () => {
-  const { props, command } = setup(lamp({ on: true, brightness: 140 }));
+test('default-style light: the shown level is clamped; the tile is adjustable (drag, arrow keys)', () => {
+  const { props } = setup(lamp({ on: true, brightness: 140 }));
   const { container } = render(Light, props);
   const face = container.querySelector('.face') as HTMLElement;
   expect((container.querySelector('.fill') as HTMLElement).style.width).toBe('100%');
-  expect(face.hasAttribute('aria-keyshortcuts')).toBe(false);
-  expect(face.classList.contains('leveled')).toBe(false);
-  await fireEvent.keyDown(face, { key: 'ArrowRight' });
-  await drag(face, 10, 80);
-  expect(command).not.toHaveBeenCalled();
+  expect(face.getAttribute('aria-keyshortcuts')).toBe('ArrowLeft ArrowRight');
+  expect(face.classList.contains('leveled')).toBe(true);
 });
 
 test('a heating climate with active_color uses the accent instead of orange', () => {
