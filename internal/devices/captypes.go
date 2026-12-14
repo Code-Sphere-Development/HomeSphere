@@ -293,6 +293,20 @@ var displayCompat = map[DisplayType][]CapType{
 	"timestamp":    {CapSensor}, // a point in time (RFC 3339), shown in the viewer's zone and language
 	"heating":      {CapClimate, CapSwitch},
 
+	// Kinds of cover (the automatic choice stays "cover"). The wording and
+	// the symbol differ, the commands do not. "window_cover" is a motorized
+	// window and has its own key because "window" is the contact of a
+	// binary_sensor, which the opening lists and the Sicherheit dashboard
+	// evaluate by display type alone.
+	"shade":        {CapCover}, // Rollladen
+	"blind":        {CapCover}, // Jalousie
+	"curtain":      {CapCover},
+	"awning":       {CapCover}, // Markise: extends and retracts
+	"garage":       {CapCover},
+	"gate":         {CapCover},
+	"window_cover": {CapCover},
+	"desk":         {CapCover}, // height-adjustable desk: up, down, height
+
 	"switch":        {CapSwitch},
 	"lock":          {CapLock},
 	"cover":         {CapCover},
@@ -335,6 +349,13 @@ var categoryDisplay = map[string]DisplayType{
 	"door":    "door",
 }
 
+// coverHintAlias maps the device classes of Home Assistant and ESPHome that
+// differ from our display types, for a cover's display_hint.
+var coverHintAlias = map[string]DisplayType{
+	"shutter": "shade",
+	"window":  "window_cover",
+}
+
 // EffectiveDisplayType resolves the presentation of c on a device with the
 // given category: the capability's own override, then the category mapping,
 // then the plugin hint (attributes.display_hint), then the capability type.
@@ -351,8 +372,14 @@ func EffectiveDisplayType(c Capability, deviceCategory string) DisplayType {
 		var a struct {
 			Hint string `json:"display_hint"`
 		}
-		if json.Unmarshal(c.Attributes, &a) == nil && DisplayCompatible(DisplayType(a.Hint), c.Type) {
-			return DisplayType(a.Hint)
+		if json.Unmarshal(c.Attributes, &a) == nil {
+			hint := DisplayType(a.Hint)
+			if alias, ok := coverHintAlias[a.Hint]; ok && c.Type == CapCover {
+				hint = alias
+			}
+			if DisplayCompatible(hint, c.Type) {
+				return hint
+			}
 		}
 	}
 	return DisplayType(c.Type)

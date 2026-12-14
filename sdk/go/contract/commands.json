@@ -304,11 +304,17 @@
     "announce": [
       "text"
     ],
+    "awning": [
+      "cover"
+    ],
     "battery": [
       "sensor"
     ],
     "binary_sensor": [
       "binary_sensor"
+    ],
+    "blind": [
+      "cover"
     ],
     "button": [
       "button"
@@ -328,6 +334,12 @@
     "cover": [
       "cover"
     ],
+    "curtain": [
+      "cover"
+    ],
+    "desk": [
+      "cover"
+    ],
     "door": [
       "binary_sensor"
     ],
@@ -336,6 +348,12 @@
     ],
     "fan": [
       "fan"
+    ],
+    "garage": [
+      "cover"
+    ],
+    "gate": [
+      "cover"
     ],
     "generic": [
       "generic"
@@ -375,6 +393,9 @@
     "sensor": [
       "sensor"
     ],
+    "shade": [
+      "cover"
+    ],
     "smoke": [
       "binary_sensor"
     ],
@@ -401,6 +422,9 @@
     ],
     "window": [
       "binary_sensor"
+    ],
+    "window_cover": [
+      "cover"
     ]
   }
 }

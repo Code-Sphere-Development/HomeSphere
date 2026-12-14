@@ -94,8 +94,12 @@ type Identifier struct {
 }
 
 // Capability is one controllable or observable aspect of a device.
-// DisplayHint suggests how to show it; Attributes carry type-specific
-// details (e.g. ranges).
+// DisplayHint suggests how to show it (a display type compatible with Type,
+// see the contract package; unknown or incompatible values are ignored, the
+// user's own choice always wins). For a cover: shade, blind, curtain, awning,
+// garage, gate, window_cover or desk; the Home Assistant classes "shutter" and
+// "window" are accepted as shade and window_cover. Attributes carry
+// type-specific details (e.g. ranges).
 type Capability struct {
 	ExternalID, Key, Name string
 	Type                  string
