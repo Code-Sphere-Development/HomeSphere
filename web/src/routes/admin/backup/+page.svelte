@@ -189,7 +189,7 @@
     <p class="meta">{t('admin.backup.upload_hint')}</p>
     <FileUpload
       label={t('admin.backup.file')}
-      accept=".db,application/vnd.sqlite3,application/octet-stream"
+      accept=".gz,.db,application/gzip,application/vnd.sqlite3,application/octet-stream"
       maxBytes={MAX_UPLOAD}
       tooLarge={t('admin.backup.too_large')}
       bind:file={uploadFile}

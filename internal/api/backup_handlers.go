@@ -211,7 +211,11 @@ func (s *server) adminDownloadBackup(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	s.recordAdmin(r, "backup.download", "backup", info.Name, info.Name, map[string]any{"size": info.Size})
 	h := w.Header()
-	h.Set("Content-Type", "application/vnd.sqlite3")
+	ctype := "application/vnd.sqlite3"
+	if strings.HasSuffix(info.Name, ".gz") {
+		ctype = "application/gzip"
+	}
+	h.Set("Content-Type", ctype)
 	h.Set("Content-Disposition", `attachment; filename="`+info.Name+`"`)
 	h.Set("Cache-Control", "no-store")
 	http.ServeContent(w, r, info.Name, info.CreatedAt, f)

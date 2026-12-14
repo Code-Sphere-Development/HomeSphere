@@ -299,7 +299,7 @@ type propfind struct {
 
 var regionRE = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 
-var remoteNameRE = regexp.MustCompile(`^smarthome-[0-9]{8}-[0-9]{6}\.db` + regexp.QuoteMeta(EncryptedSuffix) + `$`)
+var remoteNameRE = regexp.MustCompile(`^smarthome-[0-9]{8}-[0-9]{6}\.db(\.gz)?` + regexp.QuoteMeta(EncryptedSuffix) + `$`)
 
 // listRemote returns the names of our encrypted backups at the target, sorted.
 func (s *Service) listRemote(ctx context.Context, r remote) ([]string, error) {

@@ -2,6 +2,7 @@ package backup
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -125,6 +126,37 @@ func newSettings(db *store.DB) *settings.Service {
 	return st
 }
 
+// gunzipBytes returns the unpacked content of gzip data.
+func gunzipBytes(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// plainCopy returns path, or for a .gz file the path of an unpacked copy.
+func plainCopy(t *testing.T, path string) string {
+	t.Helper()
+	if !strings.HasSuffix(path, ".gz") {
+		return path
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "plain.db")
+	if err := os.WriteFile(out, gunzipBytes(t, raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 func names(list []Info) []string {
 	out := make([]string, len(list))
 	for i, b := range list {
@@ -173,11 +205,12 @@ func TestBackupIsConsistentWhileWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Name != "smarthome-20261120-033000.db" {
+	if info.Name != "smarthome-20261120-033000.db.gz" {
 		t.Fatalf("name %q", info.Name)
 	}
 	path := filepath.Join(f.layout.Backups(), info.Name)
-	if err := Validate(path); err != nil {
+	plain := plainCopy(t, path)
+	if err := Validate(plain); err != nil {
 		t.Fatalf("backup invalid: %v", err)
 	}
 	fi, err := os.Stat(path)
@@ -187,7 +220,7 @@ func TestBackupIsConsistentWhileWriting(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %o", fi.Mode().Perm())
 	}
-	b := openDB(t, path)
+	b := openDB(t, plain)
 	var n int
 	if err := b.QueryRow(`SELECT COUNT(*) FROM load`).Scan(&n); err != nil {
 		t.Fatal(err)
@@ -196,8 +229,10 @@ func TestBackupIsConsistentWhileWriting(t *testing.T) {
 	if n == 0 || n%20 != 0 {
 		t.Fatalf("backup has %d rows", n)
 	}
-	if _, err := os.Stat(path + ".tmp"); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("temporary file left: %v", err)
+	for _, tmp := range []string{path + ".tmp", path + ".vacuum.tmp"} {
+		if _, err := os.Stat(tmp); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("temporary file left: %v", err)
+		}
 	}
 }
 
@@ -270,7 +305,7 @@ func TestBackupNamesAreValidated(t *testing.T) {
 	if _, err := f.svc.Create(context.Background()); !errors.Is(err, ErrExists) {
 		t.Errorf("second backup in the same second: %v", err)
 	}
-	if err := f.svc.Delete("smarthome-20261120-033000.db"); err != nil {
+	if err := f.svc.Delete("smarthome-20261120-033000.db.gz"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -286,6 +321,7 @@ func seedMarker(t *testing.T, db *store.DB, value string) {
 
 func marker(t *testing.T, path string) string {
 	t.Helper()
+	path = plainCopy(t, path)
 	db, err := store.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -322,7 +358,7 @@ func TestRestoreReplacesAndKeepsPreRestoreCopy(t *testing.T) {
 	if got := marker(t, f.layout.DB()); got != `"old"` {
 		t.Fatalf("restored marker %s", got)
 	}
-	pre := filepath.Join(f.layout.Backups(), "pre-restore-20261121-080000.db")
+	pre := filepath.Join(f.layout.Backups(), "pre-restore-20261121-080000.db.gz")
 	if got := marker(t, pre); got != `"current"` {
 		t.Fatalf("pre-restore copy marker %s", got)
 	}
@@ -366,7 +402,7 @@ func TestRestoreRejectsCorruptFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	good, err := os.ReadFile(filepath.Join(f.layout.Backups(), info.Name))
+	good, err := os.ReadFile(plainCopy(t, filepath.Join(f.layout.Backups(), info.Name)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +568,7 @@ func TestScheduledBackupCopiesToTarget(t *testing.T) {
 		f.svc.runScheduled(ctx)
 		f.clock.add(time.Hour)
 	}
-	copies, _ := filepath.Glob(filepath.Join(target, "smarthome-*.db"))
+	copies, _ := filepath.Glob(filepath.Join(target, "smarthome-*.db.gz"))
 	if len(copies) != 2 {
 		t.Fatalf("target holds %v", copies)
 	}
@@ -606,7 +642,7 @@ func TestScheduleLoopRunsAndStops(t *testing.T) {
 		t.Fatal("Run did not stop")
 	}
 	list, _ := f.svc.List()
-	if len(list) == 0 || list[len(list)-1].Name != "smarthome-20261120-033100.db" {
+	if len(list) == 0 || list[len(list)-1].Name != "smarthome-20261120-033100.db.gz" {
 		t.Fatalf("backups %v", names(list))
 	}
 }

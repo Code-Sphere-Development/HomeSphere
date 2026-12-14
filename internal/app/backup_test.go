@@ -74,7 +74,7 @@ func TestRestoreRestartsAndAppliesAtStart(t *testing.T) {
 	if err != nil || len(list) == 0 || list[0].Action != "backup.restore_applied" {
 		t.Fatalf("restore not audited: %+v %v", list, err)
 	}
-	pre, _ := filepath.Glob(filepath.Join(layout.Backups(), "pre-restore-*.db"))
+	pre, _ := filepath.Glob(filepath.Join(layout.Backups(), "pre-restore-*.db.gz"))
 	if len(pre) != 1 {
 		t.Fatalf("pre-restore copies %v", pre)
 	}

@@ -2,8 +2,12 @@
 // and imports the configuration as YAML.
 //
 // Backups are complete copies of the database (VACUUM INTO, consistent
-// while the core writes) in <data>/core/backups, named
-// smarthome-YYYYMMDD-HHMMSS.db (UTC). They contain everything, also
+// while the core writes), gzip-compressed, in <data>/core/backups, named
+// smarthome-YYYYMMDD-HHMMSS.db.gz (UTC). Older installations also have
+// uncompressed smarthome-YYYYMMDD-HHMMSS.db files; both kinds are listed,
+// downloaded, restored, deleted and counted by backup_keep. To use a
+// backup by hand, unpack it first: gunzip smarthome-YYYYMMDD-HHMMSS.db.gz.
+// They contain everything, also
 // password hashes and sealed secrets, but not the key that opens the
 // secrets (core/secret.key). The administrator keeps that key as the
 // "recovery key" (POST /api/v1/admin/recovery-key). Restoring a backup on
@@ -18,7 +22,7 @@
 //
 // A restore is staged (core/restore-pending.db, checked first) and applied
 // at the next start before the migrations run: the current database is
-// kept as backups/pre-restore-YYYYMMDD-HHMMSS.db. The running core ends
+// kept as backups/pre-restore-YYYYMMDD-HHMMSS.db.gz. The running core ends
 // with exit code 75 (ExitRestart) after staging, and the container's
 // restart policy starts it again.
 //
@@ -33,6 +37,7 @@
 package backup
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -100,7 +105,8 @@ const nameLayout = "20060102-150405"
 
 // nameRE matches the files in the backups directory the service manages;
 // every name from outside is checked against it (no paths).
-var nameRE = regexp.MustCompile(`^(smarthome|pre-restore)-([0-9]{8}-[0-9]{6})\.db$`)
+// The suffix .db.gz is what is written now; .db (uncompressed) is read.
+var nameRE = regexp.MustCompile(`^(smarthome|pre-restore)-([0-9]{8}-[0-9]{6})\.db(\.gz)?$`)
 
 // RegisterSettings declares the settings of the backup package.
 func RegisterSettings(s *settings.Service) {
@@ -317,7 +323,7 @@ func (s *Service) Create(ctx context.Context) (Info, error) {
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
 	now := s.cfg.Now().UTC().Truncate(time.Second)
-	name := "smarthome-" + now.Format(nameLayout) + ".db"
+	name := "smarthome-" + now.Format(nameLayout) + ".db.gz"
 	if err := os.MkdirAll(s.cfg.Layout.Backups(), 0o700); err != nil {
 		return Info{}, fmt.Errorf("backup: %w", err)
 	}
@@ -325,7 +331,7 @@ func (s *Service) Create(ctx context.Context) (Info, error) {
 	if _, err := os.Lstat(path); err == nil {
 		return Info{}, ErrExists
 	}
-	if err := vacuumInto(ctx, s.cfg.DB, path); err != nil {
+	if err := writeBackup(ctx, s.cfg.DB, path); err != nil {
 		return Info{}, err
 	}
 	fi, err := os.Stat(path)
@@ -375,26 +381,60 @@ func (s *Service) copyToTarget(ctx context.Context, path string, keep int) {
 	s.targetErr = fmt.Sprintf("%s: %v", target, terr)
 }
 
-// vacuumInto writes a consistent copy of db to path (mode 0600) through a
-// temporary file, so path only ever holds a complete backup.
-func vacuumInto(ctx context.Context, db *store.DB, path string) error {
-	tmp := path + ".tmp"
-	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("backup: %w", err)
+// writeBackup writes a consistent, gzip-compressed copy of db to path
+// (mode 0600): VACUUM INTO a temporary file, compress that into a second
+// temporary file, sync, rename. path only ever holds a complete backup;
+// both temporary files are removed in every case.
+func writeBackup(ctx context.Context, db *store.DB, path string) (err error) {
+	plain, packed := path+".vacuum.tmp", path+".tmp"
+	defer func() {
+		os.Remove(plain)
+		if err != nil {
+			os.Remove(packed)
+		}
+	}()
+	for _, tmp := range []string{plain, packed} {
+		if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("backup: %w", err)
+		}
 	}
-	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, tmp); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("backup: vacuum into %s: %w", tmp, err)
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, plain); err != nil {
+		return fmt.Errorf("backup: vacuum into %s: %w", plain, err)
 	}
-	if err := syncFile(tmp); err != nil {
-		os.Remove(tmp)
-		return err
+	if err := gzipFile(plain, packed); err != nil {
+		return fmt.Errorf("backup: compress: %w", err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
+	if err := os.Rename(packed, path); err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
 	return nil
+}
+
+// gzipFile compresses src into the new file dst (mode 0600) and syncs it.
+func gzipFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|oNoFollow, 0o600)
+	if err != nil {
+		return err
+	}
+	zw := gzip.NewWriter(out)
+	if _, err := io.Copy(zw, in); err != nil {
+		out.Close()
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		out.Close()
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // syncFile sets a written file to 0600 and flushes it to disk.

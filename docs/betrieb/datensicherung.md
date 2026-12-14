@@ -2,8 +2,11 @@
 
 ## Sicherungen
 
-- Eine Sicherung ist eine vollständige, konsistente Kopie der Datenbank (`VACUUM INTO`, auch während der Kern schreibt):
-  `<data>/core/backups/smarthome-YYYYMMDD-HHMMSS.db` (Zeit in UTC). Plugin-Konfigurationen sind enthalten.
+- Eine Sicherung ist eine vollständige, konsistente Kopie der Datenbank (`VACUUM INTO`, auch während der Kern schreibt),
+  gzip-komprimiert: `<data>/core/backups/smarthome-YYYYMMDD-HHMMSS.db.gz` (Zeit in UTC). Plugin-Konfigurationen sind
+  enthalten. Ältere, unkomprimierte Sicherungen (`….db`) bleiben erhalten und werden weiter aufgelistet, heruntergeladen,
+  wiederhergestellt und gelöscht; `backup_keep` zählt beide Formate zusammen. Von Hand lässt sich eine Sicherung mit
+  `gunzip smarthome-YYYYMMDD-HHMMSS.db.gz` entpacken.
 - Zeitplan über Einstellungen (ohne Neustart änderbar):
   - `backup_schedule` – Uhrzeit der täglichen Sicherung, Ortszeit, `"HH:MM"` (Standard `"03:30"`); leer = aus.
   - `backup_keep` – so viele Sicherungen bleiben erhalten (Standard 7, mindestens 1). Gilt auch für manuelle Sicherungen;
@@ -71,8 +74,8 @@ docker exec -u 10000 smarthome smarthome import --data-dir /data --plugin-dir /o
 
 Alle Dateien (Sicherung für `restore`, Export-/Import-Verzeichnis) müssen **im Container** liegen und für UID 10000
 lesbar bzw. beschreibbar sein – am einfachsten unter `/data` (auf dem Host `/opt/smarthome/data`), z. B.
-`cp sicherung.db /opt/smarthome/data/ && chown 10000:10000 /opt/smarthome/data/sicherung.db`, dann
-`docker exec -u 10000 smarthome smarthome restore --data-dir /data /data/sicherung.db`. Ein Import (ohne `--dry-run`)
+`cp sicherung.db.gz /opt/smarthome/data/ && chown 10000:10000 /opt/smarthome/data/sicherung.db.gz`, dann
+`docker exec -u 10000 smarthome smarthome restore --data-dir /data /data/sicherung.db.gz`. Ein Import (ohne `--dry-run`)
 verlangt einen gestoppten Server (siehe unten); dafür den Container mit `docker compose run --rm --no-deps --entrypoint
 smarthome -u 10000 smarthome import …` statt `docker exec` nutzen, nachdem `docker compose stop` ihn beendet hat.
 
@@ -86,11 +89,12 @@ protokolliert). Die Antwort enthält den Schlüssel Base64-kodiert.
 ## Wiederherstellen
 
 1. Über die API: `POST /api/v1/admin/backups/{name}/restore` oder Upload `POST /api/v1/admin/backups/upload`
-   (Datei als Request-Body, höchstens 1 GiB). Per Kommandozeile: `smarthome restore [--data-dir DIR] DATEI`.
+   (Datei als Request-Body, höchstens 1 GiB; `.db.gz` oder unkomprimiertes `.db`, erkannt am Inhalt, nicht am Namen; die
+   Grenze gilt auch für die entpackte Datenbank). Per Kommandozeile: `smarthome restore [--data-dir DIR] DATEI`.
 2. Die Datei wird geprüft (SQLite, `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, Schema nicht neuer als die laufende
    Version) und als `<data>/core/restore-pending.db` bereitgelegt.
 3. Über die API beendet sich der Kern danach mit Exit-Code 75; die Restart-Policy des Containers startet ihn neu. Beim Start
-   wird die aktuelle Datenbank als `backups/pre-restore-*.db` behalten, dann ersetzt; die Migrationen bringen eine ältere
+   wird die aktuelle Datenbank als `backups/pre-restore-*.db.gz` behalten, dann ersetzt; die Migrationen bringen eine ältere
    Sicherung auf den aktuellen Stand. Eine beim Start ungültige Datei wird als `restore-pending.db.rejected` beiseitegelegt,
    die bisherige Datenbank bleibt.
 

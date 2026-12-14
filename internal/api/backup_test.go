@@ -3,6 +3,7 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -66,8 +67,16 @@ func TestBackupEndpoints(t *testing.T) {
 	}
 
 	r = admin.do("GET", "/api/v1/admin/backups/"+name+"/download", nil)
-	if r.status != http.StatusOK || !bytes.HasPrefix(r.raw, []byte("SQLite format 3\x00")) {
+	if r.status != http.StatusOK || !bytes.HasPrefix(r.raw, []byte{0x1f, 0x8b}) {
 		t.Fatalf("download: %d", r.status)
+	}
+	if ct := r.header.Get("Content-Type"); ct != "application/gzip" {
+		t.Fatalf("Content-Type %q", ct)
+	}
+	if zr, err := gzip.NewReader(bytes.NewReader(r.raw)); err != nil {
+		t.Fatal(err)
+	} else if head, _ := io.ReadAll(io.LimitReader(zr, 15)); !bytes.HasPrefix(head, []byte("SQLite format 3")) {
+		t.Fatalf("download is not a gzipped database: %q", head)
 	}
 	if cd := r.header.Get("Content-Disposition"); cd != `attachment; filename="`+name+`"` {
 		t.Fatalf("Content-Disposition %q", cd)

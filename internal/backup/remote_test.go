@@ -170,7 +170,7 @@ func TestBackupsUploadedEncryptedAndKept(t *testing.T) {
 		t.Fatalf("stage encrypted: %v", err)
 	}
 	staged, _ := os.ReadFile(f.layout.RestorePending())
-	if !bytes.Equal(staged, plain) {
+	if !bytes.Equal(staged, gunzipBytes(t, plain)) {
 		t.Fatal("staged file differs from the backup")
 	}
 	if v, _ := f.svc.Remote(ctx); v.LastOKAt == nil || v.LastFile != last.Name+EncryptedSuffix || v.LastError != "" {

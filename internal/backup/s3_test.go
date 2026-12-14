@@ -108,7 +108,7 @@ func TestBackupsToS3(t *testing.T) {
 	}
 	var plain bytes.Buffer
 	key, _ := f.svc.cfg.SecretKey()
-	if err := Decrypt(&plain, bytes.NewReader(enc), key); err != nil || !bytes.HasPrefix(plain.Bytes(), []byte("SQLite format 3")) {
+	if err := Decrypt(&plain, bytes.NewReader(enc), key); err != nil || !bytes.HasPrefix(gunzipBytes(t, plain.Bytes()), []byte("SQLite format 3")) {
 		t.Fatalf("decrypt: %v", err)
 	}
 	if v, _ := f.svc.Remote(ctx); v.LastError != "" || v.LastFile != last.Name+EncryptedSuffix {

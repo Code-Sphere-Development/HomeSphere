@@ -3,6 +3,8 @@ package backup
 import (
 	"bufio"
 	"bytes"
+	"compress/flate"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,18 +106,30 @@ func (s *Service) StageBackup(name string) error {
 		return fmt.Errorf("backup: %w", err)
 	}
 	defer f.Close()
-	return stage(s.cfg.Layout, f, -1)
+	// The file is our own (gzip-compressed or, from older versions, plain);
+	// like a plain one it is not size-limited.
+	r, err := unpack(f)
+	if err != nil {
+		return err
+	}
+	return stage(s.cfg.Layout, r, -1)
 }
 
 // StageUpload stages an uploaded backup (at most MaxUploadBytes) for
 // restore at the next start. The caller then ends the core with
 // ExitRestart.
 // An encrypted backup (from the remote target) is decrypted with the
-// installation's secret key first.
+// installation's secret key first. A gzip-compressed backup (recognised by
+// its magic bytes, not by a name) is unpacked; MaxUploadBytes then also
+// bounds the unpacked database (protection against a gzip bomb).
 func (s *Service) StageUpload(r io.Reader) error {
 	br := bufio.NewReader(r)
 	if head, _ := br.Peek(len(EncryptedMagic)); string(head) != EncryptedMagic || s.cfg.SecretKey == nil {
-		return stage(s.cfg.Layout, br, s.maxUpload)
+		ur, err := unpack(br)
+		if err != nil {
+			return err
+		}
+		return stage(s.cfg.Layout, ur, s.maxUpload)
 	}
 	key, err := s.cfg.SecretKey()
 	if err != nil {
@@ -124,13 +138,48 @@ func (s *Service) StageUpload(r io.Reader) error {
 	pr, pw := io.Pipe()
 	go func() { pw.CloseWithError(Decrypt(pw, br, key)) }()
 	defer pr.Close()
-	if err := stage(s.cfg.Layout, pr, s.maxUpload); err != nil {
+	ur, err := unpack(pr)
+	if err == nil {
+		err = stage(s.cfg.Layout, ur, s.maxUpload)
+	}
+	if err != nil {
 		if errors.Is(err, ErrDecrypt) {
 			return fmt.Errorf("%w: %w", ErrInvalidBackup, err)
 		}
 		return err
 	}
 	return nil
+}
+
+// gzipMagic starts every gzip stream.
+var gzipMagic = []byte{0x1f, 0x8b}
+
+// unpack returns r itself, or its gunzipped content if r starts with the
+// gzip magic. Damaged gzip data (also found while reading on) is reported
+// as ErrInvalidBackup.
+func unpack(r io.Reader) (io.Reader, error) {
+	br := bufio.NewReader(r)
+	if head, _ := br.Peek(len(gzipMagic)); !bytes.Equal(head, gzipMagic) {
+		return br, nil
+	}
+	zr, err := gzip.NewReader(br)
+	if err != nil {
+		return nil, fmt.Errorf("%w: gzip: %v", ErrInvalidBackup, err)
+	}
+	return gzipReader{zr}, nil
+}
+
+// gzipReader maps the errors of damaged gzip data to ErrInvalidBackup.
+type gzipReader struct{ *gzip.Reader }
+
+func (g gzipReader) Read(p []byte) (int, error) {
+	n, err := g.Reader.Read(p)
+	var corrupt flate.CorruptInputError
+	if errors.Is(err, gzip.ErrChecksum) || errors.Is(err, gzip.ErrHeader) ||
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &corrupt) {
+		err = fmt.Errorf("%w: gzip: %v", ErrInvalidBackup, err)
+	}
+	return n, err
 }
 
 // stage writes r to a temporary file in core/ (at most limit bytes unless
@@ -180,7 +229,7 @@ func stage(l paths.Layout, r io.Reader, limit int64) error {
 // date. The staged file is checked again; if it is not valid it is set
 // aside as restore-pending.db.rejected and the current database stays
 // (logged; not an error, the core starts as before). The current database
-// is kept as backups/pre-restore-<now>.db first; if that fails, nothing
+// is kept as backups/pre-restore-<now>.db.gz first; if that fails, nothing
 // is replaced and the error is returned.
 func ApplyPendingRestore(l paths.Layout, now time.Time) (bool, error) {
 	pending := l.RestorePending()
@@ -222,7 +271,8 @@ func ApplyPendingRestore(l paths.Layout, now time.Time) (bool, error) {
 	return true, nil
 }
 
-// keepCurrent copies the current database to backups/pre-restore-<now>.db.
+// keepCurrent copies the current database, compressed, to
+// backups/pre-restore-<now>.db.gz.
 func keepCurrent(l paths.Layout, now time.Time) error {
 	if err := os.MkdirAll(l.Backups(), 0o700); err != nil {
 		return err
@@ -231,8 +281,8 @@ func keepCurrent(l paths.Layout, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	name := "pre-restore-" + now.UTC().Format(nameLayout) + ".db"
-	err = vacuumInto(context.Background(), db, filepath.Join(l.Backups(), name))
+	name := "pre-restore-" + now.UTC().Format(nameLayout) + ".db.gz"
+	err = writeBackup(context.Background(), db, filepath.Join(l.Backups(), name))
 	return errors.Join(err, db.Close())
 }
 
