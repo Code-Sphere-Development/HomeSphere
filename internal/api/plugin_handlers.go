@@ -480,6 +480,33 @@ func (s *server) adminDisablePlugin(w http.ResponseWriter, r *http.Request) {
 	s.setPluginEnabled(w, r, false)
 }
 
+// adminRestartPlugin restarts a running plugin (409: it is disabled). The
+// answer is 202 with the plugin's status: it is being started, not yet ready.
+func (s *server) adminRestartPlugin(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	err := s.deps.Plugins.Restart(r.Context(), id)
+	if errors.Is(err, plugins.ErrNotFound) {
+		notFound(w, r)
+		return
+	}
+	if errors.Is(err, plugins.ErrDisabled) {
+		writeError(w, http.StatusConflict, CodeConflict, "the plugin is disabled")
+		return
+	}
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	s.recordAdmin(r, "plugin.restart", "plugin", id, "", nil)
+	status := ""
+	for _, p := range s.deps.Plugins.List(r.Context()) {
+		if p.ID == id {
+			status = p.Status
+		}
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": id, "status": status})
+}
+
 // adminGetPluginConfig returns the configuration with secret fields masked.
 func (s *server) adminGetPluginConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := s.deps.Plugins.GetConfig(r.Context(), chi.URLParam(r, "id"))

@@ -56,6 +56,7 @@ const Masked = "********"
 // Errors of the configuration API.
 var (
 	ErrNotFound      = errors.New("plugins: not found")
+	ErrDisabled      = errors.New("plugins: disabled")
 	ErrInvalidConfig = errors.New("plugins: invalid config")
 )
 

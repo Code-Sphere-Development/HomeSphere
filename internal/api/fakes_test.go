@@ -58,6 +58,7 @@ type fakeHost struct {
 	snapshotType string
 	snapshotErr  error
 	assets       map[string]string // "<plugin>/<path>" → body
+	restarted    []string          // ids of Restart calls
 }
 
 func newFakeHost() *fakeHost {
@@ -101,6 +102,20 @@ func (h *fakeHost) setEnabled(id string, on bool) error {
 
 func (h *fakeHost) Enable(_ context.Context, id string) error  { return h.setEnabled(id, true) }
 func (h *fakeHost) Disable(_ context.Context, id string) error { return h.setEnabled(id, false) }
+
+func (h *fakeHost) Restart(_ context.Context, id string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.find(id)
+	if p == nil {
+		return plugins.ErrNotFound
+	}
+	if !p.Enabled {
+		return plugins.ErrDisabled
+	}
+	h.restarted = append(h.restarted, id)
+	return nil
+}
 
 func (h *fakeHost) GetConfig(_ context.Context, id string) (json.RawMessage, error) {
 	h.mu.Lock()

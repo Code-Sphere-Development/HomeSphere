@@ -739,6 +739,32 @@ func (h *Host) applyEnabled(p *plugin, enabled bool) {
 	h.setStatus(p, StatusDisabled)
 }
 
+// Restart stops the plugin (its process and the processes it started end
+// with it, as when disabling) and starts it again at once. A restart on
+// request is no crash: it neither counts in restarts_24h nor waits for a
+// backoff, and a plugin that is in a backoff starts immediately (the new
+// supervisor begins with a fresh backoff). It returns once the plugin is
+// being started, not once it is ready. ErrNotFound for an unknown plugin,
+// ErrDisabled for a disabled one.
+func (h *Host) Restart(ctx context.Context, id string) error {
+	h.ctlMu.Lock()
+	defer h.ctlMu.Unlock()
+	p := h.plugin(id)
+	if p == nil {
+		return ErrNotFound
+	}
+	h.mu.Lock()
+	enabled := p.enabled
+	h.mu.Unlock()
+	if !enabled {
+		return ErrDisabled
+	}
+	slog.Info("plugins: restarting plugin on request", "plugin", id)
+	h.stopSupervisor(p)
+	h.startSupervisor(p)
+	return nil
+}
+
 // ApplyLocale restarts the running plugins if the system language
 // (plugin_locale) differs from the one they were started with, so that they
 // report their devices and capabilities in the new language (the registry
