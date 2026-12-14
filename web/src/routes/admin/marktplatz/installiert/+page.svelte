@@ -37,7 +37,7 @@
   import PackageIcon from '$lib/components/market/PackageIcon.svelte';
   import RemoveDialog from '$lib/components/market/RemoveDialog.svelte';
   import { MarketRunner, stepText } from '$lib/components/market/runner.svelte';
-  import { mdiCog, mdiDelete, mdiDownload, mdiHistory, mdiOpenInNew, mdiPower, mdiPowerOff, mdiRefresh } from '@mdi/js';
+  import { mdiCog, mdiDelete, mdiDownload, mdiHistory, mdiOpenInNew, mdiPower, mdiPowerOff, mdiRefresh, mdiRestart } from '@mdi/js';
 
   /**
    * The Installiert tab of the Marktplatz: everything installed in one list —
@@ -297,6 +297,10 @@
     }
   }
 
+  async function restartPlugin(p: AdminPlugin) {
+    if (await act.run(() => request('POST', `/admin/plugins/${encodeURIComponent(p.id)}/restart`))) await load();
+  }
+
   // --- the marketplace's jobs (update, roll back, remove) ---
   async function runJob(r: Row, start: () => Promise<string>) {
     running = r.key;
@@ -547,6 +551,15 @@
           disabled={busy}
           onclick={() => (p.enabled ? confirm.ask(t('admin.plugins.confirm_disable', { name: r.name }), () => toggle(p), t('admin.plugins.disable')) : toggle(p))}
         ><Icon path={p.enabled ? mdiPowerOff : mdiPower} size="1.1em" /></button>
+        {#if p.enabled}
+          <button
+            type="button"
+            class="secondary icon"
+            {...iconAttrs(t('admin.plugins.restart'), r.name)}
+            disabled={busy}
+            onclick={() => confirm.ask(t('admin.plugins.confirm_restart', { name: r.name }), () => restartPlugin(p), t('admin.plugins.restart'))}
+          ><Icon path={mdiRestart} size="1.1em" /></button>
+        {/if}
         {#if p.has_config}
           <a class="btn secondary icon" href={`/admin/plugins/${encodeURIComponent(p.id)}`} {...iconAttrs(t('admin.plugins.configure'), r.name)}><Icon path={mdiCog} size="1.1em" /></a>
         {/if}

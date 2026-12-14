@@ -1,6 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { request } from '$lib/api';
+  import { Act } from '$lib/admin/act.svelte';
+  import { Confirmer } from '$lib/admin/confirm.svelte';
+  import { waitForCoreRestart } from '$lib/admin/restart';
+  import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import { formatBytes, label } from '$lib/admin/format';
   import { errorMessage } from '$lib/errors';
   import { formatDate, t } from '$lib/i18n';
@@ -130,6 +134,29 @@
 
   const plain = $derived(cards.map((c) => [`${c.title}`, ...c.rows.map(([k, v]) => `${k}: ${v}`)].join('\n')).join('\n\n'));
 
+  // Restart of the whole application: the core ends (exit code 75) and its
+  // restart policy starts it again; until it answers again the page waits.
+  const RESTART_WAIT_MS = 120000;
+  const act = new Act();
+  const confirm = new Confirmer();
+  let restarting = $state<'' | 'waiting' | 'manual' | 'failed'>('');
+  let stopped = false;
+  onDestroy(() => (stopped = true));
+
+  async function restart() {
+    let res: { restarting: boolean } | undefined;
+    if (!(await act.run(async () => (res = await request<{ restarting: boolean }>('POST', '/admin/system/restart'))))) return;
+    if (!res?.restarting) {
+      restarting = 'manual';
+      return;
+    }
+    restarting = 'waiting';
+    const up = await waitForCoreRestart({ timeoutMs: RESTART_WAIT_MS });
+    if (stopped) return;
+    if (up) location.reload();
+    else restarting = 'failed';
+  }
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(plain);
@@ -144,6 +171,14 @@
 
 <h1 class="page-title">{t('admin.info.title')}</h1>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
+
+{#if restarting}
+  <section class="card block" role="status">
+    {#if restarting === 'waiting'}<p>{t('admin.info.restarting')}</p>
+    {:else if restarting === 'manual'}<p>{t('admin.info.restart_manual')}</p>
+    {:else}<p class="error">{t('admin.info.restart_failed')}</p>{/if}
+  </section>
+{/if}
 
 {#if info}
   <p class="actions">
@@ -163,9 +198,24 @@
       </dl>
     </section>
   {/each}
+  <section class="card block" aria-labelledby="i-restart">
+    <h2 id="i-restart">{t('admin.info.restart')}</h2>
+    <p class="meta">{t('admin.info.restart_hint')}</p>
+    <div class="actions">
+      <button
+        type="button"
+        class="danger"
+        disabled={act.busy || restarting === 'waiting'}
+        onclick={() => confirm.ask(t('admin.info.confirm_restart') + (info?.core.dev ? t('admin.info.confirm_restart_dev') : ''), restart, t('admin.info.restart'))}
+      >{t('admin.info.restart')}</button>
+    </div>
+    {#if act.error}<p class="error" role="alert">{t('admin.info.restart_error', { error: act.error })}</p>{/if}
+  </section>
 {:else if !error}
   <p class="meta">{t('common.loading')}</p>
 {/if}
+
+<ConfirmHost c={confirm} />
 
 <style>
   .block {

@@ -3,8 +3,11 @@
   import { page } from '$app/state';
   import { ApiError, request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
+  import { Confirmer } from '$lib/admin/confirm.svelte';
+  import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import { locale, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
+  import { label } from '$lib/admin/format';
   import { localized, type LocalizedText } from '$lib/plugins';
   import type { Translations } from '$lib/admin/schema';
   import SchemaForm from '$lib/components/admin/SchemaForm.svelte';
@@ -25,12 +28,16 @@
   let pluginName = $state('');
   let logoUrl = $state('');
   let origin = $state<Origin | null>(null);
+  let enabled = $state(false);
   let loaded = $state(false);
   let loadError = $state('');
   let saved = $state(false);
   let invalid = $state(false);
   let version = $state(0); // remounts the form with the reloaded (masked) values
   const act = new Act();
+  const restartAct = new Act();
+  const confirm = new Confirmer();
+  let restartedStatus = $state<string | null>(null);
 
   async function load() {
     try {
@@ -38,7 +45,7 @@
       const [s, c, list, sources] = await Promise.all([
         request<{ schema: unknown; translations?: Translations }>('GET', `/admin/plugins/${p}/config-schema`),
         request<unknown>('GET', `/admin/plugins/${p}/config`),
-        request<{ plugins: ({ id: string; name: LocalizedText; logo_url?: string } & OriginInput)[] }>('GET', '/admin/plugins'),
+        request<{ plugins: ({ id: string; name: LocalizedText; logo_url?: string; enabled: boolean } & OriginInput)[] }>('GET', '/admin/plugins'),
         listSourcesOrNone().catch(() => [])
       ]);
       schema = s.schema;
@@ -46,6 +53,7 @@
       const me = list.plugins.find((x) => x.id === id);
       pluginName = localized(me?.name, $locale);
       logoUrl = me?.logo_url ?? '';
+      enabled = me?.enabled ?? false;
       origin = me ? originOf(me, sources) : null;
       config = c;
       loadError = '';
@@ -70,6 +78,15 @@
     });
     if (ok) {
       saved = true;
+      await load();
+    }
+  }
+
+  async function restart() {
+    restartedStatus = null;
+    let res: { status: string } | undefined;
+    if (await restartAct.run(async () => (res = await request<{ status: string }>('POST', `/admin/plugins/${encodeURIComponent(id)}/restart`)))) {
+      restartedStatus = res?.status ?? '';
       await load();
     }
   }
@@ -98,11 +115,37 @@
   <p class="meta">{t('common.loading')}</p>
 {/if}
 
+{#if loaded && !loadError}
+  <section class="card form restart" aria-labelledby="p-restart">
+    <h2 id="p-restart">{t('admin.plugins.restart_title')}</h2>
+    <p class="meta">{enabled ? t('admin.plugins.restart_hint') : t('admin.plugins.restart_disabled')}</p>
+    <div class="actions">
+      <button
+        type="button"
+        class="secondary"
+        disabled={!enabled || restartAct.busy}
+        onclick={() => confirm.ask(t('admin.plugins.confirm_restart', { name: pluginName || id }), restart, t('admin.plugins.restart'))}
+      >{t('admin.plugins.restart')}</button>
+    </div>
+    {#if restartAct.error}<p class="error" role="alert">{restartAct.error}</p>{/if}
+    {#if restartedStatus !== null}<p class="meta" role="status">{t('admin.plugins.restarted', { status: label('admin.plugins.statuses', restartedStatus) })}</p>{/if}
+  </section>
+{/if}
+
+<ConfirmHost c={confirm} />
+
 <style>
   .origin {
     margin: 0 0 var(--space-3);
   }
   .form {
     max-width: 36rem;
+  }
+  .restart {
+    margin-top: var(--space-4);
+  }
+  .restart h2 {
+    font-size: 1.15rem;
+    margin: 0 0 var(--space-2);
   }
 </style>

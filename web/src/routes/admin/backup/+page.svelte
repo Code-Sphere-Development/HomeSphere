@@ -4,7 +4,7 @@
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { formatBytes, label } from '$lib/admin/format';
-  import { waitForRestart } from '$lib/admin/restart';
+  import { waitForCoreRestart } from '$lib/admin/restart';
   import { formatDate, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
@@ -96,18 +96,7 @@
       return;
     }
     restarting = 'waiting';
-    const up = await waitForRestart({
-      probe: async () => {
-        try {
-          await request('GET', '/auth/state');
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-      now: () => Date.now()
-    });
+    const up = await waitForCoreRestart();
     if (stopped) return;
     if (up) location.reload();
     else restarting = 'failed';
