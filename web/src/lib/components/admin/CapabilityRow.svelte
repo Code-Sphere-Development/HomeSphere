@@ -5,6 +5,7 @@
   import { PART_TYPES } from '$lib/admin/capGroups';
   import { PART_LABEL, type CapPart } from '$lib/admin/capParts';
   import { t } from '$lib/i18n';
+  import { nowPlaying } from '$lib/media';
   import { describe } from '$lib/widgets/builtin/describe';
   import { states } from '$lib/ws';
   import CapTools from './CapTools.svelte';
@@ -51,7 +52,13 @@
   // A lock and a free text field are wide (a time is narrow and stays in the row): on a phone they get a line of their own below the name.
   // The media rows "now playing" and "remote" are wide too; the remote pad takes the full width on every screen.
   const full = $derived(part === 'remote');
-  const wide = $derived(cap.type === 'lock' || part === 'now' || full || (cap.type === 'text' && (view?.display_type ?? cap.display_type) !== 'time'));
+  // "Now playing" only needs its own line while something plays; the dash fits in the row.
+  const nowWide = $derived.by(() => {
+    if (part !== 'now' || !current) return false;
+    const m = nowPlaying(current.reported);
+    return !!(m.title || m.artist || m.album || m.image);
+  });
+  const wide = $derived(cap.type === 'lock' || nowWide || full || (cap.type === 'text' && (view?.display_type ?? cap.display_type) !== 'time'));
 </script>
 
 <div
