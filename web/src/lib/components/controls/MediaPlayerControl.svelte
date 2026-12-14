@@ -172,12 +172,26 @@
     display: grid;
     gap: 0.15rem;
     min-width: 0;
+    flex: 1;
+    max-width: 20rem;
   }
   .title {
     overflow-wrap: anywhere;
   }
   .text progress {
     width: 100%;
+    accent-color: var(--color-accent);
+  }
+  /* Fields take the width they are given, whatever the longest option. */
+  .field {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    max-width: 32rem;
+  }
+  .field select,
+  .field input[type='range'] {
+    width: 100%;
+    min-width: 0;
   }
   .row {
     display: flex;

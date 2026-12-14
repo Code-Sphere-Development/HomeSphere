@@ -134,6 +134,9 @@
 <style>
   .cap {
     display: grid;
+    /* One column no wider than the space: long option texts (a playlist name)
+       must not widen the control beyond its card. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
   }
   /* Compact (row on the device page): status, control and messages side by side, right aligned;
