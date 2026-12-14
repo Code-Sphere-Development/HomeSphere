@@ -7,7 +7,7 @@
   import { areaRanker, areaWithFloor, type Floor } from '$lib/floors';
   import { currentState, loadDevices, type Capability } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
-  import { locale, t } from '$lib/i18n';
+  import { formatNumber, locale, t } from '$lib/i18n';
   import { localized, type LocalizedText } from '$lib/plugins';
   import { describe } from '$lib/widgets/builtin/describe';
   import { states } from '$lib/ws';
@@ -87,6 +87,11 @@
     })
   );
 
+  // Counts over all entities (disabled included), independent of the filters;
+  // "shown" only appears while a filter or search narrows the list.
+  const disabledCount = $derived(rows.filter((r) => r.cap.disabled).length);
+  const filtered = $derived(shown.length !== rows.length - (showDisabled ? 0 : disabledCount));
+
   const chips = $derived.by(() => {
     const out: FilterChip[] = [];
     if (part) out.push({ key: 'part', label: t(`admin.devices.${part}`), remove: () => (part = '') });
@@ -120,6 +125,13 @@
   <h1 class="page-title">{t('admin.entities.title')}</h1>
 </div>
 <p class="meta">{t('admin.entities.intro')}</p>
+{#if loaded && !loadError}
+  <p class="counts" aria-live="polite">
+    <strong>{t('admin.entities.count_total', { count: formatNumber(rows.length) })}</strong>
+    {#if disabledCount}<span>{t('admin.entities.count_disabled', { count: formatNumber(disabledCount) })}</span>{/if}
+    {#if filtered}<span>{t('admin.entities.count_shown', { count: formatNumber(shown.length) })}</span>{/if}
+  </p>
+{/if}
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 
 <FilterBar {chips} onreset={resetFilters} id="entity-filters">
@@ -165,6 +177,16 @@
 {/if}
 
 <style>
+  .counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: 0 0 var(--space-3);
+    color: var(--color-text-muted);
+  }
+  .counts strong {
+    color: var(--color-text);
+  }
   .muted {
     color: var(--color-text-muted);
   }

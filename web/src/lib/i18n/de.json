@@ -948,7 +948,10 @@
       "part": "Bereich",
       "value": "Wert",
       "show_disabled": "Deaktivierte zeigen",
-      "none": "Keine Entitäten."
+      "none": "Keine Entitäten.",
+      "count_total": "Gesamt: {count}",
+      "count_disabled": "Deaktiviert: {count}",
+      "count_shown": "Angezeigt: {count}"
     },
     "devices": {
       "title": "Geräte",

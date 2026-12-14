@@ -948,7 +948,10 @@
       "part": "Section",
       "value": "Value",
       "show_disabled": "Show disabled",
-      "none": "No entities."
+      "none": "No entities.",
+      "count_total": "Total: {count}",
+      "count_disabled": "Disabled: {count}",
+      "count_shown": "Shown: {count}"
     },
     "devices": {
       "title": "Devices",
