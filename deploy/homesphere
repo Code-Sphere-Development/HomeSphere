@@ -769,13 +769,25 @@ image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null | head -n 1 || t
 # drop_unused_image IMAGE removes IMAGE (see rm_image) unless it is, by
 # reference or by ID, the image in compose.yaml, the image of the container,
 # or the image of a kept snapshot. For an image a failed update pulled or a
-# rolled-back update ran.
+# rolled-back update ran. The image is a published release (ghcr.io) and
+# can be pulled again for analysis; docker rmi (never forced) also refuses
+# an image any container still uses.
 drop_unused_image() {
     [ -n "$1" ] || return 0
     id="$(image_id "$1")"
     [ -n "$id" ] || return 0
-    [ "$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null | head -n 1 || true)" != "$id" ] || return 0
-    for r in $(current_image) $(for s in $(snapshots); do cat "$SNAPDIR/$s/image" 2>/dev/null || true; done); do
+    # Fail closed: without the container's image or a snapshot's image
+    # reference nothing is removed.
+    running="$(docker inspect -f '{{.Image}}' "$CONTAINER" 2>/dev/null | head -n 1 || true)"
+    [ -n "$running" ] && [ "$running" != "$id" ] || return 0
+    refs="$(current_image)"
+    [ -n "$refs" ] || return 0
+    for s in $(snapshots); do
+        r="$(cat "$SNAPDIR/$s/image" 2>/dev/null || true)"
+        [ -n "$r" ] || return 0
+        refs="$refs $r"
+    done
+    for r in $refs; do
         [ "$r" != "$1" ] || return 0
         [ "$(image_id "$r")" != "$id" ] || return 0
     done
