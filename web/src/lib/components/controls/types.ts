@@ -27,7 +27,7 @@ export interface ControlProps {
   /**
    * Renders only this part of the control (a row of its own on the device
    * page); the name of the row is the part's, the aria-label is "<name>: <part>".
-   * Only the light knows parts so far. Unset, the whole control as ever.
+   * The light and the media player know parts. Unset, the whole control as ever.
    */
   part?: CapPart;
 }

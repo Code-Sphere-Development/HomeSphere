@@ -45,11 +45,13 @@
 
   const current = $derived(view ? currentState(view, $states.get(view.id)) : undefined);
   // A capability with parts never gets its whole control into a slim row: only through a part's row.
-  const hasControl = $derived((view?.commands ?? []).length > 0 && (part !== undefined || !PART_TYPES.has(cap.type)));
+  const hasControl = $derived(((view?.commands ?? []).length > 0 || part === 'now') && (part !== undefined || !PART_TYPES.has(cap.type)));
   const unavailable = $derived((current?.availability ?? cap.availability) === 'unavailable');
   const value = $derived(view && current ? describe(view, current, t, isGroup).text : '');
   // A lock and a free text field are wide (a time is narrow and stays in the row): on a phone they get a line of their own below the name.
-  const wide = $derived(cap.type === 'lock' || (cap.type === 'text' && (view?.display_type ?? cap.display_type) !== 'time'));
+  // The media rows "now playing" and "remote" are wide too; the remote pad takes the full width on every screen.
+  const full = $derived(part === 'remote');
+  const wide = $derived(cap.type === 'lock' || part === 'now' || full || (cap.type === 'text' && (view?.display_type ?? cap.display_type) !== 'time'));
 </script>
 
 <div
@@ -59,6 +61,7 @@
   data-type={cap.type}
   data-part={part}
   class:wide
+  class:full
 >
   <div class="name" title={rowName}>{rowName}</div>
   <div class="ctl">
@@ -113,6 +116,22 @@
     border-radius: 999px;
     padding: 0.05rem 0.5rem;
     white-space: nowrap;
+  }
+  .cap-row.full {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .cap-row.full .name {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .cap-row.full :global(.tools) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .cap-row.full .ctl {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
   }
   @media (max-width: 600px) {
     .cap-row {

@@ -36,7 +36,7 @@ export interface MediaItem {
 }
 
 /** The media_list attribute, cleaned: entries with an id, at most 200. */
-export function mediaList(cap: Capability): MediaItem[] {
+export function mediaList(cap: { attributes: Record<string, unknown> }): MediaItem[] {
   const raw = cap.attributes.media_list;
   if (!Array.isArray(raw)) return [];
   const out: MediaItem[] = [];

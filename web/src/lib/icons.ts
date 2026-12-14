@@ -1,4 +1,8 @@
 import {
+  mdiPlay,
+  mdiPause,
+  mdiSkipNext,
+  mdiSkipPrevious,
   mdiTimer,
   mdiNewspaperVariantOutline,
   mdiTimerOutline,
@@ -440,5 +444,9 @@ export const appIcons = {
   locked: mdiLock,
   unlocked: mdiLockOpenVariant,
   disarmed: mdiShieldOff,
-  armed: mdiShieldLock
+  armed: mdiShieldLock,
+  play: mdiPlay,
+  pause: mdiPause,
+  next: mdiSkipNext,
+  previous: mdiSkipPrevious
 } as const;

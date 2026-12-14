@@ -76,8 +76,8 @@
   );
 
   // The flat, right-aligned layout is for the simple controls (and vacuum/alarm in the main bar); a media
-  // player is a stack of blocks and keeps the dashboard's grid, compact only drops its repeated state text.
-  const flat = $derived(compact && cap.type !== 'media_player');
+  // player is a stack of blocks and keeps the dashboard's grid (except as one part's row), compact only drops its repeated state text.
+  const flat = $derived(compact && (cap.type !== 'media_player' || part !== undefined));
   const disabled = $derived(locked || unavailable || flow.busy);
   const pending = $derived(current.pending || flow.pending);
   const Control = $derived(isGroup ? (cap.type === 'light' ? LightControl : SwitchControl) : (controls[cap.type] ?? GenericControl));

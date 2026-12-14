@@ -95,7 +95,7 @@
   // Chips (battery, "featured") sit in the first main bar, or in a plain bar without one.
   // The rows a box shows: a capability with parts counts each of its parts.
   const rowCount = (caps: { id: string; type: string }[]) =>
-    caps.reduce((n, c) => n + (PART_TYPES.has(c.type) ? Math.max(1, capParts(c.type, viewCaps.get(c.id)?.commands ?? []).length) : 1), 0);
+    caps.reduce((n, c) => n + (PART_TYPES.has(c.type) ? Math.max(1, capParts(c.type, viewCaps.get(c.id)?.commands ?? [], viewCaps.get(c.id)?.attributes).length) : 1), 0);
   const groupTitle = (g: { name?: string; builtin?: string; main?: { name: string } }) =>
     g.name ?? g.main?.name ?? t(`admin.devices.group_${g.builtin}`);
   // Disabled capabilities: only here, below the others; everywhere else they are hidden.

@@ -6,13 +6,13 @@ import { orderByKind } from './capOrder';
 // kind. Pure and independent of the UI so it can be tested.
 
 /** Types that get a full bar above the groups. */
-export const HERO_TYPES = new Set(['vacuum', 'climate', 'media_player', 'cover', 'fan', 'alarm', 'camera', 'water_heater']);
+export const HERO_TYPES = new Set(['vacuum', 'climate', 'cover', 'fan', 'alarm', 'camera', 'water_heater']);
 
 /**
  * Types that are no bar but a box of their own, with one row per part (see
  * capParts.ts). fan, cover and climate can move here later.
  */
-export const PART_TYPES = new Set(['light']);
+export const PART_TYPES = new Set(['light', 'media_player']);
 
 export type BuiltinGroup = 'settings' | 'switches' | 'actions' | 'sensors';
 const BUILTIN_ORDER: BuiltinGroup[] = ['settings', 'switches', 'actions', 'sensors'];
@@ -52,7 +52,7 @@ function builtinOf(type: string, control: boolean): BuiltinGroup {
   return 'settings';
 }
 
-/** A plugin group's capabilities: those with parts (a light) first and together, then the rest by kind. */
+/** A plugin group's capabilities: those with parts (a light, a media player) first and together, then the rest by kind. */
 function partsFirst<T extends { type: string }>(list: T[], isControl: (cap: T) => boolean): T[] {
   return [...list.filter((c) => PART_TYPES.has(c.type)), ...orderByKind(list.filter((c) => !PART_TYPES.has(c.type)), isControl)];
 }

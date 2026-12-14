@@ -21,6 +21,24 @@ describe('groupName', () => {
   });
 });
 
+describe('capabilities with parts (media player)', () => {
+  it('is no main bar any more but a box of its own, a plugin group takes it in with the parts first', () => {
+    const r = run([
+      { id: 'sw', type: 'switch' },
+      { id: 'm', type: 'media_player' },
+      { id: 'v', type: 'vacuum' }
+    ]);
+    expect(ids(r.heroes)).toEqual(['v']);
+    expect(r.groups.map((g) => g.key)).toEqual(['main:m', 'builtin:switches']);
+    const p = run([
+      { id: 's', type: 'sensor', attrs: { group: 'TV' } },
+      { id: 'm', type: 'media_player', attrs: { group: 'TV' } }
+    ]);
+    expect(p.heroes).toEqual([]);
+    expect(ids(p.groups[0].caps)).toEqual(['m', 's']);
+  });
+});
+
 describe('capabilities with parts (light)', () => {
   it('is no main bar any more but a box of its own, in front of the other groups', () => {
     const r = run([

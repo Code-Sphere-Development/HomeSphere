@@ -5,7 +5,7 @@
   import CapabilityRow from './CapabilityRow.svelte';
 
   /**
-   * A capability with parts (a light) as several slim rows of its own box: on/off,
+   * A capability with parts (a light, a media player) as several slim rows of its own box: on/off,
    * brightness, colour temperature, colour, only what the device offers commands for. Each
    * row is a CapabilityControl for one part, so confirmation, PIN, errors and
    * status stay with it. Statistics and settings sit only on the first row, the
@@ -30,7 +30,7 @@
   } = $props();
 
   // The offered commands decide which rows exist, never a currently reported value.
-  const parts = $derived(view ? capParts(cap.type, view.commands ?? []) : []);
+  const parts = $derived(view ? capParts(cap.type, view.commands ?? [], view.attributes) : []);
 </script>
 
 {#if parts.length === 0}
