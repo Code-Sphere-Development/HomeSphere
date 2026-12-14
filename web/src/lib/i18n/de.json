@@ -2895,7 +2895,7 @@
       },
       "active_color": "Farbe im eingeschalteten Zustand",
       "active_colors": {
-        "amber": "Bernstein (Standard)",
+        "amber": "Bernstein",
         "accent": "Akzentfarbe",
         "blue": "Blau",
         "green": "Grün",

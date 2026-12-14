@@ -60,6 +60,7 @@
     width: 100%;
     min-height: 2.75rem;
     margin: 0;
-    accent-color: currentColor;
+    /* The tile's active colour (blue for a light by default), not the text colour. */
+    accent-color: var(--color-on, currentColor);
   }
 </style>

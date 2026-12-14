@@ -85,6 +85,19 @@ test('active_color: known accents pass, unknown ones fall back to amber; amber s
   expect(plain.container.querySelector('.tile')?.hasAttribute('data-accent')).toBe(false);
 });
 
+test('a light is blue without an own active_color (amber was too glaring); the others stay amber; an own colour wins', () => {
+  expect(tileStyle({}, 'blue').accent).toBe('blue');
+  expect(tileStyle({ active_color: 'amber' }, 'blue').accent).toBe('amber');
+  const light = render(Light, setup(lamp({ on: true, brightness: 40 })).props);
+  expect(light.container.querySelector('.tile')?.getAttribute('data-accent')).toBe('blue');
+  cleanup();
+  const sw = render(Tile, setup(cap('switch', 'switch', { on: true }, ['turn_on', 'turn_off'])).props);
+  expect(sw.container.querySelector('.tile')?.hasAttribute('data-accent')).toBe(false);
+  cleanup();
+  const own = render(Light, setup(lamp({ on: true }), { active_color: 'green' }).props);
+  expect(own.container.querySelector('.tile')?.getAttribute('data-accent')).toBe('green');
+});
+
 test('a dimmable light in the default style shows the brightness as a fill in one row, not from two rows (slider)', () => {
   const one = render(Light, setup(lamp({ on: true, brightness: 30 })).props);
   expect((one.container.querySelector('.fill') as HTMLElement).style.width).toBe('30%');

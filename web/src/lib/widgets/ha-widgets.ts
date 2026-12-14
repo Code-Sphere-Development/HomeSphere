@@ -56,10 +56,16 @@ export function shortcutItems<T extends { kind: string }>(items: T[], kind: stri
 export const ACTIVE_COLORS = ['amber', 'accent', 'blue', 'green', 'red', 'purple', 'orange'] as const;
 export type ActiveColor = (typeof ACTIVE_COLORS)[number];
 
-/** The look options of the tile family (tile, light, climate): `style` "pill", `layout` "vertical", `active_color`. */
-export function tileStyle(config: Record<string, unknown>): { pill: boolean; vertical: boolean; accent: ActiveColor } {
+/**
+ * The look options of the tile family (tile, light, climate): `style` "pill", `layout` "vertical", `active_color`.
+ * fallback: the accent without an own `active_color` (a light is blue, amber was too glaring for it).
+ */
+export function tileStyle(
+  config: Record<string, unknown>,
+  fallback: ActiveColor = 'amber'
+): { pill: boolean; vertical: boolean; accent: ActiveColor } {
   const c = config.active_color;
-  const accent = (ACTIVE_COLORS as readonly unknown[]).includes(c) ? (c as ActiveColor) : 'amber';
+  const accent = (ACTIVE_COLORS as readonly unknown[]).includes(c) ? (c as ActiveColor) : fallback;
   return { pill: config.style === 'pill', vertical: config.layout === 'vertical', accent };
 }
 
