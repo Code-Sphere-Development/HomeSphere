@@ -221,11 +221,14 @@ Ablauf von `update`:
    Sicherungen unter `data/core/backups`), `compose.yaml` (mit dem bisherigen Digest), `plugins-extra/`.
 4. Stellt `compose.yaml` auf den neuen Digest um, setzt die neuen Plugins ein und startet.
 5. Wartet, bis der Container `healthy` ist (`HOMESPHERE_HEALTH_TIMEOUT`, Standard 300 s). Wird er es nicht, spielt es
-   den Snapshot zurück, startet den alten Stand und endet mit Exit-Code 1. Das neue Image bleibt zur Analyse.
+   den Snapshot zurück, startet den alten Stand und endet mit Exit-Code 1. Das fehlgeschlagene Image wird entfernt (nie das laufende oder eines, das ein behaltener Snapshot braucht).
 
 Behalten werden die letzten drei Snapshots samt ihren Images (`HOMESPHERE_KEEP`; ältere Images werden samt Tag entfernt).
+Jedes Update räumt zuerst halbfertige `snapshots/*.tmp` abgebrochener Läufe weg (unter dem Update-Lock). `homesphere` ruft nie
+`docker builder prune` oder `docker system prune` auf: Docker-Daten außerhalb von HomeSphere bleiben unberührt.
 
-**Rollback:** `rollback` spielt den neuesten Snapshot zurück, also genau den vorherigen Digest: Was seit diesem Update geändert
+**Rollback:** `rollback` spielt den neuesten Snapshot zurück (und entfernt danach das Image des zurückgerollten Updates, sofern es
+weder läuft noch zu einem behaltenen Snapshot gehört), also genau den vorherigen Digest: Was seit diesem Update geändert
 wurde (Geräte, Verlauf, Einstellungen), geht verloren; die Sicherungen bleiben. Fehlt das Image des Digests lokal, lädt Docker
 es (anonym) aus der Registry nach. Pfade: `HOMESPHERE_SRC` (Standard `/opt/src`), `SMARTHOME_DIR` (Standard `/opt/smarthome`).
 Test: `e2e/update-test.sh` (Debian-Container; Docker und die Registry sind nachgebaut, `ghcr.io` wird nie angesprochen).

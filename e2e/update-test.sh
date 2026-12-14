@@ -107,6 +107,7 @@ image)
     *image.version*) cat "$d/ver" ;;
     *RepoDigests*) echo "$(sed 's/[@:].*//' "$d/ref")@sha256:$(cat "$d/digest")" ;;
     *RepoTags*) cat "$d/ref" ;;
+    *.Id*) echo "sha256:$(cat "$d/digest")" ;;
     *) echo "fake docker: $*" >&2; exit 1 ;;
     esac ;;
 buildx)
@@ -266,7 +267,15 @@ commit HomeSphere "kaputte Version"
 git -C /opt/src/HomeSphere fetch -q
 bad_ref "$(git -C /opt/src/HomeSphere rev-parse origin/main)" >$F/bad
 db_before="$(cat /opt/smarthome/data/core/smarthome.db)"
+# A leftover of an aborted run: unfinished snapshots are removed by the next update.
+mkdir -p /opt/smarthome/snapshots/20200101-000000.tmp /opt/smarthome/snapshots/20200102-000000.tmp
+echo x >/opt/smarthome/snapshots/20200101-000000.tmp/data.tar.gz
 if homesphere update --yes >/tmp/out 2>&1; then cat /tmp/out; bad "kaputtes Update meldet Erfolg"; fi
+expect "$(find /opt/smarthome/snapshots -name '*.tmp' | wc -l)" 0 "halbfertige Snapshots (*.tmp) aufgeräumt"
+expect "$(nsnap)" 1 "vollständiger Snapshot bleibt beim Aufräumen der *.tmp"
+BADIMG="$(bad_ref "$(git -C /opt/src/HomeSphere rev-parse origin/main)")"
+grep -qx "$BADIMG" $F/removed && ok "fehlgeschlagenes Image nach dem Rollback entfernt" || { cat $F/removed; bad "fehlgeschlagenes Image nicht entfernt"; }
+! grep -qx "$T1" $F/removed && ok "laufendes Image nicht entfernt" || bad "laufendes Image gelöscht"
 expect "$(st .state)" rolled_back "kaputtes Update: Zustand rolled_back"
 grep -q "vorherige Stand" "$STAT/status.json" && ok "Klartext-Meldung im Status" || { cat "$STAT/status.json"; bad "keine Meldung"; }
 # check compares with what runs, not with the checkout: it is already pulled, but not built.
@@ -301,8 +310,12 @@ expect "$(nsnap)" 2 "nur HOMESPHERE_KEEP=2 Snapshots"
 grep -qx "smarthome:dev" $F/removed && ! grep -qx "$T1" $F/removed && ok "nur das Image des verworfenen Snapshots gelöscht" || bad "altes Image nicht gelöscht"
 
 # 6. Rollback to the state before the last update.
+rm0="$(cnt $F/removed)"
 homesphere rollback --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Rollback"; }
+tail -n +$((rm0 + 1)) $F/removed >/tmp/removed-now 2>/dev/null || true
 expect "$(img)" "$T2" "Rollback auf $T2"
+grep -qx "$T3" /tmp/removed-now && ok "Image des zurückgerollten Updates entfernt" || { cat $F/removed; bad "Image des zurückgerollten Updates nicht entfernt"; }
+! grep -qx "$T2" /tmp/removed-now && ok "Image des wiederhergestellten Stands nicht entfernt" || bad "wiederhergestelltes Image gelöscht"
 expect "$(nsnap)" 1 "Snapshot verbraucht"
 homesphere status >/tmp/out 2>&1 || bad "status"
 grep -q "Image:     $T2" /tmp/out && ok "status zeigt das Image" || { cat /tmp/out; bad "status"; }
