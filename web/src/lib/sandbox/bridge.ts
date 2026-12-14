@@ -1,4 +1,5 @@
-import { MAX_MESSAGE, MAX_RATE, OVERLOAD_RELOAD_MS, messageSize, parseRequest, type Op, type Push } from './protocol';
+import { ApiError } from '../api';
+import { MAX_MESSAGE, MAX_RATE, OVERLOAD_RELOAD_MS, messageSize, parseRequest, validErrorCode, type Op, type Push } from './protocol';
 
 /**
  * The platform's end of a sandbox frame's port (spec 10.3). Every message
@@ -35,6 +36,15 @@ const MAX_ERROR = 200;
 function errorText(e: unknown): string {
   const msg = e instanceof Error && e.message ? e.message : 'failed';
   return msg.slice(0, MAX_ERROR);
+}
+
+/**
+ * The failure answer: the text and, only for an ApiError with a valid code,
+ * that code. Nothing else of the error (status, class) leaves the app.
+ */
+function failure(id: number, e: unknown): { id: number; ok: false; error: string; code?: string } {
+  const code = e instanceof ApiError ? validErrorCode(e.code) : undefined;
+  return code === undefined ? { id, ok: false, error: errorText(e) } : { id, ok: false, error: errorText(e), code };
 }
 
 export function createBridge(port: MessagePort, handlers: BridgeHandlers, opts: BridgeOptions = {}): Bridge {
@@ -108,7 +118,7 @@ export function createBridge(port: MessagePort, handlers: BridgeHandlers, opts: 
     }
     result.then(
       (r) => post({ id, ok: true, result: r ?? null }),
-      (e) => post({ id, ok: false, error: errorText(e) })
+      (e) => post(failure(id, e))
     );
   };
 

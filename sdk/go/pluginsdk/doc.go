@@ -205,7 +205,8 @@
 // .openExternal(url): the latter asks the user to confirm and then opens an
 // https URL (no credentials, at most 2048 characters) in a new tab without
 // access to the app, only as the reaction to a click or key press; it
-// resolves with {opened: boolean}.
+// resolves with {opened: boolean}. A failed call rejects with an Error whose
+// code property holds the error code (e.g. "plugin_<own code>"), if any.
 //
 // # OAuth
 //

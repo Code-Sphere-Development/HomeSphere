@@ -275,3 +275,29 @@ test('runtime page openExternal sends the url with the gesture flag and limits t
   await expect(w.smarthome!.openExternal('https://accounts.spotify.com/z')).rejects.toThrow('gesture_required');
   expect(requests.filter((r) => r.op === 'openExternal')).toHaveLength(1);
 });
+
+test('runtime rejects with an Error that carries a valid code', async () => {
+  const { push, requests, port } = start(init());
+  push('props', props());
+  await vi.waitFor(() => expect(FrameProbe.last).not.toBeNull());
+  const host = FrameProbe.last!.props.host as WidgetHost;
+  const cases: [unknown, string | undefined][] = [
+    ['plugin_login_failed', 'plugin_login_failed'],
+    [undefined, undefined],
+    ['Bad Code', undefined],
+    [42, undefined],
+    ['a'.repeat(65), undefined]
+  ];
+  for (const [code, expected] of cases) {
+    const before = requests.filter((r) => r.op === 'command').length;
+    const p = host.command('a', 'turn_on');
+    await vi.waitFor(() => expect(requests.filter((r) => r.op === 'command').length).toBe(before + 1));
+    const req = requests.filter((r) => r.op === 'command').at(-1)!;
+    port.postMessage({ id: req.id, ok: false, error: 'the plugin refused the request', code });
+    const err = await p.catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toBe('the plugin refused the request');
+    if (expected === undefined) expect(err).not.toHaveProperty('code');
+    else expect(err.code).toBe(expected);
+  }
+});

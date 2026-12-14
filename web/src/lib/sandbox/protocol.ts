@@ -3,7 +3,8 @@
  * platform hands the frame one end of a MessageChannel; everything runs
  * over that port, nothing over window messages.
  *
- * frame → platform: requests {id, op, args}, answered {id, ok, result|error}.
+ * frame → platform: requests {id, op, args}, answered {id, ok, result|error[, code]}; code is
+ * the machine-readable code of a failed call (see validErrorCode), when there is one.
  * platform → frame: pushes {push, data} (props, theme, state), unanswered.
  *
  * This file is shared by both sides: it must not import anything of the
@@ -52,7 +53,17 @@ export interface Request {
 }
 
 /** The answer to a request. */
-export type Response = { id: number; ok: true; result: unknown } | { id: number; ok: false; error: string };
+export type Response =
+  | { id: number; ok: true; result: unknown }
+  | { id: number; ok: false; error: string; code?: string };
+
+/** A machine-readable error code as the frame may be given one ("plugin_login_failed"). */
+export const ERROR_CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+/** The code if it is a valid error code, else undefined. Used by both sides. */
+export function validErrorCode(v: unknown): string | undefined {
+  return typeof v === 'string' && ERROR_CODE_RE.test(v) ? v : undefined;
+}
 
 /** A push of the platform. */
 export interface PushMessage {

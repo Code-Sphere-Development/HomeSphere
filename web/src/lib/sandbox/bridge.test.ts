@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, test, vi } from 'vitest';
+import { ApiError } from '../api';
 import { createBridge, type Bridge, type BridgeHandlers } from './bridge';
 import { MAX_MESSAGE, MAX_RATE, OVERLOAD_RELOAD_MS, navigateTarget, parseRequest } from './protocol';
 
@@ -164,4 +165,30 @@ test('parseRequest accepts own argument names only, no inherited ones', () => {
   // A required field only inherited from the prototype is missing.
   const inherited = Object.create({ capId: 'a' });
   expect(parseRequest({ id: 1, op: 'state', args: inherited })).toEqual({ id: 1, error: 'invalid_args' });
+});
+
+test('bridge hands the code of an ApiError to the frame, nothing else of it', async () => {
+  const pluginAction = vi.fn(async () => {
+    throw new ApiError('plugin_login_failed', 502, 'the plugin refused the request', 'secret_class');
+  });
+  const { frame, received } = setup({ pluginAction });
+  frame.postMessage({ id: 1, op: 'pluginAction', args: { action: 'login' } });
+  await answers(received, 1);
+  expect(received).toEqual([{ id: 1, ok: false, error: 'the plugin refused the request', code: 'plugin_login_failed' }]);
+});
+
+test('bridge sends no code for a plain Error or an invalid code', async () => {
+  const pluginAction = vi.fn(async (args: Record<string, unknown>) => {
+    if (args.action === 'plain') throw new Error('boom');
+    if (args.action === 'upper') throw new ApiError('Bad Code', 400, 'x');
+    if (args.action === 'long') throw new ApiError('a'.repeat(65), 400, 'x');
+    throw new ApiError('', 400, 'x');
+  });
+  const { frame, received } = setup({ pluginAction });
+  for (const [i, action] of ['plain', 'upper', 'long', 'empty'].entries()) {
+    frame.postMessage({ id: i + 1, op: 'pluginAction', args: { action } });
+  }
+  await answers(received, 4);
+  for (const r of received as Record<string, unknown>[]) expect(r).not.toHaveProperty('code');
+  expect(received).toContainEqual({ id: 1, ok: false, error: 'boom' });
 });

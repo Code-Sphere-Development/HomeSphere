@@ -5,6 +5,7 @@ import {
   SCRIPT_RE,
   sanitizeCatalog,
   THEME_VAR_RE,
+  validErrorCode,
   type InitData,
   type Op,
   type Response,
@@ -82,7 +83,13 @@ function portClient(port: MessagePort, onPush: (push: string, data: unknown) => 
     if (!p) return;
     pending.delete(m.id as number);
     if (m.ok) p.resolve((m as { result: unknown }).result);
-    else p.reject(new Error(String((m as { error?: unknown }).error ?? 'failed')));
+    else {
+      const err = new Error(String((m as { error?: unknown }).error ?? 'failed'));
+      // The code is input like the text: only a well-formed one is attached.
+      const code = validErrorCode((m as { code?: unknown }).code);
+      if (code !== undefined) (err as Error & { code?: string }).code = code;
+      p.reject(err);
+    }
   };
   return {
     call(op: Op, args: Record<string, unknown> = {}): Promise<unknown> {

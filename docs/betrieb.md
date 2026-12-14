@@ -1096,6 +1096,9 @@ benutzen.
 - **Kein direkter API-Zugriff:** `fetch('/api/…')` schlägt fehl (undurchsichtiger Ursprung, CSP ohne Netzwerk). Seiten
   benutzen `window.smarthome.pluginAction(pluginId, action, payload)` für die Aktionen des eigenen Plugins und
   `window.smarthome.navigate(pfad)` für Wechsel innerhalb von `/p/<plugin>/…`.
+- **Fehler tragen einen `code`:** schlägt ein Aufruf fehl, hat der abgelehnte `Error` neben `message` (bei Plugin-Aktionen
+  immer der allgemeine englische Text) die Eigenschaft `code`, z. B. `plugin_<eigener Code>`. Seiten übersetzen den Code
+  selbst. Fehlt der Code oder ist er ungültig (`^[a-z][a-z0-9_]{0,63}$`), gibt es keine Eigenschaft `code`.
 - **Externe Seiten über `window.smarthome.openExternal(url)`:** der Rahmen hat kein `allow-popups`, die Plattform öffnet
   die Seite stellvertretend (z. B. Anmeldung bei `accounts.spotify.com`). Erlaubt sind nur `https`-URLs ohne Zugangsdaten
   (`https://nutzer:passwort@…` wird abgelehnt), höchstens 2048 Zeichen, ohne Leer- oder Steuerzeichen. Der Aufruf muss
