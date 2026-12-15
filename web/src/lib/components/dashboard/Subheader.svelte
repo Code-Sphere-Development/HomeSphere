@@ -6,6 +6,7 @@
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
   import { aggregated } from '$lib/widgets/aggregate';
+  import { provideChipSiblings } from '$lib/widgets/chip-siblings';
   import type { BoundCapability } from '$lib/widgets/contract';
   import { boundCapabilities } from '$lib/widgets/host';
   import { getWidget, widgetRevision, zoneOf, type RegisteredWidget } from '$lib/widgets/registry';
@@ -41,6 +42,12 @@
     }
     return out;
   });
+
+  // Unnamed info_value chips per device: those of one device need their value named to be told apart.
+  provideChipSiblings(
+    (deviceId) =>
+      chips.filter((c) => c.widget.type === 'info_value' && !(typeof c.widget.config?.name === 'string' && c.widget.config.name.trim()) && c.bound[0]?.device.id === deviceId).length
+  );
 
   const ids = $derived([...new Set(chips.flatMap((c) => c.bound.map((b) => b.cap.id)))]);
   const watcher = createCapabilityWatcher();

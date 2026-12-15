@@ -157,3 +157,31 @@ test('the chip list has an accessible name, and leaving the page ends the live s
   unmount();
   expect(watched.ids).toEqual([]);
 });
+
+test('info_value chips of one device are told apart by the value ("Wohnzimmer · Luftfeuchte"); own names and single chips stay as they are', () => {
+  const room = { id: 'a1', name: 'Wohnzimmer', position: 0 };
+  const t = cap('t1', 'temperature', { value: 21.8 }, { device_id: 'sensor' });
+  const h = cap('h1', 'humidity', { value: 46 }, { device_id: 'sensor' });
+  const sensor: Device = { id: 'sensor', name: 'Klimasensor Wohnzimmer', area: room, manufacturer: '', model: '', category: '', is_group: false, capabilities: [t, h] };
+  const other = dev(cap('x', 'temperature', { value: 5 }), { name: 'Außenfühler' });
+  const named = render(Subheader, {
+    subheader: [
+      { id: 'i1', type: 'info_value', capability_id: 't1' },
+      { id: 'i2', type: 'info_value', capability_id: 'h1' },
+      { id: 'i3', type: 'info_value', capability_id: 'x' }
+    ],
+    devices: [sensor, other]
+  });
+  const labels = [...named.container.querySelectorAll('.label')].map((e) => e.textContent);
+  expect(labels).toEqual(['Wohnzimmer · Temperatur', 'Wohnzimmer · Luftfeuchte', 'Außenfühler']);
+  named.unmount();
+  // an own name wins; the other chip of the device is then no longer ambiguous
+  const own = render(Subheader, {
+    subheader: [
+      { id: 'i1', type: 'info_value', capability_id: 't1', config: { name: 'Raumtemperatur' } },
+      { id: 'i2', type: 'info_value', capability_id: 'h1' }
+    ],
+    devices: [sensor]
+  });
+  expect([...own.container.querySelectorAll('.label')].map((e) => e.textContent)).toEqual(['Raumtemperatur', 'Klimasensor Wohnzimmer']);
+});

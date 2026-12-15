@@ -86,6 +86,13 @@
     backdrop-filter: var(--dash-card-blur, none);
     box-shadow: var(--shadow-tile);
   }
+  /* Phone and narrow tablet: the chips share each line (no ragged rows); a chip never gets narrower than its icon and a little text. */
+  @media (max-width: 40rem) {
+    .chip {
+      flex: 1 1 auto;
+      min-width: min(100%, 8.5rem);
+    }
+  }
   .broken {
     padding: var(--space-2) var(--space-3);
     color: var(--color-text-muted);
