@@ -62,12 +62,20 @@ compose)
             echo unhealthy >$F/health
             # a core that cannot be stopped afterwards (test 7i)
             [ -e $F/arm_stopfail ] && touch $F/stopfail
+        elif grep -qx "$img" $F/slow 2>/dev/null; then
+            # unhealthy at first (a core that restarts), healthy after two inspects (test 10h)
+            echo unhealthy >$F/health
+            echo 2 >$F/slowleft
         else echo healthy >$F/health; fi ;;
     logs) echo "fake log" ;;
     esac ;;
 inspect)
     s="$(sed -n 's/.*"step":"\([a-z]*\)".*/\1/p' /opt/smarthome/update-status/status.json 2>/dev/null)"
     [ -z "$s" ] || echo "$s" >>$F/steps
+    if [ -f $F/slowleft ]; then
+        n="$(cat $F/slowleft)"
+        if [ "$n" -le 0 ]; then echo healthy >$F/health; rm -f $F/slowleft; else echo $((n - 1)) >$F/slowleft; fi
+    fi
     cat $F/health 2>/dev/null || echo missing ;;
 version) echo amd64 ;;
 pull)
@@ -989,6 +997,23 @@ expect "$(img)" "smarthome:$(printf '%s' "$B12" | cut -c1-12)" "--build-local: a
 homesphere rollback --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Rollback nach --build-local"; }
 expect "$(img)" "$before" "Rollback nach --build-local: wieder der Digest"
 expect "$(homesphere --help | grep -c build-local)" 0 "--build-local steht nicht im Hilfetext"
+
+# 10h. A slow start: the core is "unhealthy" for a while (Docker restarts it) and
+# becomes healthy within the time limit. The update succeeds, no rollback.
+echo b13 >/tmp/w-HomeSphere/rel
+commit HomeSphere "Langsamer Start"
+B13="$(git -C /tmp/w-HomeSphere rev-parse HEAD)"
+bad_ref "$B13" >$F/slow
+t0="$(date +%s)"
+homesphere update --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "langsamer Start: Update schlägt fehl"; }
+elapsed=$(($(date +%s) - t0))
+expect "$(st .state)" "done" "langsamer Start: Zustand done"
+expect "$(img)" "$(bad_ref "$B13")" "langsamer Start: neuer Stand läuft, kein Rollback"
+expect "$(cat $F/health)" healthy "langsamer Start: gesund"
+[ ! -e $F/slowleft ] && ok "langsamer Start: erst nach mehreren Abfragen gesund (${elapsed} s)" || bad "slowleft übrig"
+: >$F/slow
+homesphere rollback --yes >/tmp/out 2>&1 || { cat /tmp/out; bad "Rollback nach langsamem Start"; }
+
 rm "$UPD/channel-beta"
 # Pruned snapshots took their images with them: the digest reference and the tag it was pulled under.
 grep -q "^$REPO@sha256:" $F/removed && grep -q "^$REPO:" $F/removed && ok "verworfene Images per Digest und Tag entfernt" || { cat $F/removed; bad "Images nicht entfernt"; }

@@ -220,7 +220,8 @@ Ablauf von `update`:
 3. Stoppt den Kern und legt unter `/opt/smarthome/snapshots/<Zeitstempel>/` einen Snapshot an: `data/` (ohne die
    Sicherungen unter `data/core/backups`), `compose.yaml` (mit dem bisherigen Digest), `plugins-extra/`.
 4. Stellt `compose.yaml` auf den neuen Digest um, setzt die neuen Plugins ein und startet.
-5. Wartet, bis der Container `healthy` ist (`HOMESPHERE_HEALTH_TIMEOUT`, Standard 300 s). Wird er es nicht, spielt es
+5. Wartet, bis der Container `healthy` ist (`HOMESPHERE_HEALTH_TIMEOUT`, Standard 300 s). `unhealthy` oder ein Neustart durch Docker
+   (`restart: unless-stopped`) beendet das Warten nicht vorzeitig; nur das Zeitlimit (oder ein toter Container) tut es. Wird er nicht gesund, spielt es
    den Snapshot zurück, startet den alten Stand und endet mit Exit-Code 1. Das fehlgeschlagene Image wird entfernt (nie das laufende oder eines, das ein behaltener Snapshot braucht).
 
 Behalten werden die letzten drei Snapshots samt ihren Images (`HOMESPHERE_KEEP`; ältere Images werden samt Tag entfernt).

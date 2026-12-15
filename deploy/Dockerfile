@@ -176,6 +176,6 @@ ENV SMARTHOME_LISTEN=:8080
 EXPOSE 8080
 # bash's /dev/tcp instead of curl/wget: no extra package. An address
 # without host (or 0.0.0.0) is probed on 127.0.0.1.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --start-interval=2s --retries=3 \
     CMD ["bash", "-c", "l=\"${SMARTHOME_LISTEN:-:8080}\"; h=\"${l%:*}\"; case \"$h\" in ''|0.0.0.0) h=127.0.0.1 ;; esac; exec 3<>\"/dev/tcp/$h/${l##*:}\" && printf 'GET /api/v1/ping HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"ok\":true' <&3"]
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

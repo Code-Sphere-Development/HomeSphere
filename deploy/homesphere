@@ -678,13 +678,19 @@ yaml_field() {
 
 health() { docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$CONTAINER" 2>/dev/null || say "fehlt"; }
 
+# wait_healthy waits until the core is healthy, at most HEALTH_TIMEOUT seconds.
+# Only "dead" ends the wait early. "unhealthy" and "exited" are not final: a
+# core that exits (for example on a busy database at a cold start) is started
+# again by Docker's restart policy (unless-stopped), and a container with a
+# health check keeps its last status (often "unhealthy") while Docker
+# restarts it. The time limit decides.
 wait_healthy() {
     waited=0
     while [ "$waited" -lt "$HEALTH_TIMEOUT" ]; do
         status="$(health)"
         case "$status" in
         healthy) return 0 ;;
-        unhealthy | exited | dead) break ;;
+        dead) break ;;
         esac
         sleep 2
         waited=$((waited + 2))
