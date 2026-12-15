@@ -1,5 +1,6 @@
 <script lang="ts">
   import { consumption, type StatPeriod } from '$lib/statistics';
+  import { axisRoom } from './chartAxis';
 
   /**
    * The statistics of one capability as a small chart: for a numeric value
@@ -30,9 +31,6 @@
   let boxH = $state(0);
   const W = $derived(fill && boxW > 0 ? Math.max(120, boxW) : 600);
   const H = $derived(fill && boxH > 0 ? Math.max(64, boxH) : 180);
-  const pad = $derived({ l: fill && W < 260 ? 38 : 44, r: 8, t: 8, b: fill && H < 90 ? 8 : 22 });
-  const iw = $derived(W - pad.l - pad.r);
-  const ih = $derived(H - pad.t - pad.b);
 
   // The bar value of a period (on-time, or the use of a counter).
   const barOf = (r: StatPeriod) => (kind === 'meter' ? (consumption(r) ?? 0) : (r.on_seconds ?? 0));
@@ -45,12 +43,16 @@
     // Values that never go below zero keep zero as the bottom.
     return [lo >= 0 ? Math.max(0, lo - span * 0.1) : lo - span * 0.1, hi + span * 0.1];
   });
+  const ticks = $derived([0, 0.5, 1].map((f) => domain[0] + (domain[1] - domain[0]) * f));
+  // The room left of the plot follows the widest axis label ("1.234 kWh" needs more than "4 kWh").
+  const pad = $derived({ l: axisRoom(ticks.map(axis), fill && W < 260 ? 38 : 44), r: 8, t: 8, b: fill && H < 90 ? 8 : 22 });
+  const iw = $derived(W - pad.l - pad.r);
+  const ih = $derived(H - pad.t - pad.b);
   const y = (v: number) => pad.t + ih - ((v - domain[0]) / (domain[1] - domain[0])) * ih;
   // Without room for labels below the plot (very flat chart) they are left out.
   const showX = $derived(!fill || H >= 90);
   const step = $derived(iw / Math.max(1, pts.length));
   const x = (i: number) => pad.l + step * (i + 0.5);
-  const ticks = $derived([0, 0.5, 1].map((f) => domain[0] + (domain[1] - domain[0]) * f));
 
   const band = $derived.by(() => {
     if (kind !== 'numeric' || pts.length < 2) return '';
