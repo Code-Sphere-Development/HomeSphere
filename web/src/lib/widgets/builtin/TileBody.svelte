@@ -407,9 +407,10 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
-    /* Breaks between words only; a word longer than the line breaks anywhere, but is never hyphenated ("Kli-ma-…"). */
-    overflow-wrap: break-word;
-    hyphens: manual;
+    /* Breaks between words; a single word that does not fit the line is hyphenated properly (the document language decides the
+       syllables: "Bewegungs-melder"), and only as a last resort cut anywhere. */
+    hyphens: auto;
+    overflow-wrap: anywhere;
   }
   .flag {
     flex: none;
@@ -628,7 +629,7 @@
   /* A tile of about two cells on a phone: a little less padding and a smaller symbol, so a name like "Klimasensor" fits on its line. */
   @container (max-width: 12rem) and (max-height: 7.99rem) {
     .inner {
-      padding-inline: var(--space-2);
+      padding: var(--space-1) var(--space-2);
       gap: var(--space-2);
     }
     .sym {
@@ -638,8 +639,14 @@
     .head {
       padding-right: 1.2rem;
     }
+    /* A name of two lines over a state of two lines ("Bewegungsmelder Flur" / "Bewegung erkannt") must still fit the one-row tile. */
     .name {
       font-size: 0.8125rem;
+      line-height: 1.2;
+    }
+    [data-scale='m'] .state {
+      font-size: var(--font-size-s);
+      line-height: 1.2;
     }
   }
   /* The "…" sits closer to the corner on such a tile (its hit area stays), so the name can use the room next to it. */
