@@ -106,7 +106,7 @@
   const size = $derived({ w: widget.w, h: widget.h });
   const bare = $derived(widget.type === 'spacer');
   // Pill style of the tile family: the frame itself is rounded into a pill (a vertical pill into a soft card).
-  const pill = $derived(config.style === 'pill' && ['tile', 'light', 'climate'].includes(widget.type));
+  const pill = $derived(config.style === 'pill' && ['tile', 'light', 'climate', 'group'].includes(widget.type));
   const pillVertical = $derived(pill && config.layout === 'vertical');
   const messages = $derived([...flows.values()].filter(({ flow }) => flow.error || flow.notice));
 </script>
