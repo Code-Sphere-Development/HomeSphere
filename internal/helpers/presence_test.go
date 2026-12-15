@@ -589,6 +589,9 @@ func TestPresencePeriodicResync(t *testing.T) {
 	f := newFixture(t)
 	src := f.source(t, "s1", devices.CapBinarySensor)
 	f.set(t, "s1", devices.AvailAvailable, `{"on":true}`)
+	// A fresh service: the state event of set must not reach the listener
+	// after quiet below (it would recompute before the tick).
+	f.restart(t)
 	p := f.person(t, "Anna", intp(0), src)
 	anyone := f.capExt(t, extAnyone)
 	f.quiet(t, src, `{"on":false}`)
