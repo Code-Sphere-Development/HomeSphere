@@ -160,7 +160,7 @@
     background: var(--dash-card, var(--color-surface-raised));
     -webkit-backdrop-filter: var(--dash-card-blur, none);
     backdrop-filter: var(--dash-card-blur, none);
-    box-shadow: var(--shadow-1);
+    box-shadow: var(--shadow-tile);
     overflow: hidden;
     /* The tile's own size is the container of the widget inside: widgets adapt with @container tile (...)
        (the grid row gives the frame a definite size, so size containment is safe). */

@@ -84,7 +84,7 @@
     background: var(--dash-card, var(--color-surface-raised));
     -webkit-backdrop-filter: var(--dash-card-blur, none);
     backdrop-filter: var(--dash-card-blur, none);
-    box-shadow: var(--shadow-1);
+    box-shadow: var(--shadow-tile);
   }
   .broken {
     padding: var(--space-2) var(--space-3);
