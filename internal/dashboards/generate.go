@@ -99,15 +99,18 @@ type generated struct {
 }
 
 var (
-	genGroup = generated{"group", same(2, 1)}
-	genTile  = generated{"tile", same(2, 1)}
-	genLight = generated{"light", tileSize{Size{2, 1}, Size{2, 1}, Size{3, 1}}}
+	// Tiles with a name and a state line: two cells where the screen is narrow, three on the
+	// desktop (12 columns: two cells are only about a sixth of the width and cut names and states).
+	wideOnDesktop = tileSize{Size{2, 1}, Size{2, 1}, Size{3, 1}}
+	genGroup      = generated{"group", wideOnDesktop}
+	genTile       = generated{"tile", wideOnDesktop}
+	genLight      = generated{"light", tileSize{Size{2, 1}, Size{2, 1}, Size{3, 1}}}
 	// Heating in the Raumklima dashboard: one row high (symbol, name and state,
 	// − target +) where there is room, two rows on the phone where the stepper
 	// moves below the name.
 	genClimat = generated{"climate", tileSize{Size{4, 2}, Size{8, 1}, Size{5, 1}}}
 	genValue  = generated{"value", tileSize{Size{1, 1}, Size{2, 1}, Size{2, 1}}}
-	genLock   = generated{"lock", same(2, 1)}
+	genLock   = generated{"lock", wideOnDesktop}
 	genCamera = generated{"camera", tileSize{Size{4, 2}, Size{4, 3}, Size{6, 3}}}
 	genMedia  = generated{"media", same(4, 2)}
 )
