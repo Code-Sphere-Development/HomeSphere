@@ -2,7 +2,7 @@ import { minCells } from './minwidth';
 import { columns, sectionCols, type SectionV2 } from './types';
 
 /** The minimum width of a tile with a face (symbol, name, state), in rem. Grid.svelte and the choice below share it. */
-export const MIN_TILE_REM = 9.5;
+export const MIN_TILE_REM = 10;
 
 /** The tiles with a face (symbol, name, state): they must not get narrower than MIN_TILE_REM, whatever size the layout saved. */
 export const TILE_TYPES: ReadonlySet<string> = new Set(['tile', 'light', 'lock', 'cover', 'group', 'climate', 'value']);
