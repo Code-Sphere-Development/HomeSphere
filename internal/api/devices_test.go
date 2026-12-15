@@ -368,3 +368,34 @@ func TestDeviceViewCommands(t *testing.T) {
 		}
 	}
 }
+
+// The "sources" attribute (the phones behind a person) lists only what the
+// viewer may see: a hidden source does not exist for them, not even as an ID.
+func TestSourcesAttributeHidesInvisibleCapabilities(t *testing.T) {
+	e := newEnv(t)
+	b, uid := e.signedIn("anna", false)
+	seenDev, seenCaps := e.simDevice("phone-a", capOf("phone-a.loc", "loc", devices.CapSensor))
+	_, hiddenCaps := e.simDevice("phone-b", capOf("phone-b.loc", "loc", devices.CapSensor))
+	seen, hidden := seenCaps["phone-a.loc"], hiddenCaps["phone-b.loc"]
+	person := capOf("person.p", "p", devices.CapBinarySensor)
+	person.Attributes = map[string]any{"sources": []string{seen, hidden, "gone"}, "other": 1}
+	dev, _ := e.simDevice("person", person)
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: dev, Level: policy.LevelView})
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: seenDev, Level: policy.LevelView})
+
+	r := b.do("GET", "/api/v1/devices/"+dev, nil)
+	if r.status != 200 {
+		t.Fatalf("/devices/{id}: %d %s", r.status, r.raw)
+	}
+	attrs := r.body["capabilities"].([]any)[0].(map[string]any)["attributes"].(map[string]any)
+	got := []string{}
+	for _, v := range attrs["sources"].([]any) {
+		got = append(got, v.(string))
+	}
+	if !slices.Equal(got, []string{seen}) || attrs["other"] != float64(1) {
+		t.Fatalf("attributes %v, want sources [%s] and other kept", attrs, seen)
+	}
+	if strings.Contains(string(r.raw), hidden) {
+		t.Fatalf("hidden source leaked: %s", r.raw)
+	}
+}

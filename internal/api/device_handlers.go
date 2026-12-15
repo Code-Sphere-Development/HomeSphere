@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"mime"
@@ -145,6 +147,11 @@ func (s *server) viewDevices(r *http.Request, list []devices.DeviceView) ([]devi
 		v := viewDevice(d)
 		for i := range v.Capabilities {
 			c := &v.Capabilities[i]
+			attrs, err := s.visibleSources(ctx, c.Attributes)
+			if err != nil {
+				return nil, err
+			}
+			c.Attributes = attrs
 			if !d.IsGroup {
 				c.Commands = commandNames(devices.CommandsFor(devices.CapType(c.Type), c.Attributes))
 				continue
@@ -159,6 +166,48 @@ func (s *server) viewDevices(r *http.Request, list []devices.DeviceView) ([]devi
 			c.Commands = commandNames(specs)
 		}
 		out = append(out, v)
+	}
+	return out, nil
+}
+
+// visibleSources filters the attribute "sources" (capability IDs, e.g. the
+// phones behind a person) down to what the request's actor may see: like
+// the members of a group, a source the actor cannot see does not exist for
+// them, not even as an ID. Attributes without "sources" pass unchanged.
+func (s *server) visibleSources(ctx context.Context, attrs json.RawMessage) (json.RawMessage, error) {
+	if !bytes.Contains(attrs, []byte(`"sources"`)) {
+		return attrs, nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(attrs, &m); err != nil {
+		return attrs, nil // not an object: nothing to filter
+	}
+	var ids []string
+	if err := json.Unmarshal(m["sources"], &ids); err != nil {
+		delete(m, "sources") // not a list of IDs: do not pass it on
+	} else {
+		seen := make([]string, 0, len(ids))
+		for _, id := range ids {
+			lv, err := s.deps.Devices.CapabilityLevel(ctx, ActorFrom(ctx), id)
+			if errors.Is(err, devices.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if lv != policy.LevelNone {
+				seen = append(seen, id)
+			}
+		}
+		raw, err := json.Marshal(seen)
+		if err != nil {
+			return nil, err
+		}
+		m["sources"] = raw
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
