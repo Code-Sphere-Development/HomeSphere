@@ -5,7 +5,7 @@ import type { SectionV2, WidgetV2 } from './types';
 const w = (type: string, width: number): WidgetV2 => ({ id: `${type}${width}`, type, x: 0, y: 0, w: width, h: 1 });
 const section = (widgets: WidgetV2[], sw?: number): SectionV2 => ({ id: 's', title: '', area_id: '', collapsible: false, ...(sw ? { w: sw } : {}), widgets });
 
-// 12 columns, gap 8: a 2-cell tile is 2 * cell + 8 wide; the minimum is 10 rem = 160 px.
+// 12 columns, gap 8: a 2-cell tile is 2 * cell + 8 wide; the minimum is 9.5 rem = 152 px.
 test('a content area too narrow for 2-cell tiles needs more cells, a wide one needs none', () => {
   expect(desktopMinCells(735, 8, 16)).toBe(3); // 1024 px wide with the sidebar open
   expect(desktopMinCells(1152, 8, 16)).toBe(0); // 1440 px
@@ -13,9 +13,10 @@ test('a content area too narrow for 2-cell tiles needs more cells, a wide one ne
   expect(desktopMinCells(0, 8, 16)).toBe(0); // not measured yet
 });
 
-test('the threshold is where a 2-cell tile reaches 10 rem', () => {
-  expect(desktopMinCells(76 * 12 + 88, 8, 16)).toBe(0); // cell 76: 160 px
-  expect(desktopMinCells(75 * 12 + 88, 8, 16)).toBe(3); // cell 75: 158 px
+test('the threshold is where a 2-cell tile reaches 9.5 rem', () => {
+  expect(desktopMinCells(72 * 12 + 88, 8, 16)).toBe(0); // cell 72: 152 px
+  expect(desktopMinCells(71 * 12 + 88, 8, 16)).toBe(3); // cell 71: 150 px
+  expect(desktopMinCells(991, 8, 16)).toBe(0); // 1280 px wide with the sidebar open: the desktop layout stays
 });
 
 test('only layouts with narrow tiles of the tile family need the rebuild', () => {
