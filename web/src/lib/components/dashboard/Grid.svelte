@@ -4,7 +4,7 @@
   import { currentState, type Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
-  import { columns, compact, fitRowHeight, measureChrome, minCells, place, reflow, sectionCols, sectionRows, tabLayout, widenNarrow, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
+  import { columns, compact, derive, fitRowHeight, measureChrome, minCells, place, sectionCols, sectionRows, tabLayout, widenNarrow, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
   import { isVisible, visibleIfOf } from '$lib/visibility';
   import { states } from '$lib/ws';
@@ -111,10 +111,11 @@
         widgets: s.widgets.filter((w) => resolved.has(w.id)).map((w) => (from === cols ? { ...w, w: Math.min(w.w, sectionCols(s, cols)) } : w))
       }))
     );
-    l = from !== cols ? reflow(l, from, cols, (type) => getWidget(type)?.spec.sizes) : place(l, cols);
+    l = from !== cols ? derive(l, from, cols, (type) => getWidget(type)?.spec.sizes) : place(l, cols);
     if (!editing) {
       l = widenNarrow(l, cols, minTileCells, TILE_TYPES);
-      if (fillGaps) l = compact(l, cols);
+      // A derived layout is already flowed in reading order; compacting it would pull tiles across the column groups again.
+      if (fillGaps && from === cols) l = compact(l, cols);
       // Conditional widgets that are hidden now leave their cells empty: they are only dropped after compacting.
       l = { ...l, sections: l.sections.map((s) => ({ ...s, widgets: s.widgets.filter(conditionOk) })).filter((s) => s.widgets.length > 0) };
     }

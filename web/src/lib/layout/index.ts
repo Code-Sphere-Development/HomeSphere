@@ -5,3 +5,4 @@ export { reflow, compact, move, resize, moveToSectionAt, setSectionWidth, MIN_SE
 export { findOverlaps } from './overlap';
 export { fitRowHeight, measureChrome, type PageChrome } from './fit';
 export { minCells, widenNarrow } from './minwidth';
+export { derive, columnOrder, MAX_DERIVED_H } from './derive';

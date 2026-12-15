@@ -9,7 +9,7 @@ const reading = (a: WidgetV2, b: WidgetV2) => a.y! - b.y! || a.x! - b.x!;
 export const MIN_SECTION_COLS = 4;
 
 /** A section's width on another grid: scaled, full width when that leaves fewer than MIN_SECTION_COLS columns. */
-function scaledSectionW(s: SectionV2, fromCols: number, toCols: number): number {
+export function scaledSectionW(s: SectionV2, fromCols: number, toCols: number): number {
   const from = sectionCols(s, fromCols);
   if (from >= fromCols) return 0;
   const w = Math.round((from * toCols) / fromCols);
@@ -77,7 +77,7 @@ function reflowWidth(w: WidgetV2, ratio: number, cols: number, lim: SizeLimits |
  * Places the widgets one after the other: each starts at or after the cell of
  * its predecessor (no back-filling into earlier gaps), so reading order holds.
  */
-function flowSection(s: SectionV2, cols: number): SectionV2 {
+export function flowSection(s: SectionV2, cols: number): SectionV2 {
   const occ = new Set<number>();
   const free = (x: number, y: number, w: number, h: number) => {
     for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) if (occ.has((y + dy) * cols + x + dx)) return false;

@@ -3,7 +3,7 @@ import { deleteLayout, loadDashboard, putLayout, putTabs, type Layout, type Tab 
 import { errorMessage } from '$lib/errors';
 import type { FormFactor } from '$lib/formfactor';
 import { t } from '$lib/i18n';
-import { columns, place, reflow, tabLayout, type LayoutV2, type LayoutV3, type SubWidgetV3, type TabV3 } from '$lib/layout';
+import { columns, derive, place, tabLayout, type LayoutV2, type LayoutV3, type SubWidgetV3, type TabV3 } from '$lib/layout';
 import { MAX_TABS, tabIdFor } from './ops';
 import { getWidget } from '$lib/widgets/registry';
 import { createHistory, type History } from './undo';
@@ -72,13 +72,13 @@ function contentKey(l: LayoutV3): string {
   return json(canonical({ fit: l.fit, tabs }));
 }
 
-/** Every tab of l placed on the grid of `cols` (reflowed from `from` columns when inherited). */
+/** Every tab of l placed on the grid of `cols` (derived from `from` columns when inherited). */
 function placeTabs(l: LayoutV3, cols: number, from: number | null): LayoutV3 {
   return {
     ...l,
     tabs: l.tabs.map((tab) => {
       const v2 = tabLayout(l.fit, tab.sections);
-      return { ...tab, sections: (from !== null ? reflow(v2, from, cols, (type) => getWidget(type)?.spec.sizes) : place(v2, cols)).sections };
+      return { ...tab, sections: (from !== null ? derive(v2, from, cols, (type) => getWidget(type)?.spec.sizes) : place(v2, cols)).sections };
     })
   };
 }

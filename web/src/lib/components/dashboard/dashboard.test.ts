@@ -86,8 +86,8 @@ test('Grid: an inherited desktop layout is reflowed onto the phone grid', () => 
   const caps = ['a', 'b', 'c'].map((id) => cap(id));
   const { container } = render(Grid, {
     tab: layoutOf([
-      { id: 'w1', type: 'tile', x: 0, y: 0, w: 6, h: 1, capability_id: 'a' },
-      { id: 'w2', type: 'tile', x: 6, y: 0, w: 6, h: 1, capability_id: 'b' },
+      { id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' },
+      { id: 'w2', type: 'tile', x: 2, y: 0, w: 2, h: 1, capability_id: 'b' },
       { id: 'w3', type: 'tile', x: 0, y: 1, w: 12, h: 1, capability_id: 'c' }
     ]),
     formFactor: 'phone',

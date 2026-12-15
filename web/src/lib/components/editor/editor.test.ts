@@ -133,8 +133,8 @@ test('drafts: an own layout created from the inherited one is the reflowed copy 
   serveDashboard({
     phone: {
       layout: layoutOf([
-        { id: 'w1', type: 'tile', x: 0, y: 0, w: 6, h: 1, capability_id: 'a' },
-        { id: 'w2', type: 'tile', x: 6, y: 0, w: 6, h: 1, capability_id: 'b' }
+        { id: 'w1', type: 'tile', x: 0, y: 0, w: 2, h: 1, capability_id: 'a' },
+        { id: 'w2', type: 'tile', x: 2, y: 0, w: 2, h: 1, capability_id: 'b' }
       ]),
       revision: 0,
       inherited_from: 'desktop'
@@ -513,13 +513,13 @@ test('edit mode: foreign widgets still loading are not broken and are saved unch
 test('edit mode: an inherited layout is read-only until an own layout is created', async () => {
   const a = cap('a');
   serveDashboard({
-    phone: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 6, y: 0, w: 6, h: 1, capability_id: 'a' }]), revision: 0, inherited_from: 'desktop' }
+    phone: { layout: layoutOf([{ id: 'w1', type: 'tile', x: 6, y: 0, w: 2, h: 1, capability_id: 'a' }]), revision: 0, inherited_from: 'desktop' }
   });
   const { container } = renderEditor([dev(a, 'Lampe')]);
   await screen.findByText('Erbt von Desktop');
   const tile = container.querySelector<HTMLElement>('[data-edit-tile="w1"]')!;
   expect(tile.tabIndex).toBe(-1);
-  expect(gridArea(tile)).toBe('1 / 1 / span 1 / span 2'); // reflowed 12 → 4
+  expect(gridArea(tile)).toBe('1 / 1 / span 1 / span 2'); // derived 12 → 4
   await fireEvent.click(screen.getByRole('button', { name: 'Eigenes Layout anlegen' }));
   await waitFor(() => expect(container.querySelector<HTMLElement>('[data-edit-tile="w1"]')!.tabIndex).toBe(0));
   expect(screen.getByRole('button', { name: 'Eigenes Layout entfernen' })).toBeTruthy();
