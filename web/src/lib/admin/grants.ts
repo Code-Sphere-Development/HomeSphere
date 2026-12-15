@@ -1,6 +1,7 @@
 import { t, formatDate } from '$lib/i18n';
 import { areaWithFloor, type Floor } from '$lib/floors';
 import type { AdminArea, AdminDevice, Grant } from './types';
+import { displayName } from '$lib/text';
 
 /** What naming the target of a grant needs. */
 export interface GrantContext {
@@ -19,11 +20,11 @@ export function grantTargetName(g: Grant, c: GrantContext): string {
       return a ? areaWithFloor(a, c.floors) : g.target_id;
     }
     case 'device':
-      return c.devices.find((d) => d.id === g.target_id)?.name ?? g.target_id;
+      return displayName(c.devices.find((d) => d.id === g.target_id)?.name) || g.target_id;
     default:
       for (const d of c.devices) {
         const cap = d.capabilities.find((x) => x.id === g.target_id);
-        if (cap) return `${d.name} / ${cap.name}`;
+        if (cap) return `${displayName(d.name)} / ${cap.name}`;
       }
       return g.target_id;
   }

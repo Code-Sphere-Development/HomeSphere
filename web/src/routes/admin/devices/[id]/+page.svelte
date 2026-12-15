@@ -27,6 +27,7 @@
   import { groupCapabilities, PART_TYPES } from '$lib/admin/capGroups';
   import { orderByKind } from '$lib/admin/capOrder';
   import ReducedAccessView from '$lib/components/admin/ReducedAccess.svelte';
+  import { displayName } from '$lib/text';
 
   const id = $derived(page.params.id ?? '');
   let devices = $state<AdminDevice[]>([]);
@@ -188,7 +189,7 @@
     e.preventDefault();
     if (!form || !device) return;
     // Disabling takes the device out of dashboards, lists, commands and automations: ask first.
-    if (form.disabled && !device.disabled) confirm.ask(t('admin.devices.confirm_disable', { name: device.name }), store, t('admin.devices.disable'));
+    if (form.disabled && !device.disabled) confirm.ask(t('admin.devices.confirm_disable', { name: displayName(device.name) }), store, t('admin.devices.disable'));
     else await store();
   }
 
@@ -236,7 +237,7 @@
   }
 </script>
 
-<svelte:head><title>{device?.name ?? t('admin.devices.title')}</title></svelte:head>
+<svelte:head><title>{device ? displayName(device.name) : t('admin.devices.title')}</title></svelte:head>
 
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if !loaded}
@@ -245,7 +246,7 @@
   <p class="meta">{t('common.not_found')}</p>
 {:else}
   <div class="page-head">
-    <h1 class="page-title">{device.name}{#if device.disabled} <Badge text={t('admin.devices.disabled_badge')} />{/if}</h1>
+    <h1 class="page-title">{displayName(device.name)}{#if device.disabled} <Badge text={t('admin.devices.disabled_badge')} />{/if}</h1>
     <div class="actions">
       {#if zigbeeIeee}
         <a href={`/p/zigbee/device?ieee=${encodeURIComponent(zigbeeIeee)}`}>{t('admin.devices.manage_in_zigbee')}</a>
@@ -389,7 +390,7 @@
           type="button"
           class="danger delete"
           disabled={act.busy}
-          onclick={() => confirm.ask(t('admin.devices.confirm_delete', { name: device?.name ?? '' }), remove, t('admin.delete'))}>{t('admin.devices.delete_device')}</button>
+          onclick={() => confirm.ask(t('admin.devices.confirm_delete', { name: displayName(device?.name) }), remove, t('admin.delete'))}>{t('admin.devices.delete_device')}</button>
         <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
         <button type="submit" disabled={act.busy}>{t('common.save')}</button>
       </div>
@@ -403,14 +404,14 @@
             <span>{t('admin.devices.merge_from')}</span>
             <select bind:value={mergeFrom}>
               <option value="" disabled></option>
-              {#each others as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+              {#each others as d (d.id)}<option value={d.id}>{displayName(d.name)}</option>{/each}
             </select>
           </label>
           <button
             type="button"
             class="secondary"
             disabled={!mergeFrom || act.busy}
-            onclick={() => confirm.ask(t('admin.devices.confirm_merge', { from: devices.find((d) => d.id === mergeFrom)?.name ?? '', into: device?.name ?? '' }), merge, t('admin.devices.merge'))}
+            onclick={() => confirm.ask(t('admin.devices.confirm_merge', { from: displayName(devices.find((d) => d.id === mergeFrom)?.name), into: displayName(device?.name) }), merge, t('admin.devices.merge'))}
           >
             {t('admin.devices.merge')}
           </button>

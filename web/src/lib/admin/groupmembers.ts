@@ -1,4 +1,5 @@
 import type { AdminDevice, Group } from './types';
+import { displayName } from '$lib/text';
 
 /** A capability a group may contain, under its device. */
 export interface MemberOption {
@@ -49,7 +50,7 @@ export function groupMemberChoices(devices: AdminDevice[], groups: Group[], edit
     if (caps.length === 0) continue;
     out.push({
       id: d.id,
-      name: d.name,
+      name: displayName(d.name),
       // A room that does not exist (anymore) counts as no room.
       area_id: d.area_id && areaName(d.area_id) ? d.area_id : null,
       area_name: d.area_id ? areaName(d.area_id) : '',

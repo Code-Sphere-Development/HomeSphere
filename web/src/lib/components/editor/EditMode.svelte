@@ -55,6 +55,7 @@
   import Palette from './Palette.svelte';
   import Toolbar from './Toolbar.svelte';
   import { paletteEntries, type PaletteEntry } from './palette';
+  import { displayName } from '$lib/text';
 
   /**
    * Edit mode of a dashboard (admins only), shown in place of the grid.
@@ -157,7 +158,7 @@
     let target = '';
     if (w.capability_id) {
       const b = bound.find((x) => x.cap.id === w.capability_id);
-      target = b ? (b.cap.name ? `${b.device.name}: ${b.cap.name}` : b.device.name) : '';
+      target = b ? (b.cap.name ? `${displayName(b.device.name)}: ${b.cap.name}` : displayName(b.device.name)) : '';
     } else if (w.device_id) {
       target = devices.find((d) => d.id === w.device_id)?.name ?? '';
     } else if (w.area_id) {
@@ -482,7 +483,7 @@
     const parts: string[] = [];
     if (c.capability_id) {
       const b = boundCapabilities(c as WidgetV2, devices).find((x) => x.cap.id === c.capability_id);
-      if (b) parts.push(b.cap.name ? `${b.device.name}: ${b.cap.name}` : b.device.name);
+      if (b) parts.push(b.cap.name ? `${displayName(b.device.name)}: ${b.cap.name}` : displayName(b.device.name));
     }
     const dt = (c.config as { display_type?: unknown } | undefined)?.display_type;
     if (typeof dt === 'string') {
@@ -574,7 +575,7 @@
   function chipTarget(c: SubWidgetV3): string {
     if (!c.capability_id) return '';
     const b = boundCapabilities(c as WidgetV2, devices).find((x) => x.cap.id === c.capability_id);
-    return b ? (b.cap.name ? `${b.device.name}: ${b.cap.name}` : b.device.name) : '';
+    return b ? (b.cap.name ? `${displayName(b.device.name)}: ${b.cap.name}` : displayName(b.device.name)) : '';
   }
 
   function moveTabBy(id: string, delta: number) {

@@ -11,6 +11,7 @@
   import ProblemList from '$lib/components/ProblemList.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import DevicesByRoom from '$lib/components/admin/DevicesByRoom.svelte';
+  import { displayName } from '$lib/text';
 
   interface PluginHealth {
     id: string;
@@ -62,7 +63,7 @@
   onMount(load);
 
   const percent = (r: number) => formatNumber(r, { style: 'percent', maximumFractionDigits: 1 });
-  const deviceName = (id?: string) => devices.find((d) => d.id === id)?.name ?? '';
+  const deviceName = (id?: string) => displayName(devices.find((d) => d.id === id)?.name);
   const pluginName = (id: string) => localized(report?.plugins?.find((p) => p.id === id)?.name, $locale) || id;
 
   const capName = (id?: string) => devices.flatMap((d) => d.capabilities).find((c) => c.id === id)?.name || id || '';

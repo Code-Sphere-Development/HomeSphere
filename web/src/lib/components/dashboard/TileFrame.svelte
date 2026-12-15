@@ -14,6 +14,7 @@
   import { CommandFlow } from '../controls/command-flow.svelte';
   import CommandDialogs from '../controls/CommandDialogs.svelte';
   import Icon from '../Icon.svelte';
+  import { displayName } from '$lib/text';
 
   /**
    * One placed widget: its grid cell (CSS grid-area from x/y/w/h), the tile
@@ -68,7 +69,7 @@
       () => live.get(id),
       () => blocked(id)
     );
-    flows.set(id, { flow, name: byId.get(id)!.cap.name || byId.get(id)!.device.name });
+    flows.set(id, { flow, name: byId.get(id)!.cap.name || displayName(byId.get(id)!.device.name) });
     return flow;
   }
 

@@ -515,3 +515,19 @@ test('the meta line shows the translated device type', async () => {
   await screen.findByRole('group', { name: 'Batterie' });
   expect(screen.getByText('Lampe / Licht', { selector: 'b' })).toBeTruthy();
 });
+
+test('a name wrapped in Markdown marks is shown cleaned, but the edit field holds the stored value', async () => {
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    const res = await base(url, init);
+    if (url !== '/api/v1/admin/devices') return res;
+    const data = await res.json();
+    data.devices[0].name = '**ZX-2820**';
+    return json(data);
+  });
+  render(Page);
+  expect(await screen.findByRole('heading', { level: 1, name: 'ZX-2820' })).toBeTruthy();
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+  const edit = within(await screen.findByRole('dialog'));
+  expect((edit.getByLabelText('Anzeigename') as HTMLInputElement).value).toBe('**ZX-2820**');
+});

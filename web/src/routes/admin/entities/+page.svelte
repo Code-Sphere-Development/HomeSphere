@@ -14,6 +14,7 @@
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import FilterBar from '$lib/components/admin/FilterBar.svelte';
   import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
+  import { displayName } from '$lib/text';
 
   /**
    * Verwaltung › Geräte & Dienste › Entitäten: every capability of every
@@ -83,7 +84,7 @@
       if (part && r.part !== part) return false;
       if (displayType && r.cap.display_type !== displayType) return false;
       const q = query.trim().toLocaleLowerCase($locale);
-      return !q || [r.cap.name, r.device.name, roomOf(r.device)].some((s) => s.toLocaleLowerCase($locale).includes(q));
+      return !q || [r.cap.name, displayName(r.device.name), roomOf(r.device)].some((s) => s.toLocaleLowerCase($locale).includes(q));
     })
   );
 
@@ -102,14 +103,14 @@
   const resetFilters = () => ((part = ''), (displayType = ''), (showDisabled = false));
 
   const columns = [
-    { key: 'name', label: t('admin.entities.name'), sortable: true, value: (r: Row) => r.cap.name, sortValue: (r: Row) => [r.cap.name.toLocaleLowerCase(), r.device.name.toLocaleLowerCase()] },
-    { key: 'device', label: t('admin.entities.device'), sortable: true, value: (r: Row) => r.device.name },
+    { key: 'name', label: t('admin.entities.name'), sortable: true, value: (r: Row) => r.cap.name, sortValue: (r: Row) => [r.cap.name.toLocaleLowerCase(), displayName(r.device.name).toLocaleLowerCase()] },
+    { key: 'device', label: t('admin.entities.device'), sortable: true, value: (r: Row) => displayName(r.device.name) },
     {
       key: 'area',
       label: t('admin.devices.area'),
       sortable: true,
       value: (r: Row) => roomOf(r.device),
-      sortValue: (r: Row) => [Math.min(rankArea(r.device.area_id), Number.MAX_SAFE_INTEGER), r.device.name.toLocaleLowerCase()]
+      sortValue: (r: Row) => [Math.min(rankArea(r.device.area_id), Number.MAX_SAFE_INTEGER), displayName(r.device.name).toLocaleLowerCase()]
     },
     { key: 'part', label: t('admin.entities.part'), sortable: true, value: (r: Row) => t(`admin.devices.${r.part}`) },
     { key: 'type', label: t('admin.devices.type'), sortable: true, value: (r: Row) => typeLabel(r.cap.display_type) },

@@ -11,6 +11,7 @@
   import { listDevices, listUsers, type AdminDevice, type AdminUser } from '$lib/admin/types';
   import NumberHelpers from './NumberHelpers.svelte';
   import TimerHelpers from './TimerHelpers.svelte';
+  import { displayName } from '$lib/text';
 
   interface Mode {
     id: string;
@@ -86,7 +87,7 @@
   const deviceText = (id: string) => {
     for (const d of devices) {
       const c = d.capabilities.find((x) => x.id === id);
-      if (c) return `${d.name} / ${c.name}`;
+      if (c) return `${displayName(d.name)} / ${c.name}`;
     }
     return id;
   };

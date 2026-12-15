@@ -8,6 +8,7 @@
   import Dialog from '$lib/components/Dialog.svelte';
   import { locale, t } from '$lib/i18n';
   import { localized, type LocalizedText } from '$lib/plugins';
+  import { displayName } from '$lib/text';
 
   /**
    * Empty Beleuchtung dashboard, administrators only: switches and outlets that
@@ -60,13 +61,13 @@
       {#each suggestions as d (d.id)}
         <li>
           <div class="who">
-            <span class="name">{d.name}</span>
+            <span class="name">{displayName(d.name)}</span>
             {#if meta(d)}<span class="meta">{meta(d)}</span>{/if}
           </div>
           <button
             type="button"
             class="secondary"
-            aria-label={t('dashboard.light_suggest.as_light_name', { name: d.name })}
+            aria-label={t('dashboard.light_suggest.as_light_name', { name: displayName(d.name) })}
             onclick={() => {
               act.error = '';
               pending = d;

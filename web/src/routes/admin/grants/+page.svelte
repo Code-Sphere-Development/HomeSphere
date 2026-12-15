@@ -15,6 +15,7 @@
   import GrantDialog from '$lib/components/admin/GrantDialog.svelte';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import { areaWithFloor, type Floor } from '$lib/floors';
+  import { displayName } from '$lib/text';
 
   let grants = $state<Grant[]>([]);
   let users = $state<AdminUser[]>([]);
@@ -138,7 +139,7 @@
     <select bind:value={fTarget} onchange={loadGrants}>
       <option value="">{t('admin.all')}</option>
       <AreaOptions {areas} {floors} label={t('admin.grants.targets.area') + ': '} />
-      {#each nonGroups as d (d.id)}<option value={d.id}>{t('admin.grants.targets.device')}: {d.name}</option>{/each}
+      {#each nonGroups as d (d.id)}<option value={d.id}>{t('admin.grants.targets.device')}: {displayName(d.name)}</option>{/each}
     </select>
   </label>
 </FilterBar>

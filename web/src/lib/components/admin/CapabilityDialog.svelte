@@ -6,6 +6,7 @@
   import { displayTypesFor, type AdminCapability, type AdminDevice, type OfflineWindow } from '$lib/admin/types';
   import Dialog from '$lib/components/Dialog.svelte';
   import { t } from '$lib/i18n';
+  import { displayName } from '$lib/text';
 
   /**
    * The „Einstellungen“ of one capability: what the application keeps about
@@ -149,7 +150,7 @@
       <span>{t('admin.devices.move_to')}</span>
       <select bind:value={target}>
         <option value="" disabled></option>
-        {#each others as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+        {#each others as d (d.id)}<option value={d.id}>{displayName(d.name)}</option>{/each}
       </select>
     </label>
     <button

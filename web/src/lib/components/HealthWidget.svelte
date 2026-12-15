@@ -3,6 +3,7 @@
   import { affectedDevices, type HealthReport } from '$lib/health';
   import ProblemList from './ProblemList.svelte';
   import { formatDate, t } from '$lib/i18n';
+  import { displayName } from '$lib/text';
 
   /** Health summary or problem list (dashboard "Wartung/Health"). */
   let { kind, report, devices }: { kind: 'summary' | 'list'; report: HealthReport; devices: Device[] } = $props();
@@ -13,7 +14,7 @@
     [total === 1 ? t('health.problem_count_one') : t('health.problem_count', { count: total }), nDevices === 1 ? t('health.on_devices_one') : nDevices > 1 ? t('health.on_devices', { devices: nDevices }) : ''].filter(Boolean).join(' ')
   );
   const capName = (id?: string) => devices.flatMap((d) => d.capabilities).find((c) => c.id === id)?.name || id || '';
-  const deviceName = (id?: string) => devices.find((d) => d.id === id)?.name ?? '';
+  const deviceName = (id?: string) => displayName(devices.find((d) => d.id === id)?.name);
   const label = (prefix: string, key: string) => {
     const k = `${prefix}.${key}`;
     const s = t(k);

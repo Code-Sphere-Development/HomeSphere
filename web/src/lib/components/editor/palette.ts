@@ -3,6 +3,7 @@ import { get } from 'svelte/store';
 import { compareNames } from '$lib/floors';
 import { locale, t } from '$lib/i18n';
 import { listWidgets as registryList, type RegisteredWidget } from '$lib/widgets/registry';
+import { displayName } from '$lib/text';
 
 /** What a palette entry adds to the layout. */
 export interface PaletteRef {
@@ -84,7 +85,7 @@ export function paletteEntries(devices: Device[], areas: Area[], list: List = re
         key: `g:${d.id}`,
         category: 'devices',
         kind: 'group',
-        label: d.name,
+        label: displayName(d.name),
         detail: [t('editor.kind.group'), area].filter(Boolean).join(' · '),
         types: ['group'],
         suggested: 'group',
@@ -101,7 +102,7 @@ export function paletteEntries(devices: Device[], areas: Area[], list: List = re
         key: `c:${c.id}`,
         category: categoryOfDisplayType(c.display_type),
         kind: 'capability',
-        label: c.name ? `${d.name}: ${c.name}` : d.name,
+        label: c.name ? `${displayName(d.name)}: ${c.name}` : displayName(d.name),
         detail: [displayTypeName(c.display_type), area].filter(Boolean).join(' · '),
         types,
         suggested,

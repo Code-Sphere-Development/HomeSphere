@@ -25,6 +25,7 @@
 <script lang="ts">
   import { t } from '$lib/i18n';
   import type { AdminDevice } from '$lib/admin/types';
+  import { displayName } from '$lib/text';
 
   let { form = $bindable(), devices }: { form: PresenceForm; devices: AdminDevice[] } = $props();
 
@@ -46,7 +47,7 @@
               c.type === 'generic' ||
               (c.type === 'binary_sensor' && (allSensors || PRESENCE_HINTS.includes(c.display_type)))
           )
-          .map((c) => ({ id: c.id, text: `${d.name} / ${c.name}` }))
+          .map((c) => ({ id: c.id, text: `${displayName(d.name)} / ${c.name}` }))
       )
   );
   // Every configured source stays an option, also when its device is
@@ -61,7 +62,7 @@
   const nameOf = (id: string) => {
     for (const d of devices) {
       const c = d.capabilities.find((x) => x.id === id);
-      if (c) return `${d.name} / ${c.name}`;
+      if (c) return `${displayName(d.name)} / ${c.name}`;
     }
     return id;
   };

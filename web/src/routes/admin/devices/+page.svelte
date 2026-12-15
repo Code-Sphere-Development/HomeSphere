@@ -22,6 +22,7 @@
   import Badge from '$lib/components/market/Badge.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
   import { builtinIntegration } from '$lib/builtin-integrations';
+  import { displayName } from '$lib/text';
 
   /**
    * Verwaltung › Geräte & Dienste › Geräte: managing, not controlling. A
@@ -97,7 +98,7 @@
     return devices.filter(
       (d) =>
         !d.is_group &&
-        (!q || [d.name, d.manufacturer, d.model, roomOf(d)].some((s) => s.toLocaleLowerCase().includes(q))) &&
+        (!q || [displayName(d.name), d.name, d.manufacturer, d.model, roomOf(d)].some((s) => s.toLocaleLowerCase().includes(q))) &&
         (area === '' || (area === '-' ? !d.area_id && !isMobile(d) : d.area_id === area)) &&
         (plugin === '' || pluginsOf(d).includes(plugin)) &&
         (displayType === '' || typesOf(d).includes(displayType)) &&
@@ -124,7 +125,7 @@
 
   // Devices and their properties first, the room last (owner's wish).
   const columns = [
-    { key: 'name', label: t('admin.devices.device'), sortable: true },
+    { key: 'name', label: t('admin.devices.device'), sortable: true, value: (d: AdminDevice) => displayName(d.name) },
     { key: 'type', label: t('admin.devices.type'), sortable: true, value: (d: AdminDevice) => typesOf(d).map(typeLabel).join(', ') },
     { key: 'caps', label: t('admin.devices.capabilities'), sortable: true, value: (d: AdminDevice) => d.capabilities.length },
     { key: 'plugin', label: t('admin.devices.integration'), sortable: true, value: (d: AdminDevice) => pluginsOf(d).map(pluginName).join(', ') },

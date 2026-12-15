@@ -7,6 +7,7 @@
   import { t } from '$lib/i18n';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import { displayName } from '$lib/text';
 
   /**
    * Create or edit a grant (Freigaben, a role's or a user's page). grant:
@@ -52,7 +53,7 @@
   });
 
   const nonGroups = $derived(devices.filter((d) => !d.is_group));
-  const caps = $derived(nonGroups.flatMap((d) => d.capabilities.map((c) => ({ id: c.id, text: `${d.name} / ${c.name}` }))));
+  const caps = $derived(nonGroups.flatMap((d) => d.capabilities.map((c) => ({ id: c.id, text: `${displayName(d.name)} / ${c.name}` }))));
 
   async function save(e: Event) {
     e.preventDefault();
@@ -113,7 +114,7 @@
             {#if f.targetKind === 'area'}
               <AreaOptions {areas} {floors} />
             {:else if f.targetKind === 'device'}
-              {#each nonGroups as d (d.id)}<option value={d.id}>{d.name}</option>{/each}
+              {#each nonGroups as d (d.id)}<option value={d.id}>{displayName(d.name)}</option>{/each}
             {:else}
               {#each caps as c (c.id)}<option value={c.id}>{c.text}</option>{/each}
             {/if}

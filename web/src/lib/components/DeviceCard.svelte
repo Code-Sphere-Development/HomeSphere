@@ -3,6 +3,7 @@
   import { iconPath } from '$lib/icons';
   import CapabilityControl from './controls/CapabilityControl.svelte';
   import Icon from './Icon.svelte';
+  import { displayName } from '$lib/text';
 
   /** A device with a control per capability (device list). */
   let { device }: { device: Device } = $props();
@@ -11,10 +12,10 @@
 <article class="card">
   <h3>
     <Icon path={iconPath(null, device.capabilities[0]?.display_type)} />
-    {device.name}
+    {displayName(device.name)}
   </h3>
   {#each device.capabilities as cap (cap.id)}
-    <section class="capability" aria-label={cap.name || device.name}>
+    <section class="capability" aria-label={cap.name || displayName(device.name)}>
       {#if device.capabilities.length > 1}
         <p class="capname"><Icon path={iconPath(null, cap.display_type)} size="1.1em" />{cap.name}</p>
       {/if}

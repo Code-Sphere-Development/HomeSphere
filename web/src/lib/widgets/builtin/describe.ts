@@ -3,6 +3,7 @@ import { coverMotion, coverWord } from '$lib/coverKinds';
 import { bool, field, formatEvent, num, str, type Capability, type CapabilityState } from '$lib/devices';
 import { formatDate, formatNumber } from '$lib/i18n';
 import { isTimerCap, timerText, timerView } from '../ha-widgets';
+import { displayName } from '$lib/text';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -192,7 +193,7 @@ export function tileName(
   const own = typeof config?.name === 'string' ? config.name.trim() : '';
   if (own) return own;
   const twin = b.device.capabilities.some((c) => c.id !== b.cap.id && c.display_type === b.cap.display_type);
-  return twin && b.cap.name ? `${b.device.name} · ${b.cap.name}` : b.device.name;
+  return twin && b.cap.name ? `${displayName(b.device.name)} · ${b.cap.name}` : displayName(b.device.name);
 }
 
 /** No commands for this viewer: the widget is read-only or the capability is only visible. */

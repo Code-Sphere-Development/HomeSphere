@@ -8,6 +8,7 @@
   import { states } from '$lib/ws';
   import CapabilityControl from '../controls/CapabilityControl.svelte';
   import Dialog from '../Dialog.svelte';
+  import { displayName } from '$lib/text';
 
   /**
    * All functions of one capability in an overlay above the dashboard (no
@@ -22,12 +23,13 @@
     onclose
   }: { cap: Capability; device: Device; readOnly?: boolean; onclose: () => void } = $props();
 
-  const title = $derived(device.capabilities.length > 1 && cap.name ? `${device.name} · ${cap.name}` : device.name);
+  const devName = $derived(displayName(device.name));
+  const title = $derived(device.capabilities.length > 1 && cap.name ? `${devName} · ${cap.name}` : devName);
   const isAdmin = $derived(!!$session.state?.user?.is_admin);
   // The device page also serves groups (/admin/devices/{id} loads them like devices).
   const href = $derived(`/admin/devices/${encodeURIComponent(device.id)}`);
-  const linkLabel = $derived(t('tile.open_device', { name: device.name }));
-  const suffix = $derived(title.slice(device.name.length));
+  const linkLabel = $derived(t('tile.open_device', { name: devName }));
+  const suffix = $derived(title.slice(devName.length));
 
   // Close the dialog first, then navigate (plain clicks only).
   function open(e: MouseEvent) {
@@ -44,7 +46,7 @@
 </script>
 
 {#snippet titleContent()}
-  <a class="device-link" {href} title={linkLabel} aria-label={linkLabel} onclick={open}>{device.name}</a>{suffix}
+  <a class="device-link" {href} title={linkLabel} aria-label={linkLabel} onclick={open}>{devName}</a>{suffix}
 {/snippet}
 
 <Dialog {title} titleContent={isAdmin ? titleContent : undefined} oncancel={onclose} wide closable>

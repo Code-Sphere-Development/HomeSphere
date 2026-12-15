@@ -3,6 +3,7 @@ import type { Device } from '$lib/devices';
 import { compareNames } from '$lib/floors';
 import { t } from '$lib/i18n';
 import { areaName, isMeasure, isTemperature, isWeatherCap, rowName, visibleCaps } from './home-data';
+import { displayName } from '$lib/text';
 
 /** The formats of widget config schemas that are choices among the viewer's devices. */
 export const DEVICE_FORMATS = ['capability', 'area', 'weather-capability', 'temperature-capability', 'measure-capability', 'humidity-capability', 'presence-capability', 'battery-capability', 'opening-capability', 'presence-entry'] as const;
@@ -29,7 +30,7 @@ export function deviceChoices(devices: Device[]): Choices {
     all.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
     if (isWeatherCap(cap)) {
       const loc = typeof cap.attributes.location_name === 'string' ? cap.attributes.location_name : '';
-      weather.push({ value: cap.id, label: loc && loc !== device.name ? `${device.name} (${loc})` : device.name });
+      weather.push({ value: cap.id, label: loc && loc !== displayName(device.name) ? `${displayName(device.name)} (${loc})` : displayName(device.name) });
     }
     if (cap.display_type === 'battery') batteries.push({ value: cap.id, label: rowName(device, cap) });
     if (cap.type === 'sensor' && cap.display_type === 'humidity') hums.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
@@ -37,7 +38,7 @@ export function deviceChoices(devices: Device[]): Choices {
       presences.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
     if (cap.type === 'binary_sensor' && (cap.display_type === 'door' || cap.display_type === 'window'))
       openings.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') });
-    if (cap.display_type === 'presence' && cap.key !== 'anyone') presenceEntries.push({ value: cap.id, label: cap.key.startsWith('person:') ? cap.name || device.name : device.name });
+    if (cap.display_type === 'presence' && cap.key !== 'anyone') presenceEntries.push({ value: cap.id, label: cap.key.startsWith('person:') ? cap.name || displayName(device.name) : displayName(device.name) });
     if (isMeasure(cap) || isTemperature(cap)) {
       const kind = cap.display_type === 'temperature' ? '' : ` · ${t(`widgets.sensor_kinds.${cap.display_type}`)}`;
       measures.push({ value: cap.id, label: [areaName(device), rowName(device, cap)].filter(Boolean).join(': ') + kind });

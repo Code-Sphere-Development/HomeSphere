@@ -13,6 +13,7 @@
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import type { Floor } from '$lib/floors';
   import OneTimeSecret from '$lib/components/admin/OneTimeSecret.svelte';
+  import { displayName } from '$lib/text';
 
   interface Target {
     kind: 'area' | 'device' | 'capability';
@@ -57,7 +58,7 @@
   }
   onMount(load);
 
-  const caps = $derived(devices.flatMap((d) => d.capabilities.map((c) => ({ id: c.id, text: `${d.name} / ${c.name}` }))));
+  const caps = $derived(devices.flatMap((d) => d.capabilities.map((c) => ({ id: c.id, text: `${displayName(d.name)} / ${c.name}` }))));
   const userName = (id: string) => users.find((u) => u.id === id)?.display_name ?? id;
   const targetName = (x: Target) =>
     x.kind === 'area' ? (areas.find((a) => a.id === x.id)?.name ?? x.id) : x.kind === 'device' ? (devices.find((d) => d.id === x.id)?.name ?? x.id) : (caps.find((c) => c.id === x.id)?.text ?? x.id);
@@ -165,7 +166,7 @@
           <select bind:value={form.add} aria-label={t('admin.tokens.add_target')}>
             <option value=""></option>
             <AreaOptions {areas} {floors} prefix="area:" label={t('admin.grants.targets.area') + ': '} />
-            {#each devices.filter((d) => !d.is_group) as d (d.id)}<option value={`device:${d.id}`}>{t('admin.grants.targets.device')}: {d.name}</option>{/each}
+            {#each devices.filter((d) => !d.is_group) as d (d.id)}<option value={`device:${d.id}`}>{t('admin.grants.targets.device')}: {displayName(d.name)}</option>{/each}
             {#each caps as c (c.id)}<option value={`capability:${c.id}`}>{t('admin.grants.targets.capability')}: {c.text}</option>{/each}
           </select>
           <button type="button" class="secondary" onclick={addTarget}>{t('admin.add')}</button>

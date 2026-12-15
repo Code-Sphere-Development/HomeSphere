@@ -5,6 +5,7 @@
   import { createCapabilityWatcher } from '$lib/live';
   import { onAccessChanged, onDeviceChanged, onReconnected, states } from '$lib/ws';
   import DeviceCard from '$lib/components/DeviceCard.svelte';
+  import { displayName } from '$lib/text';
 
   /** Every visible device by area, with search and filters (Spec 7.8). */
   let devices = $state<Device[] | null>(null);
@@ -47,7 +48,7 @@
     const q = query.trim().toLocaleLowerCase();
     const out: Device[] = [];
     for (const d of devices ?? []) {
-      if (q && !d.name.toLocaleLowerCase().includes(q) && !(d.area?.name ?? '').toLocaleLowerCase().includes(q)) continue;
+      if (q && !displayName(d.name).toLocaleLowerCase().includes(q) && !(d.area?.name ?? '').toLocaleLowerCase().includes(q)) continue;
       const caps = displayType ? d.capabilities.filter((c) => c.display_type === displayType) : d.capabilities;
       if (caps.length > 0) out.push({ ...d, capabilities: caps });
     }

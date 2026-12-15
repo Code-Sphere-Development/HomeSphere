@@ -9,6 +9,7 @@ import { states } from '$lib/ws';
 import { energyData } from './energy-source';
 import type { Live } from './home-data';
 import { idList, openingRows, presenceRows, sortByIncludeOrder, temperatureGroups } from './home-data';
+import { displayName } from '$lib/text';
 
 /**
  * Display options shared by the built-in list widgets (config, all optional):
@@ -106,7 +107,7 @@ export function entriesFor(type: string, devices: Device[], config: Record<strin
       return powerRows(devices, live).map((r) => ({ value: r.deviceId, label: r.name }));
     case 'energy_by_device': {
       const s = get(energyData);
-      return s.status === 'ready' ? [...s.data.devices].sort((a, b) => b.kwh - a.kwh || a.name.localeCompare(b.name)).map((d) => ({ value: d.device_id, label: d.name })) : [];
+      return s.status === 'ready' ? [...s.data.devices].sort((a, b) => b.kwh - a.kwh || a.name.localeCompare(b.name)).map((d) => ({ value: d.device_id, label: displayName(d.name) })) : [];
     }
     default:
       return [];

@@ -4,6 +4,7 @@ import { currentState, type Capability, type CapabilityState, type Device } from
 import { formatDate, formatNumber } from './i18n';
 import type { StatPeriod } from './statistics';
 import type { CapState as WsCapState } from './ws';
+import { displayName } from '$lib/text';
 
 /**
  * Electricity on the Energie dashboard. The core has no display type for
@@ -78,7 +79,7 @@ export function powerRows(devices: Device[], live: (capId: string) => WsCapState
       const w = watts(c, currentState(c, live(c.id)));
       if (w !== null) sum = (sum ?? 0) + w;
     }
-    if (sum !== null) rows.push({ deviceId: d.id, name: d.name, watts: sum });
+    if (sum !== null) rows.push({ deviceId: d.id, name: displayName(d.name), watts: sum });
   }
   const total = rows.reduce((a, r) => a + Math.max(0, r.watts), 0);
   return rows
@@ -208,7 +209,7 @@ export function topDevices(devices: EnergyDevice[], limit: number, otherName: st
   const sum = sorted.reduce((a, d) => a + Math.max(0, d.kwh), 0);
   const share = (v: number) => (sum > 0 ? Math.max(0, v) / sum : 0);
   const keep = sorted.length - limit === 1 ? sorted.length : limit;
-  const rows: ShareRow[] = sorted.slice(0, keep).map((d) => ({ deviceId: d.device_id, name: d.name, kwh: d.kwh, share: share(d.kwh) }));
+  const rows: ShareRow[] = sorted.slice(0, keep).map((d) => ({ deviceId: d.device_id, name: displayName(d.name), kwh: d.kwh, share: share(d.kwh) }));
   const rest = sorted.slice(keep);
   if (rest.length > 0) {
     const kwh = rest.reduce((a, d) => a + d.kwh, 0);

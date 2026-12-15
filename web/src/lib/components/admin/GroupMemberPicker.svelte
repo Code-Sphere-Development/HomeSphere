@@ -4,6 +4,7 @@
   import type { Floor } from '$lib/floors';
   import type { AdminArea } from '$lib/admin/types';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
+  import { displayName } from '$lib/text';
 
   /**
    * Picks the members of a group: the selection on top as removable chips,
@@ -110,11 +111,11 @@
             {#if d.options.length === 1 && d.options[0].name === ''}
               {@const c = d.options[0]}
               <div class="item">
-                <label><input type="checkbox" checked={selectedSet.has(c.id)} onchange={(e) => toggle(c.id, e.currentTarget.checked)} /> {d.name}</label>
+                <label><input type="checkbox" checked={selectedSet.has(c.id)} onchange={(e) => toggle(c.id, e.currentTarget.checked)} /> {displayName(d.name)}</label>
                 {#if d.is_group}<span class="meta tag">{t('admin.groups.is_group')}</span>{/if}
               </div>
             {:else}
-              <span class="device">{d.name}{#if d.is_group}<span class="meta tag">{t('admin.groups.is_group')}</span>{/if}</span>
+              <span class="device">{displayName(d.name)}{#if d.is_group}<span class="meta tag">{t('admin.groups.is_group')}</span>{/if}</span>
               {#each d.options as c (c.id)}
                 <div class="item cap"><label><input type="checkbox" checked={selectedSet.has(c.id)} onchange={(e) => toggle(c.id, e.currentTarget.checked)} /> {c.name}</label></div>
               {/each}

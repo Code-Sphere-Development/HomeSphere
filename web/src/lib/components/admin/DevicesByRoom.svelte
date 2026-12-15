@@ -5,6 +5,7 @@
   import { compareNames, floorLabel, groupByFloor, hasFloors, type Floor } from '$lib/floors';
   import { t } from '$lib/i18n';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
+  import { displayName } from '$lib/text';
 
   /**
    * Systemzustand › Geräte je Raum: per room (grouped by floor) which
@@ -93,9 +94,9 @@
     <ul class="devices">
       {#each unassigned as d (d.id)}
         <li>
-          <input type="checkbox" aria-label={t('admin.health.choose_device', { name: d.name })} checked={chosen.includes(d.id)} onchange={(e) => toggle(d.id, e.currentTarget.checked)} />
-          <span class="info"><a href={href(d)}>{d.name}</a> <span class="meta">{plugins(d)} · {availText(d)}</span></span>
-          <select aria-label={t('admin.health.room_of', { name: d.name })} value="" disabled={act.busy} onchange={(e) => assign([d.id], e.currentTarget.value, e.currentTarget)}>
+          <input type="checkbox" aria-label={t('admin.health.choose_device', { name: displayName(d.name) })} checked={chosen.includes(d.id)} onchange={(e) => toggle(d.id, e.currentTarget.checked)} />
+          <span class="info"><a href={href(d)}>{displayName(d.name)}</a> <span class="meta">{plugins(d)} · {availText(d)}</span></span>
+          <select aria-label={t('admin.health.room_of', { name: displayName(d.name) })} value="" disabled={act.busy} onchange={(e) => assign([d.id], e.currentTarget.value, e.currentTarget)}>
             <option value="">{t('admin.health.choose_room')}</option>
             <AreaOptions {areas} {floors} />
           </select>
@@ -116,7 +117,7 @@
       {:else}
         <ul class="devices">
           {#each list as d (d.id)}
-            <li><span class="info"><a href={href(d)}>{d.name}</a> <span class="meta">{plugins(d)} · {availText(d)}</span></span></li>
+            <li><span class="info"><a href={href(d)}>{displayName(d.name)}</a> <span class="meta">{plugins(d)} · {availText(d)}</span></span></li>
           {/each}
         </ul>
       {/if}

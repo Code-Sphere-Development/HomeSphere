@@ -23,6 +23,7 @@ import {
   mdiBatteryUnknown
 } from '@mdi/js';
 import type { Device } from '$lib/devices';
+import { displayName } from '$lib/text';
 
 /** Same limits as the core's health check (internal/health/devices.go). */
 export const BATTERY_WARNING = 20;
@@ -96,7 +97,7 @@ export function batteryRows(devices: Device[], live: (capId: string) => LiveStat
       const bs = d.capabilities.find((x) => x.key === 'battery_state');
       const bv = bs ? ((live(bs.id) ? live(bs.id)!.reported : bs.state.reported) as Record<string, unknown> | null)?.value : undefined;
       const charging = bv === 'charging' || bv === 'full' ? bv : null;
-      rows.push({ capabilityId: c.id, deviceId: d.id, name: d.name, percent, reportedAt: (l?.reported_at ?? c.state.reported_at) || null, replace, level, charging, area: d.area?.name ?? null });
+      rows.push({ capabilityId: c.id, deviceId: d.id, name: displayName(d.name), percent, reportedAt: (l?.reported_at ?? c.state.reported_at) || null, replace, level, charging, area: d.area?.name ?? null });
     }
   }
   return rows.sort((a, b) => {

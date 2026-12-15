@@ -10,6 +10,7 @@
   import ConfirmHost from './ConfirmHost.svelte';
   import DataTable from './DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import { displayName } from '$lib/text';
 
   /**
    * Verwaltung › Benachrichtigungen › Empfängergruppen: named sets of users
@@ -41,7 +42,7 @@
   const realDevices = $derived(devices.filter((d) => !d.is_group).sort((a, b) => compareNames(a.name, b.name)));
   const shownDevices = $derived.by(() => {
     const q = deviceQuery.trim().toLocaleLowerCase($locale);
-    return realDevices.filter((d) => !q || d.name.toLocaleLowerCase($locale).includes(q) || editing?.devices.includes(d.id));
+    return realDevices.filter((d) => !q || displayName(d.name).toLocaleLowerCase($locale).includes(q) || editing?.devices.includes(d.id));
   });
 
   const memberNames = (g: NotifyGroup) =>
@@ -119,7 +120,7 @@
         <label class="field"><span>{t('common.search')}</span><input type="search" bind:value={deviceQuery} /></label>
         <div class="device-list">
           {#each shownDevices as d (d.id)}
-            <label><input type="checkbox" checked={editing.devices.includes(d.id)} onchange={(e) => editing && (editing.devices = toggle(editing.devices, d.id, e.currentTarget.checked))} /> {d.name}</label>
+            <label><input type="checkbox" checked={editing.devices.includes(d.id)} onchange={(e) => editing && (editing.devices = toggle(editing.devices, d.id, e.currentTarget.checked))} /> {displayName(d.name)}</label>
           {:else}<p class="meta">{t('admin.notify_groups.no_devices')}</p>{/each}
         </div>
       </fieldset>

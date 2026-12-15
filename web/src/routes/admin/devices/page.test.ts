@@ -171,3 +171,19 @@ test('the list bar is the shared one: a search field "Geräte suchen" (label "Su
   await fireEvent.input(search, { target: { value: 'markise' } });
   expect(names()).toEqual(['Markise']);
 });
+
+test('a name wrapped in Markdown marks is shown cleaned and found by the cleaned text', async () => {
+  const base = vi.mocked(fetch).getMockImplementation() as (url: string) => Promise<Response>;
+  vi.mocked(fetch).mockImplementation(async (url: string) => {
+    const res = await base(url);
+    if (url !== '/api/v1/admin/devices') return res;
+    const data = await res.json();
+    data.devices[0].name = '**ZX-2820**';
+    return json(data);
+  });
+  render(Page);
+  await waitFor(() => expect(names()).toContain('ZX-2820'));
+  expect(screen.getByRole('link', { name: 'ZX-2820' })).toBeTruthy();
+  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'zx-28' } });
+  expect(names()).toEqual(['ZX-2820']);
+});

@@ -2,6 +2,7 @@ import { ApiError, request } from './api';
 import { coverCommandLabel } from './coverKinds';
 import { t } from './i18n';
 import type { Capability, Device } from './devices';
+import { displayName } from '$lib/text';
 
 /*
  * Automations (Spec TP4 §5, §9). The Go model (internal/automations/model.go)
@@ -356,8 +357,8 @@ export function capRefs(devices: Device[]): CapRef[] {
   return devices.flatMap((d) =>
     d.capabilities.map((c: Capability) => ({
       id: c.id,
-      label: !c.name || c.name === d.name ? d.name : `${d.name} · ${c.name}`,
-      deviceName: d.name,
+      label: !c.name || c.name === displayName(d.name) ? displayName(d.name) : `${displayName(d.name)} · ${c.name}`,
+      deviceName: displayName(d.name),
       name: c.name,
       type: c.type,
       display_type: c.display_type,

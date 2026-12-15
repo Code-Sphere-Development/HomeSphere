@@ -10,6 +10,7 @@
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import ReducedAccessView from '$lib/components/admin/ReducedAccess.svelte';
+  import { displayName } from '$lib/text';
 
   let suggestions = $state<Suggestion[]>([]);
   let devices = $state<AdminDevice[]>([]);
@@ -36,7 +37,7 @@
   }
   onMount(load);
 
-  const name = (id: string) => devices.find((d) => d.id === id)?.name ?? id;
+  const name = (id: string) => displayName(devices.find((d) => d.id === id)?.name) || id;
   const columns = [
     { key: 'created', label: t('admin.merge.created'), sortable: true, value: (s: Suggestion) => formatDate(new Date(s.created_at)), sortValue: (s: Suggestion) => Date.parse(s.created_at) },
     { key: 'a', label: t('admin.merge.device_a'), sortable: true, value: (s: Suggestion) => name(s.device_a) },

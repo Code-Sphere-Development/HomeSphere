@@ -35,3 +35,20 @@ export function textProblem(text: string, b: TextBounds): '' | 'short' | 'long' 
   if (n > b.max) return 'long';
   return '';
 }
+
+/** A name wrapped in Markdown marks (`*`, `_`, backticks) on both ends: "**ZX-2820**". */
+const ENCLOSED = /^[*_`]+([^]*?)[*_`]+$/;
+
+/**
+ * The name of a device as shown: Markdown marks that enclose it and spaces
+ * at either end are dropped ("**ZX-2820**" reads "ZX-2820"). Marks only
+ * count when they sit on both ends; a lone trailing "_" or an "*" inside
+ * stays. Display only: the stored name is never changed and edit fields
+ * show the raw value. If nothing is left the raw name is shown.
+ */
+export function displayName(name: string | null | undefined): string {
+  const raw = name ?? '';
+  const trimmed = raw.trim();
+  const inner = (ENCLOSED.exec(trimmed)?.[1] ?? trimmed).trim();
+  return inner === '' ? raw : inner;
+}

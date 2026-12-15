@@ -2,6 +2,7 @@
   import type { AdminDevice, AdminUser, ReducedAccess } from '$lib/admin/types';
   import { label } from '$lib/admin/format';
   import { t } from '$lib/i18n';
+  import { displayName } from '$lib/text';
 
   /**
    * After a merge: who lost access (MergeResult.ReducedAccess), shown
@@ -9,7 +10,7 @@
    */
   let { reduced, users, devices }: { reduced: ReducedAccess[]; users: AdminUser[]; devices: AdminDevice[] } = $props();
 
-  const caps = $derived(devices.flatMap((d) => d.capabilities.map((c) => ({ id: c.id, text: `${d.name} / ${c.name}` }))));
+  const caps = $derived(devices.flatMap((d) => d.capabilities.map((c) => ({ id: c.id, text: `${displayName(d.name)} / ${c.name}` }))));
   const byUser = $derived.by(() => {
     const m = new Map<string, ReducedAccess[]>();
     for (const r of reduced) m.set(r.user_id, [...(m.get(r.user_id) ?? []), r]);

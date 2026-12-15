@@ -3,6 +3,7 @@ import { compareNames } from '$lib/floors';
 import { formatDate } from '$lib/i18n';
 import type { CapState as WsCapState } from '$lib/ws';
 import type { HistoryPoint } from './contract';
+import { displayName } from '$lib/text';
 
 /**
  * Data preparation of the home widgets (Wetter, Anwesenheit, Temperaturen,
@@ -63,7 +64,7 @@ const inAreas = (d: Device, areas: string[]) => areas.length === 0 || (d.area !=
 /** The name of a capability's row: the device, plus the capability's own name when the device has several of the kind. */
 export function rowName(device: Device, cap: Capability): string {
   const same = device.capabilities.filter((c) => c.display_type === cap.display_type).length;
-  return same > 1 && cap.name ? `${device.name}: ${cap.name}` : device.name;
+  return same > 1 && cap.name ? `${displayName(device.name)}: ${cap.name}` : displayName(device.name);
 }
 
 /** "seit 14:32" today, else "seit 3. Dez." (empty without a time). */
@@ -204,7 +205,7 @@ export function upcomingHours(hourly: HourlyForecast[], now: Date, n: number): H
 export function pickWeather(devices: Device[], capabilityId: unknown): { device: Device; cap: Capability } | null {
   const all = visibleCaps(devices).filter((x) => isWeatherCap(x.cap));
   if (typeof capabilityId === 'string' && capabilityId) return all.find((x) => x.cap.id === capabilityId) ?? null;
-  return all.sort((a, b) => compareNames(a.device.name, b.device.name) || a.cap.id.localeCompare(b.cap.id))[0] ?? null;
+  return all.sort((a, b) => compareNames(displayName(a.device.name), displayName(b.device.name)) || a.cap.id.localeCompare(b.cap.id))[0] ?? null;
 }
 
 // ---------------------------------------------------------------- Anwesenheit
@@ -266,7 +267,7 @@ export function presenceRows(devices: Device[], live: Live, opts: { devices?: bo
     rows.push({
       capabilityId: cap.id,
       person,
-      name: person ? cap.name || device.name : device.name,
+      name: person ? cap.name || displayName(device.name) : displayName(device.name),
       kind: on === undefined ? 'unknown' : on ? 'home' : 'away',
       uncertain: bool(s.reported, 'uncertain') === true,
       zone,
