@@ -48,9 +48,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("an invalid input reads as a username/password problem only in the user form, not for list actions", async () => {
   render(Page);
-  await fireEvent.click(
-    await screen.findByRole("button", { name: "Entsperren" }),
-  );
+  const more = (await screen.findAllByRole("button", { name: /^Weitere Aktionen/ }))[0];
+  await fireEvent.click(more);
+  await fireEvent.click(await screen.findByRole("menuitem", { name: "Entsperren" }));
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toBe(
       "Die Eingabe ist ungültig.",

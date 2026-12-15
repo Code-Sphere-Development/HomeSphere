@@ -14,6 +14,7 @@
   } from '$lib/apps';
   import { locale, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
+  import ActionMenu from '$lib/components/admin/ActionMenu.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
 
@@ -195,8 +196,13 @@
         <button type="button" class="secondary" disabled={busy} onclick={() => run(a.catalog_id, 'stop')}>{t('admin.apps.install.stop')}</button>
         <button type="button" class="secondary" disabled={busy} onclick={() => run(a.catalog_id, 'restart')}>{t('admin.apps.install.restart')}</button>
         <button type="button" class={a.update_available ? '' : 'secondary'} disabled={busy} onclick={() => run(a.catalog_id, 'update')}>{t('admin.apps.install.update')}</button>
-        <button type="button" class="secondary" onclick={() => openLogs(a)}>{t('admin.apps.install.logs')}</button>
-        <button type="button" class="danger" disabled={busy} onclick={() => askRemove(a)}>{t('admin.apps.install.remove')}</button>
+        <ActionMenu
+          name={a.name}
+          items={[
+            { label: t('admin.apps.install.logs'), onclick: () => openLogs(a) },
+            { label: t('admin.apps.install.remove'), danger: true, disabled: busy, onclick: () => askRemove(a) }
+          ]}
+        />
       {/snippet}
     </DataTable>
   {/if}

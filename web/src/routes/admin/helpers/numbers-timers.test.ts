@@ -99,7 +99,9 @@ test('timers are listed sorted by name with duration and state; control buttons 
   expect(body[1].textContent).toMatch(/läuft \(noch (9 min 5\d s|10 min)\)/);
   const idle = within(body[0] as HTMLElement);
   expect((idle.getByRole('button', { name: 'Pausieren' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((idle.getByRole('button', { name: 'Abbrechen' }) as HTMLButtonElement).disabled).toBe(true);
+  await fireEvent.click(idle.getByRole('button', { name: 'Weitere Aktionen: Ei' }));
+  expect(screen.getByRole('menuitem', { name: 'Abbrechen' }).getAttribute('aria-disabled')).toBe('true');
+  await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
   const running = within(body[1] as HTMLElement);
   expect((running.getByRole('button', { name: 'Pausieren' }) as HTMLButtonElement).disabled).toBe(false);
   await fireEvent.click(running.getByRole('button', { name: 'Pausieren' }));
@@ -123,7 +125,8 @@ test('deleting a timer asks first', async () => {
   render(Page);
   await screen.findByText('Waschmaschine');
   const row = screen.getByText('Waschmaschine').closest('tr')!;
-  await fireEvent.click(within(row).getByRole('button', { name: 'Löschen' }));
+  await fireEvent.click(within(row).getByRole('button', { name: 'Weitere Aktionen: Waschmaschine' }));
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Löschen' }));
   const dialog = await screen.findByRole('dialog');
   expect(dialog.textContent).toContain('Waschmaschine');
   expect(calls.some((c) => c.method === 'DELETE')).toBe(false);

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
 import Page from './+page.svelte';
 
@@ -79,11 +79,18 @@ test('up is disabled on the first row, down on the last; a click sends the full 
 test('an installed app has no delete button but the supervisor hint', async () => {
   render(Page);
   await waitFor(() => expect(names()).toHaveLength(3));
-  expect(screen.getAllByText('Löschen')).toHaveLength(2);
   expect(screen.getAllByText('über Supervisor entfernen')).toHaveLength(1);
   const kumaRow = screen.getAllByRole('row').find((r) => r.textContent!.includes('Kuma'))!;
   expect(kumaRow.textContent).toContain('über Supervisor entfernen');
-  expect(kumaRow.textContent).not.toContain('Löschen');
+  const menuItems = async (row: HTMLElement) => {
+    await fireEvent.click(within(row).getByRole('button', { name: /^Weitere Aktionen/ }));
+    const names = screen.getAllByRole('menuitem').map((m) => m.textContent!.trim());
+    await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    return names;
+  };
+  expect(await menuItems(kumaRow)).toEqual(['Zugriff']);
+  const alphaRow = screen.getAllByRole('row').find((r) => r.textContent!.includes('Alpha'))!;
+  expect(await menuItems(alphaRow)).toEqual(['Zugriff', 'Löschen']);
 });
 
 test('a validation error names the field and shows its message there', async () => {

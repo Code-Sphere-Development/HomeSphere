@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
 import { app } from '$lib/stores/app';
 import Page from './+page.svelte';
@@ -69,4 +69,31 @@ test('with rules the list is a table', async () => {
   render(Page);
   expect(await screen.findByRole('table', { name: 'Automationen' })).toBeTruthy();
   expect(screen.queryByText('Noch keine Automationen')).toBeNull();
+});
+
+test('a template row has "Übernehmen" as its only button; edit and delete sit in the "⋯" menu and delete still asks first', async () => {
+  automations = [rule('t1', { default_id: 'water_leak', enabled: false, name: 'Wasseralarm' })];
+  render(Page);
+  const table = await screen.findByRole('table', { name: 'Vorlagen' });
+  const row = within(table).getAllByRole('row')[1];
+  const labels = within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim());
+  expect(labels).toEqual(['Übernehmen: Wasseralarm', 'Weitere Aktionen: Wasseralarm']);
+  expect(within(row).queryByRole('button', { name: 'Löschen' })).toBeNull();
+  await fireEvent.click(within(row).getByRole('button', { name: 'Weitere Aktionen: Wasseralarm' }));
+  expect(screen.getByRole('menuitem', { name: 'Bearbeiten' }).getAttribute('href')).toBe('/admin/automations/t1');
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Löschen' }));
+  // the deletion asks in a dialog; nothing was deleted yet
+  expect(await screen.findByText(/Wasseralarm/, { selector: 'p, div, span' })).toBeTruthy();
+  expect(screen.getByRole('dialog')).toBeTruthy();
+});
+
+test('a rule row keeps its switch as main action; edit and delete are in the menu', async () => {
+  automations = [rule('r1', { name: 'Flurlicht' })];
+  render(Page);
+  const table = await screen.findByRole('table', { name: 'Automationen' });
+  const row = within(table).getAllByRole('row')[1];
+  expect(within(row).getByRole('button', { name: 'Ausschalten' })).toBeTruthy();
+  expect(within(row).queryByRole('button', { name: 'Löschen' })).toBeNull();
+  await fireEvent.click(within(row).getByRole('button', { name: 'Weitere Aktionen: Flurlicht' }));
+  expect(screen.getAllByRole('menuitem').map((m) => m.textContent!.trim())).toEqual(['Bearbeiten', 'Löschen']);
 });

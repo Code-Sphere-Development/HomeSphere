@@ -99,9 +99,10 @@ test('remove asks about the data (unchecked) and sends delete_data', async () =>
     })
   );
   render(SupervisorSection, { pollMs: 5 });
-  await waitFor(() => expect(screen.getByText('Entfernen')).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Weitere Aktionen: Grafana' })).toBeTruthy());
   expect(screen.getByText('Update verfügbar')).toBeTruthy();
-  await fireEvent.click(screen.getByText('Entfernen'));
+  await fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen: Grafana' }));
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Entfernen' }));
   const box = screen.getByLabelText('Daten auch löschen') as HTMLInputElement;
   expect(box.checked).toBe(false);
   expect(screen.getByText(/Docker-Volumes erhalten/)).toBeTruthy();
@@ -119,8 +120,9 @@ test('logs are shown as plain text, never as HTML', async () => {
     })
   );
   const { baseElement } = render(SupervisorSection, {});
-  await waitFor(() => expect(screen.getByText('Protokoll')).toBeTruthy());
-  await fireEvent.click(screen.getByText('Protokoll'));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Weitere Aktionen: Grafana' })).toBeTruthy());
+  await fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen: Grafana' }));
+  await fireEvent.click(screen.getByRole('menuitem', { name: 'Protokoll' }));
   await waitFor(() => expect(baseElement.querySelector('pre')?.textContent).toContain('<img src=x'));
   expect(baseElement.querySelector('pre img')).toBeNull();
   expect(baseElement.querySelector('pre')!.textContent).toBe('<img src=x onerror=alert(1)>\nsecond');

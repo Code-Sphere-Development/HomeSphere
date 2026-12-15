@@ -7,6 +7,7 @@
   import { errorMessage } from '$lib/errors';
   import { formatDuration } from '$lib/automations';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+  import ActionMenu, { type MenuItem } from '$lib/components/admin/ActionMenu.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import DurationInput from '$lib/components/automations/DurationInput.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
@@ -104,10 +105,15 @@
     {#snippet actions(tm)}
       <button type="button" class="secondary" disabled={act.busy} onclick={() => control(tm, 'start')}>{t(tm.state === 'paused' ? 'admin.helpers.resume' : 'admin.helpers.start')}</button>
       <button type="button" class="secondary" disabled={act.busy || tm.state !== 'active'} onclick={() => control(tm, 'pause')}>{t('admin.helpers.pause')}</button>
-      <button type="button" class="secondary" disabled={act.busy || tm.state === 'idle'} onclick={() => control(tm, 'cancel')}>{t('admin.helpers.cancel_timer')}</button>
-      <button type="button" class="secondary" disabled={act.busy || tm.state === 'idle'} onclick={() => control(tm, 'finish')}>{t('admin.helpers.finish')}</button>
-      <button type="button" class="secondary" onclick={() => open(tm)}>{t('admin.edit')}</button>
-      <button type="button" class="danger" onclick={() => confirm.ask(t('admin.helpers.confirm_delete_timer', { name: tm.name }), () => remove(tm), t('admin.delete'))}>{t('admin.delete')}</button>
+      <ActionMenu
+        name={tm.name}
+        items={[
+          { label: t('admin.helpers.cancel_timer'), disabled: act.busy || tm.state === 'idle', onclick: () => control(tm, 'cancel') },
+          { label: t('admin.helpers.finish'), disabled: act.busy || tm.state === 'idle', onclick: () => control(tm, 'finish') },
+          { label: t('admin.edit'), onclick: () => open(tm) },
+          { label: t('admin.delete'), danger: true, onclick: () => confirm.ask(t('admin.helpers.confirm_delete_timer', { name: tm.name }), () => remove(tm), t('admin.delete')) }
+        ]}
+      />
     {/snippet}
   </DataTable>
 {:else}

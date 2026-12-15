@@ -4,6 +4,7 @@
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+  import ActionMenu, { type MenuItem } from '$lib/components/admin/ActionMenu.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import { EditorEnv, setEnv } from '$lib/components/automations/env.svelte';
@@ -127,6 +128,12 @@
     }
   };
 
+  /** Edit and delete sit in the "⋯" menu, so the row's main action stands alone; deleting still asks in a dialog. */
+  const rowMenu = (a: Automation): MenuItem[] => [
+    { label: t('admin.edit'), href: `/admin/automations/${a.id}` },
+    { label: t('admin.delete'), danger: true, onclick: () => confirm.ask(t('automations.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete')) }
+  ];
+
   const toggle = async (a: Automation) => {
     if (await act.run(() => setAutomationEnabled(a.id, !a.enabled))) await load();
   };
@@ -202,8 +209,7 @@
       <button type="button" class:secondary={a.enabled || !a.default_id} disabled={act.busy} onclick={() => toggle(a)}>
         {a.enabled ? t('automations.disable') : a.default_id ? t('automations.enable_default') : t('automations.enable')}
       </button>
-      <a class="btn secondary" href="/admin/automations/{a.id}">{t('admin.edit')}</a>
-      <button type="button" class="danger" onclick={() => confirm.ask(t('automations.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
+      <ActionMenu name={a.name} items={rowMenu(a)} />
     {/snippet}
   </DataTable>
   {#if templates.length > 0}
@@ -227,9 +233,8 @@
           {:else}{text}{/if}
         {/snippet}
         {#snippet actions(a)}
-          <button type="button" disabled={act.busy} onclick={() => openAdopt(a)}>{t('automations.templates.adopt')}</button>
-          <a class="btn secondary" href="/admin/automations/{a.id}">{t('admin.edit')}</a>
-          <button type="button" class="danger" onclick={() => confirm.ask(t('automations.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
+          <button type="button" disabled={act.busy} aria-label={`${t('automations.templates.adopt')}: ${a.name}`} onclick={() => openAdopt(a)}>{t('automations.templates.adopt')}</button>
+          <ActionMenu name={a.name} items={rowMenu(a)} />
         {/snippet}
       </DataTable>
     </section>

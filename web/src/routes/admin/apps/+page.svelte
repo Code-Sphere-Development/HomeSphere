@@ -21,6 +21,7 @@
   import { errorMessage } from '$lib/errors';
   import AccessEditor from '$lib/components/admin/AccessEditor.svelte';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+  import ActionMenu, { type MenuItem } from '$lib/components/admin/ActionMenu.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import SupervisorSection from '$lib/components/admin/SupervisorSection.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
@@ -194,12 +195,16 @@
       <button type="button" class="secondary" aria-label={t('admin.apps.move_up')} title={t('admin.apps.move_up')} disabled={a.order === 1 || act.busy} onclick={() => move(a.order - 1, -1)}>↑</button>
       <button type="button" class="secondary" aria-label={t('admin.apps.move_down')} title={t('admin.apps.move_down')} disabled={a.order === rows.length || act.busy} onclick={() => move(a.order - 1, 1)}>↓</button>
       <button type="button" class="secondary" onclick={() => openEdit(a)}>{t('admin.edit')}</button>
-      <button type="button" class="secondary" onclick={() => ((act.error = ''), (accessApp = a))}>{t('admin.apps.edit_access')}</button>
-      {#if a.kind === 'installed'}
-        <span class="meta">{t('admin.apps.remove_via_supervisor')}</span>
-      {:else}
-        <button type="button" class="danger" onclick={() => confirm.ask(t('admin.apps.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete'))}>{t('admin.delete')}</button>
-      {/if}
+      <ActionMenu
+        name={a.name}
+        items={[
+          { label: t('admin.apps.edit_access'), onclick: () => ((act.error = ''), (accessApp = a)) },
+          ...(a.kind === 'installed'
+            ? []
+            : [{ label: t('admin.delete'), danger: true, onclick: () => confirm.ask(t('admin.apps.confirm_delete', { name: a.name }), () => remove(a), t('admin.delete')) }])
+        ]}
+      />
+      {#if a.kind === 'installed'}<span class="meta">{t('admin.apps.remove_via_supervisor')}</span>{/if}
     {/snippet}
   </DataTable>
 {:else}

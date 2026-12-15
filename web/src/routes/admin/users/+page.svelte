@@ -8,6 +8,7 @@
   import { credentialsErrorMessage, errorMessage } from '$lib/errors';
   import { app } from '$lib/stores/app';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+  import ActionMenu, { type MenuItem } from '$lib/components/admin/ActionMenu.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import EmailAddresses from '$lib/components/settings/EmailAddresses.svelte';
@@ -173,6 +174,17 @@
   const call = (method: string, u: AdminUser, suffix: string) => async () => {
     if (await act.run(() => request(method, `/admin/users/${encodeURIComponent(u.id)}${suffix}`))) await load();
   };
+  /** Edit is the row's main action; the rarer ones (and deleting, which still asks) sit in the "⋯" menu. */
+  const userMenu = (u: AdminUser): MenuItem[] => [
+    { label: t('admin.users.effective'), href: `/admin/users/${encodeURIComponent(u.id)}/effective` },
+    ...(u.locked_until ? [{ label: t('admin.users.unlock'), onclick: call('POST', u, '/unlock') }] : []),
+    ...(u.totp_enrolled
+      ? [{ label: t('admin.users.totp_reset'), onclick: () => confirm.ask(t('admin.users.confirm_totp_reset', { name: u.display_name }), call('POST', u, '/totp/reset'), t('admin.users.totp_reset')) }]
+      : []),
+    ...(u.id !== $app.me?.id
+      ? [{ label: t('admin.delete'), danger: true, onclick: () => confirm.ask(t('admin.users.confirm_delete', { name: u.display_name }), call('DELETE', u, ''), t('admin.delete')) }]
+      : [])
+  ];
 </script>
 
 <svelte:head><title>{t('admin.users.title')}</title></svelte:head>
@@ -198,20 +210,7 @@
   >
     {#snippet actions(u)}
       <button type="button" class="secondary" onclick={() => openEdit(u)}>{t('admin.edit')}</button>
-      <a class="btn secondary" href={`/admin/users/${encodeURIComponent(u.id)}/effective`}>{t('admin.users.effective')}</a>
-      {#if u.locked_until}
-        <button type="button" class="secondary" onclick={call('POST', u, '/unlock')}>{t('admin.users.unlock')}</button>
-      {/if}
-      {#if u.totp_enrolled}
-        <button type="button" class="secondary" onclick={() => confirm.ask(t('admin.users.confirm_totp_reset', { name: u.display_name }), call('POST', u, '/totp/reset'), t('admin.users.totp_reset'))}>
-          {t('admin.users.totp_reset')}
-        </button>
-      {/if}
-      {#if u.id !== $app.me?.id}
-        <button type="button" class="danger" onclick={() => confirm.ask(t('admin.users.confirm_delete', { name: u.display_name }), call('DELETE', u, ''), t('admin.delete'))}>
-          {t('admin.delete')}
-        </button>
-      {/if}
+      <ActionMenu name={u.display_name} items={userMenu(u)} />
     {/snippet}
   </DataTable>
 {:else}

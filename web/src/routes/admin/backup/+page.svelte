@@ -8,6 +8,7 @@
   import { formatDate, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
+  import ActionMenu, { type MenuItem } from '$lib/components/admin/ActionMenu.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import FileUpload from '$lib/components/FileUpload.svelte';
   import OneTimeSecret from '$lib/components/admin/OneTimeSecret.svelte';
@@ -160,8 +161,13 @@
       <DataTable {columns} rows={backups} rowKey={(b) => b.name} defaultSort={{ key: 'created', dir: 'desc' }} caption={t('admin.backup.list')}>
         {#snippet actions(b)}
           <a class="btn secondary" href={`${API_BASE}/admin/backups/${encodeURIComponent(b.name)}/download`} download={b.name}>{t('admin.backup.download')}</a>
-          <button type="button" class="secondary" onclick={() => confirm.ask(t('admin.backup.confirm_restore', { name: b.name }), () => restore(b), t('admin.backup.restore'))}>{t('admin.backup.restore')}</button>
-          <button type="button" class="danger" onclick={() => confirm.ask(t('admin.backup.confirm_delete', { name: b.name }), () => remove(b), t('admin.delete'))}>{t('admin.delete')}</button>
+          <ActionMenu
+            name={b.name}
+            items={[
+              { label: t('admin.backup.restore'), onclick: () => confirm.ask(t('admin.backup.confirm_restore', { name: b.name }), () => restore(b), t('admin.backup.restore')) },
+              { label: t('admin.delete'), danger: true, onclick: () => confirm.ask(t('admin.backup.confirm_delete', { name: b.name }), () => remove(b), t('admin.delete')) }
+            ]}
+          />
         {/snippet}
       </DataTable>
     {:else}
