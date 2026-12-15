@@ -9,6 +9,7 @@
   import { states } from '$lib/ws';
   import type { WidgetProps } from '../contract';
   import { deviceSource } from '../device-source';
+  import { fitRows } from '../fit-rows';
   import { localDay, pickWeather, upcomingDays, upcomingHours, weatherView } from '../home-data';
   import { weatherIcon } from '../weather-icons';
 
@@ -19,6 +20,9 @@
    * (default 5, 1–7: weekday, symbol, high/low, chance of rain) and, with
    * `show_hourly`, the next hours of today. `capability_id` picks the
    * capability (none: the first one). The plugin's attribution is shown small.
+   * The day rows form a compact grid (day, symbol, chance of rain, high/low)
+   * of limited width (two columns on a wide tile); only whole rows show, as
+   * many as fit (`days` is the upper limit), with "+N weitere" below.
    */
   let { config, host }: WidgetProps = $props();
 
@@ -46,7 +50,7 @@
   };
 </script>
 
-<div class="weather">
+<div class="weather" use:fitRows={{ text: (n) => host.t('widgets.more_rows', { n }), rows: '.days li' }}>
   {#if !$deviceSource.loaded}
     <p class="meta" role="status">{host.t('common.loading')}</p>
   {:else if !source || !view}
@@ -123,6 +127,7 @@
   }
   .main {
     display: grid;
+    flex: 1 1 6rem;
     min-width: 0;
   }
   .temp {
@@ -174,21 +179,34 @@
     font-size: var(--font-size-s);
     font-variant-numeric: tabular-nums;
   }
+  /* Compact rows of limited width: the temperatures stay near the day instead of far right. */
   .days {
     display: grid;
     gap: var(--space-1);
+    max-width: 26rem;
   }
   .days li {
     display: grid;
-    grid-template-columns: minmax(3rem, 1fr) auto minmax(2.5rem, auto) minmax(4rem, auto);
+    grid-template-columns: minmax(3rem, 5.5rem) 1.5rem 3.25rem minmax(4rem, 1fr);
     align-items: center;
     gap: var(--space-3);
+  }
+  @container tile (min-width: 36rem) {
+    .days {
+      max-width: none;
+      grid-template-columns: repeat(2, minmax(0, 24rem));
+      column-gap: var(--space-6, 2rem);
+    }
   }
   .range {
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
   .attr {
+    order: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     margin: auto 0 0;
     font-size: var(--font-size-xs, 0.75rem);
   }
@@ -205,12 +223,13 @@
   }
   @container tile (max-width: 19rem) {
     .days li {
-      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-columns: minmax(0, 1fr) 1.5rem auto;
     }
     .days .rain {
       display: none;
     }
     .facts {
+      flex-basis: 100%;
       margin-left: 0;
     }
   }

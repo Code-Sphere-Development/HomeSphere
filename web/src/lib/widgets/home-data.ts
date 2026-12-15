@@ -220,6 +220,27 @@ export interface PresenceRow {
   uncertain: boolean;
   zone: string;
   since: string | null;
+  /** Of a person: the capability IDs of its sources (its phones), as the core lists them; empty for devices. */
+  sources: string[];
+}
+
+/** A line of the widget: a person with the devices that are its sources, or a device without a person. */
+export type PresenceEntry = PresenceRow & { devices: PresenceRow[] };
+
+/**
+ * One entry per person: the device rows that are a source of a person move
+ * under it (a phone is the person's, not a second guest); devices of nobody
+ * stay entries of their own. The order of `rows` is kept.
+ */
+export function presenceEntries(rows: PresenceRow[]): PresenceEntry[] {
+  const owner = new Map<string, PresenceRow>();
+  for (const r of rows) if (r.person) for (const id of r.sources) if (!owner.has(id)) owner.set(id, r);
+  const out: PresenceEntry[] = rows.filter((r) => r.person || !owner.has(r.capabilityId)).map((r) => ({ ...r, devices: [] }));
+  for (const r of rows) {
+    const o = owner.get(r.capabilityId);
+    if (!r.person && o) out.find((e) => e.capabilityId === o.capabilityId)?.devices.push(r);
+  }
+  return out;
 }
 
 /** Initials for the avatar: first letters of up to two words. */
@@ -271,7 +292,8 @@ export function presenceRows(devices: Device[], live: Live, opts: { devices?: bo
       kind: on === undefined ? 'unknown' : on ? 'home' : 'away',
       uncertain: bool(s.reported, 'uncertain') === true,
       zone,
-      since: s.reported_at
+      since: s.reported_at,
+      sources: person && Array.isArray(cap.attributes?.sources) ? cap.attributes.sources.filter((v): v is string => typeof v === 'string') : []
     });
   }
   // include_ids: exactly this order; otherwise home first, then by name.
@@ -293,6 +315,8 @@ export interface TempRow {
 export interface TempGroup {
   areaId: string;
   area: string;
+  /** Position of the room's floor in the core's order (devices come sorted by floor); rooms without floor or room last. */
+  floorRank: number;
   rows: TempRow[];
 }
 
@@ -308,8 +332,8 @@ const unitOfCap = (cap: Capability, s: CapabilityState): string =>
   str(s.reported, 'unit') ?? (typeof cap.attributes?.unit === 'string' ? cap.attributes.unit : (DEFAULT_UNITS[cap.display_type] ?? ''));
 
 /**
- * All temperature sensors grouped by room (rooms by name, "ohne Raum" last, the
- * sensors of a room by name), with the humidity of the same device if it has
+ * All temperature sensors grouped by room (rooms by floor, then name, "ohne Raum"
+ * last, the sensors of a room by name), with the humidity of the same device if it has
  * one. config: area_ids (empty: every room), include_ids (non-empty: only
  * these sensors, which may also be humidity or pressure sensors), exclude_ids.
  * Rooms without sensors are not listed.
@@ -319,6 +343,9 @@ export function temperatureGroups(devices: Device[], live: Live, config: Record<
   const include = idList(config, 'include_ids');
   const exclude = new Set(idList(config, 'exclude_ids'));
   const groups = new Map<string, TempGroup>();
+  // The floors in the order of the device list (the core sorts it by floor level, then room name).
+  const floorRank = new Map<string, number>();
+  for (const d of devices) if (d.area?.floor_id && !floorRank.has(d.area.floor_id)) floorRank.set(d.area.floor_id, floorRank.size);
   for (const { device, cap } of visibleCaps(devices)) {
     const listed = include.includes(cap.id);
     if (!(isTemperature(cap) || (listed && isMeasure(cap))) || !inAreas(device, areas) || exclude.has(cap.id)) continue;
@@ -335,13 +362,13 @@ export function temperatureGroups(devices: Device[], live: Live, config: Record<
       humidity: cap.display_type === 'temperature' && hs && hs.availability !== 'unavailable' ? (num(hs.reported, 'value') ?? null) : null
     };
     const key = device.area?.id ?? '';
-    const g = groups.get(key) ?? { areaId: key, area: areaName(device), rows: [] };
+    const g = groups.get(key) ?? { areaId: key, area: areaName(device), floorRank: floorRank.get(device.area?.floor_id ?? '') ?? Number.MAX_SAFE_INTEGER, rows: [] };
     g.rows.push(row);
     groups.set(key, g);
   }
   const out = [...groups.values()];
   for (const g of out) g.rows.sort((a, b) => compareNames(a.name, b.name) || a.capabilityId.localeCompare(b.capabilityId));
-  return out.sort((a, b) => compareAreaNames(a.area, b.area) || a.areaId.localeCompare(b.areaId));
+  return out.sort((a, b) => (!a.area !== !b.area ? (a.area ? -1 : 1) : a.floorRank - b.floorRank || compareAreaNames(a.area, b.area) || a.areaId.localeCompare(b.areaId)));
 }
 
 export type Trend = 'up' | 'down' | 'flat';

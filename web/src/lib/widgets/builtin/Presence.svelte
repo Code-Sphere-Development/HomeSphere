@@ -8,32 +8,39 @@
   import { entryIcon, entryName, presenceOpts, shows } from '../display';
   import { fitRows } from '../fit-rows';
   import Icon from '$lib/components/Icon.svelte';
-  import { initials, presenceRows, sinceText, visibleCaps, type PresenceRow } from '../home-data';
+  import { initials, presenceEntries, presenceRows, sinceText, visibleCaps, type PresenceEntry } from '../home-data';
 
   /**
-   * `presence` (Anwesenheit): who is home. The persons of the helpers and the
-   * devices with a presence sensor (e.g. the HomeSphere app, with its zone);
-   * home first, then by name, each with initials, the state and "seit
-   * <Zeit>" from its last change. `show_devices` false: persons only. `include_ids` (only these, in this
+   * `presence` (Anwesenheit): who is home. One line per person (the persons
+   * of the helpers) and per device with a presence sensor that belongs to
+   * nobody; home first, then by name, each with initials, the state and
+   * "seit <Zeit>" from its last change. The phones of a person are muted
+   * behind the state ("Zu Hause seit 15:10 · iPhone Anna"), a zone that only
+   * repeats the state is left out. The header says "1 von 2 zu Hause".
+   * `show_devices` false: persons only. `include_ids` (only these, in this
    * order) and `exclude_ids` choose the entries.
    * Display: `show_detail` (the state line), `show_icon` (the avatar),
    * `labels` and `icons` per entry (an icon replaces the initials).
    */
   let { config, host }: WidgetProps = $props();
 
-  const rows = $derived(presenceRows($deviceSource.devices, (id) => $states.get(id), presenceOpts(config)));
+  const entries = $derived(presenceEntries(presenceRows($deviceSource.devices, (id) => $states.get(id), presenceOpts(config))));
   const showDetail = $derived(shows(config, 'show_detail'));
   const showIcon = $derived(shows(config, 'show_icon'));
-  const home = $derived(rows.filter((r) => r.kind === 'home').length);
+  const home = $derived(entries.filter((r) => r.kind === 'home').length);
   const at = $derived(new Date($now));
-  const detail = (r: PresenceRow) =>
-    [
-      host.t(`widgets.presence.${r.kind}`) + (r.uncertain ? ` · ${host.t('widgets.presence.uncertain')}` : ''),
-      r.kind !== 'unknown' ? r.zone : '',
-      r.kind !== 'unknown' ? sinceText(r.since, at, host.t) : ''
-    ]
+  const norm = (v: string) => v.toLocaleLowerCase().replace(/[\s-]/g, '');
+  /** "Zu Hause seit 15:10 · iPhone Anna": state (and a zone that says more than the state), since, then the devices. */
+  const detail = (r: PresenceEntry) => {
+    const state = host.t(`widgets.presence.${r.kind}`);
+    const known = r.kind !== 'unknown';
+    const zone = known ? r.zone || (r.kind === 'away' ? (r.devices.find((d) => d.zone)?.zone ?? '') : '') : '';
+    const head = [state + (r.uncertain ? ` · ${host.t('widgets.presence.uncertain')}` : ''), zone && norm(zone) !== norm(state) ? zone : '']
       .filter(Boolean)
       .join(' · ');
+    const since = known ? sinceText(r.since, at, host.t) : '';
+    return [since ? `${head} ${since}` : head, ...r.devices.map((d) => entryName(config, d.capabilityId, d.name))].join(' · ');
+  };
 
   const watcher = createCapabilityWatcher();
   $effect(() =>
@@ -48,22 +55,22 @@
 
 <div class="presence" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
   <div class="summary">
-    {#if rows.length > 0}
-      <strong class="big">{host.t('widgets.presence.home_count', { n: home })}</strong>
+    {#if entries.length > 0}
+      <strong class="big">{host.t('widgets.presence.home_of', { n: home, total: entries.length })}</strong>
       <span class="meta">{host.t('widgets.presence.title')}</span>
     {:else}
       <span class="meta">{host.t($deviceSource.loaded ? 'widgets.presence.empty' : 'common.loading')}</span>
     {/if}
   </div>
   <div class="full">
-  <h3>{host.t('widgets.presence.title')}{#if rows.length > 0} <span class="count">{host.t('widgets.presence.home_count', { n: home })}</span>{/if}</h3>
+  <h3>{host.t('widgets.presence.title')}{#if entries.length > 0} <span class="count">{host.t('widgets.presence.home_of', { n: home, total: entries.length })}</span>{/if}</h3>
   {#if !$deviceSource.loaded}
     <p class="meta" role="status">{host.t('common.loading')}</p>
-  {:else if rows.length === 0}
+  {:else if entries.length === 0}
     <p class="meta">{host.t('widgets.presence.empty')}</p>
   {:else}
     <ul>
-      {#each rows as r (r.capabilityId)}
+      {#each entries as r (r.capabilityId)}
         <li data-kind={r.kind}>
           {#if showIcon}
             {@const own = entryIcon(config, r.capabilityId)}
@@ -71,7 +78,7 @@
           {/if}
           <span class="who">
             <span class="name">{entryName(config, r.capabilityId, r.name)}</span>
-            {#if showDetail}<span class="meta">{detail(r)}</span>{/if}
+            {#if showDetail}<span class="meta" title={detail(r)}>{detail(r)}</span>{/if}
           </span>
         </li>
       {/each}
@@ -129,8 +136,11 @@
     background: var(--color-accent);
     color: var(--color-accent-text);
   }
-  li[data-kind='away'] {
-    opacity: 0.8;
+  /* Away: a visible ring and the full text colour, not a faded avatar (contrast in light and dark). */
+  li[data-kind='away'] .avatar,
+  li[data-kind='unknown'] .avatar {
+    color: var(--color-text);
+    border-color: var(--color-border);
   }
   .who {
     display: grid;
@@ -143,9 +153,11 @@
     font-weight: 600;
   }
   .who .meta {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   /* Narrow: smaller avatars, the detail line is cut by ellipsis. */
   @container tile (max-width: 14rem) {

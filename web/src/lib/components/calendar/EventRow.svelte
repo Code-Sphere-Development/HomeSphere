@@ -16,6 +16,7 @@
     now,
     t,
     compact = false,
+    dense = false,
     showCalendar = true,
     onclick
   }: {
@@ -27,16 +28,37 @@
     t: (key: string, params?: Record<string, string | number>) => string;
     /** One tight line: time and title, calendar as a dot (its name stays in the accessible name), no location. */
     compact?: boolean;
+    /** The agenda's one-line row: start time (the end follows from 28rem width on, and is in the title), colour dot, title up to two lines, location muted behind it (hidden when narrow, still read out). */
+    dense?: boolean;
     /** Colour dot and calendar name (default true); false drops both, also from the accessible name. */
     showCalendar?: boolean;
     onclick: () => void;
   } = $props();
 
   const title = $derived(eventTitle(event, t));
+  /** "15:30 – 16:15" shows as "15:30"; "Ganztägig", "ab 08:00", "bis 15:00" stay. */
+  const short = $derived(time.split(' – ')[0]);
+  const end = $derived(time.split(' – ')[1] ?? '');
+  const hover = $derived([`${time} · ${title}`, event.location, showCalendar ? event.calendar_name : ''].filter(Boolean).join(' · '));
 </script>
 
 <!-- No aria-label: the content (time, "jetzt", title, location, calendar) is the name. -->
 <div class="row">
+{#if dense && !compact}
+<button type="button" class="item dense" title={hover} {onclick}>
+  <span class="time">
+    <span class="t-short" aria-hidden="true" data-end={end || undefined}>{short}</span>
+    <span class="sr">{time}</span>
+  </span>
+  {#if showCalendar}<span class="dot" style:background={colorOf(event.color, event.calendar_id)} aria-hidden="true"></span>{/if}
+  <span class="body">
+    {#if isRunning(event, now)}<span class="now">{t('calendar.now')}</span>{/if}
+    <span class="title" class:private={event.private}>{title}</span>
+    {#if event.location}<span class="loc">· {event.location}</span>{/if}
+    {#if showCalendar}<span class="calname sr">{event.calendar_name}</span>{/if}
+  </span>
+</button>
+{:else}
 <button type="button" class="item" class:compact {onclick}>
   <span class="time">
     {time}
@@ -48,6 +70,7 @@
     {#if showCalendar}<span class="sub cal"><span class="dot" style:background={colorOf(event.color, event.calendar_id)} aria-hidden="true"></span><span class="calname">{event.calendar_name}</span></span>{/if}
   </span>
 </button>
+{/if}
 </div>
 
 <style>
@@ -166,20 +189,104 @@
   }
   /* Narrow: time on its own line above the title, the body takes the full width. */
   @container evrow (max-width: 20rem) {
-    .item:not(.compact) {
+    .item:not(.compact):not(.dense) {
       flex-direction: column;
       gap: 2px;
     }
-    .item:not(.compact) .time {
+    .item:not(.compact):not(.dense) .time {
       width: auto;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: var(--space-2);
     }
-    .item:not(.compact) .body {
+    .item:not(.compact):not(.dense) .body {
       width: 100%;
       flex: none;
+    }
+  }
+  /* dense: the agenda's one-line row */
+  .dense {
+    position: relative;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 2rem;
+  }
+  @media (pointer: coarse) {
+    .dense {
+      min-height: 2.75rem;
+      align-items: center;
+    }
+  }
+  .dense .time {
+    display: block;
+    min-width: 3.6rem;
+    white-space: nowrap;
+  }
+  .dense .dot {
+    align-self: center;
+  }
+  .dense .body {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .dense .loc {
+    margin-inline-start: var(--space-1);
+    font-size: var(--font-size-s);
+    color: var(--color-text-muted);
+  }
+  .dense .now {
+    margin-inline-end: var(--space-1);
+    padding: 0 var(--space-1);
+    border-radius: var(--radius-s);
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+    font-size: var(--font-size-s);
+    font-weight: 600;
+  }
+  /* visually hidden, still read out */
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  @container evrow (min-width: 28rem) {
+    .dense .t-short[data-end]::after {
+      content: ' – ' attr(data-end);
+    }
+    .dense .time {
+      min-width: 6.2rem;
+    }
+  }
+  /* Very narrow: the time on a line of its own, dot and title below. */
+  @container evrow (max-width: 14rem) {
+    .dense {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
+    .dense .time {
+      flex-basis: 100%;
+      min-width: 0;
+      font-size: var(--font-size-s);
+    }
+    .dense .body {
+      flex: 1 1 0;
+    }
+  }
+  @container evrow (max-width: 20rem) {
+    .dense .loc {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
     }
   }
   .dot {

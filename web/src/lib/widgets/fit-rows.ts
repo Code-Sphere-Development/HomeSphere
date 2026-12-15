@@ -3,15 +3,16 @@
  * the tile, the rows that would be cut off are hidden and a last line
  * "+N weitere" says how many there are, instead of a row cut in half while
  * scrolling. Put it on the scrolling container; rows are its `li` elements
- * (a `section` whose rows are all hidden is hidden too). `text(n)` gives the
+ * (a `section` whose rows are all hidden is hidden too; `rows` is another
+ * selector for them, e.g. `.days li`). `text(n)` gives the
  * line's text; with `onmore` the line is a button (for "show all").
  * Idempotent: re-fits on resize and when rows come or go.
  */
-export type FitRowsParam = ((n: number) => string) | { text: (n: number) => string; onmore?: () => void };
-const parts = (p: FitRowsParam) => (typeof p === 'function' ? { text: p, onmore: undefined } : p);
+export type FitRowsParam = ((n: number) => string) | { text: (n: number) => string; onmore?: () => void; rows?: string };
+const parts = (p: FitRowsParam) => (typeof p === 'function' ? { text: p, onmore: undefined, rows: 'li' } : { rows: 'li', ...p });
 
 export function fitRows(node: HTMLElement, param: FitRowsParam) {
-  let { text: label, onmore } = parts(param);
+  let { text: label, onmore, rows: rowSelector } = parts(param);
   let button: HTMLButtonElement | null = null;
   const setText = (s: string) => {
     if (!onmore) {
@@ -45,7 +46,7 @@ export function fitRows(node: HTMLElement, param: FitRowsParam) {
 
   function fit() {
     frame = 0;
-    const rows = Array.from(node.querySelectorAll<HTMLElement>('li'));
+    const rows = Array.from(node.querySelectorAll<HTMLElement>(rowSelector));
     for (const r of rows) r.style.display = '';
     syncSections();
     const hadFocus = !!button && document.activeElement === button;
@@ -79,7 +80,7 @@ export function fitRows(node: HTMLElement, param: FitRowsParam) {
 
   return {
     update(next: FitRowsParam) {
-      ({ text: label, onmore } = parts(next));
+      ({ text: label, onmore, rows: rowSelector } = parts(next));
       schedule();
     },
     destroy() {

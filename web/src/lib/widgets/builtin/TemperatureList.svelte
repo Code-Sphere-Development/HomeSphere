@@ -11,17 +11,21 @@
   import { fitRows } from '../fit-rows';
   import { cachedHistory } from '../history-cache';
   import { inView } from '../in-view';
+  import { stripRoom } from '../room-name';
   import { linePath, toSeries, type Series } from './series';
   import { temperatureGroups, trendOf, type Trend } from '../home-data';
 
   /**
-   * `temperature_list` (Temperaturen): all temperature sensors grouped by
-   * room (rooms by name, sensors by name), each with its value, the humidity
-   * of the same device and a trend arrow (last hour). config: `area_ids`
-   * (only these rooms), `include_ids` (only these sensors), `exclude_ids`.
-   * Display: `show_area` (room headings), `show_humidity`, `show_trend`,
-   * `show_sparkline` (the last 24 hours as a faint line behind each row,
-   * loaded lazily once the widget is on screen and cached for ten minutes),
+   * `temperature_list` (Temperaturen): all temperature sensors in the order
+   * floor, room, sensor name, each with its value, the humidity of the same
+   * device and a trend arrow (last hour). config: `area_ids` (only these
+   * rooms), `include_ids` (only these sensors), `exclude_ids`.
+   * Display: `show_area` (the room names the rows: "Küche" for a room with
+   * one sensor, "Küche · Klimasensor" for a room with several; the sensor
+   * name is the tooltip; no heading rows), `show_humidity`, `show_trend`,
+   * `show_sparkline` (the last 24 hours as a small line in a column of its
+   * own between name and value when the row is wide enough, else only the
+   * arrow; loaded lazily once the widget is on screen and cached for ten minutes),
    * `labels`, `icons` and `colors` per sensor (see ../display). A sensor named
    * in `include_ids` may also be a humidity or pressure sensor.
    */
@@ -89,9 +93,22 @@
   // Compact summary: the mean of all temperatures.
   const values = $derived(groups.flatMap((g) => g.rows).filter((r) => r.value !== null && r.kind === 'temperature'));
   const mean = $derived(values.length === 0 ? null : values.reduce((n, r) => n + (r.value ?? 0), 0) / values.length);
+
+  /** One row per sensor, in the order of the groups (floor, room, sensor). */
+  const list = $derived(
+    groups.flatMap((g) =>
+      g.rows.map((r) => {
+        const custom = entryName(config, r.capabilityId, r.name);
+        const named = custom !== r.name; // a label chosen for the sensor wins
+        const label = named || !showArea || !g.area ? custom : g.rows.length === 1 ? g.area : `${g.area} · ${stripRoom(r.name, g.area)}`;
+        const who = named || !showArea || !g.area ? custom : `${r.name} (${g.area})`;
+        return { r, label, title: showHumidity && r.humidity !== null ? `${who} · ${one(r.humidity)} %` : who };
+      })
+    )
+  );
 </script>
 
-<div class="temps" use:fitRows={(n) => host.t('widgets.more_rows', { n })} use:inView={(v) => (onScreen = v)}>
+<div class="temps" class:has-spark={showSpark} use:fitRows={(n) => host.t('widgets.more_rows', { n })} use:inView={(v) => (onScreen = v)}>
   <div class="summary">
     {#if mean !== null}
       <strong class="big">{one(mean)} {values[0]?.unit}</strong>
@@ -101,32 +118,27 @@
     {/if}
   </div>
   <div class="full">
-  <h3>{host.t('widgets.temperatures.title')}</h3>
+  <h3>{host.t('widgets.temperatures.title')}{#if mean !== null} <span class="count">Ø {one(mean)} {values[0]?.unit}</span>{/if}</h3>
   {#if !$deviceSource.loaded}
     <p class="meta" role="status">{host.t('common.loading')}</p>
   {:else if groups.length === 0}
     <p class="meta">{host.t('widgets.temperatures.empty')}</p>
   {:else}
-    {#each groups as g (g.areaId)}
-      <section>
-        {#if showArea}<h4>{g.area || host.t('devices.no_area')}</h4>{/if}
-        <ul>
-          {#each g.rows as r (r.capabilityId)}
-            {@const tr = trend(r.capabilityId, r.value)}
-            {@const own = entryIcon(config, r.capabilityId)}
-            {@const color = entryColor(config, r.capabilityId)}
-            {@const spark = showSpark ? sparks[r.capabilityId] : null}
-            <li style:--row-color={color}>
-              {#if spark}<svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" data-testid="sparkline"><path d={linePath(spark, 100, 24, 2)} fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" /></svg>{/if}
-              <span class="name">{#if color}<span class="dot" aria-hidden="true"></span>{/if}{#if own}<Icon path={own} size="1.1em" />{/if}{entryName(config, r.capabilityId, r.name)}</span>
-              {#if showHumidity && r.humidity !== null}<span class="meta hum">{one(r.humidity)} %</span>{:else}<span></span>{/if}
-              <span class="value">{r.value === null ? '–' : `${one(r.value)} ${r.unit}`}</span>
-              <span class="trend">{#if showTrend && tr}<Icon path={icons[tr]} size="1.1em" label={host.t(`widgets.temperatures.trend.${tr}`)} />{/if}</span>
-            </li>
-          {/each}
-        </ul>
-      </section>
-    {/each}
+    <ul>
+      {#each list as { r, label, title } (r.capabilityId)}
+        {@const tr = trend(r.capabilityId, r.value)}
+        {@const own = entryIcon(config, r.capabilityId)}
+        {@const color = entryColor(config, r.capabilityId)}
+        {@const spark = showSpark ? sparks[r.capabilityId] : null}
+        <li style:--row-color={color} {title}>
+          <span class="name">{#if color}<span class="dot" aria-hidden="true"></span>{/if}{#if own}<Icon path={own} size="1.1em" />{/if}{label}</span>
+          {#if showSpark}<span class="sparkcell">{#if spark}<svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" data-testid="sparkline"><path d={linePath(spark, 100, 24, 2)} fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" /></svg>{/if}</span>{/if}
+          {#if showHumidity && r.humidity !== null}<span class="meta hum">{one(r.humidity)} %</span>{:else}<span></span>{/if}
+          <span class="value">{r.value === null ? '–' : `${one(r.value)} ${r.unit}`}</span>
+          <span class="trend">{#if showTrend && tr}<Icon path={icons[tr]} size="1.1em" label={host.t(`widgets.temperatures.trend.${tr}`)} />{/if}</span>
+        </li>
+      {/each}
+    </ul>
   {/if}
   </div>
 </div>
@@ -146,18 +158,15 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .count {
+    margin-inline-start: var(--space-1);
+    font-weight: 400;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-s);
+    font-variant-numeric: tabular-nums;
+  }
   .summary {
     display: none;
-  }
-  h4 {
-    margin: var(--space-2) 0 var(--space-1);
-    font-size: var(--font-size-s);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: var(--color-text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   ul {
     list-style: none;
@@ -188,14 +197,25 @@
     border-radius: 50%;
     background: var(--row-color);
   }
+  /* The sparkline has a column of its own between name and value, only when the row is wide enough. */
+  .sparkcell {
+    display: none;
+    min-width: 0;
+  }
   .spark {
-    position: absolute;
-    inset: 0;
+    display: block;
     width: 100%;
-    height: 100%;
+    height: 1.5rem;
     color: var(--row-color, var(--color-text-muted));
-    opacity: 0.34;
-    pointer-events: none;
+    opacity: 0.75;
+  }
+  @container tile (min-width: 26rem) {
+    .has-spark li {
+      grid-template-columns: minmax(0, 1fr) minmax(4rem, 7rem) auto auto 1.5rem;
+    }
+    .sparkcell {
+      display: block;
+    }
   }
   .value,
   .hum,
@@ -214,8 +234,8 @@
   .trend {
     color: var(--color-text-muted);
   }
-  /* Narrow: no humidity column. */
-  @container tile (max-width: 14rem) {
+  /* Narrow: no humidity column (it is in the row's tooltip), the name keeps the room. */
+  @container tile (max-width: 17rem) {
     li {
       grid-template-columns: minmax(0, 1fr) auto 1.25rem;
       gap: var(--space-2);

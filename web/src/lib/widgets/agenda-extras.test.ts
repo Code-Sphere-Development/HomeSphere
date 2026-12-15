@@ -158,3 +158,34 @@ test('EventRow: row is a width container; a long calendar name (e-mail) stays on
   expect(container.querySelector('li > .row > .item')).toBeTruthy();
   expect(container.querySelector('.calname')?.textContent).toBe('sehr.langer.name@example.com');
 });
+
+test('dense (default): one line per event with the start time, colour dot, location behind the title; the full text stays readable', async () => {
+  events = [{ ...ev('a', 'Zahnarzt', '2026-11-24', '14:00'), end: at('2026-11-24', '15:00') }];
+  const { container } = render(CalendarAgenda, props({ days: 4 }));
+  await screen.findByText('Zahnarzt');
+  const item = container.querySelector('.item.dense')!;
+  expect(item).toBeTruthy();
+  expect(item.querySelector('.t-short')!.textContent).toBe('14:00');
+  expect(item.querySelector('.t-short')!.getAttribute('data-end')).toBe('15:00');
+  expect(item.querySelector('.loc')!.textContent).toContain('Ort');
+  expect(item.querySelector('.dot')).toBeTruthy();
+  // No line of its own for location or calendar; the button's name and tooltip carry everything.
+  expect(item.querySelector('.sub')).toBeNull();
+  expect(item.getAttribute('title')).toBe('14:00 – 15:00 · Zahnarzt · Ort · Familie');
+  expect(screen.getByRole('button', { name: /14:00 – 15:00\s*Zahnarzt\s*· Ort\s*Familie/ })).toBeTruthy();
+  cleanup();
+  const old = render(CalendarAgenda, props({ days: 4, detailed: true }));
+  await screen.findByText('Zahnarzt');
+  expect(old.container.querySelector('.item.dense')).toBeNull();
+  expect(old.container.querySelector('.sub')).toBeTruthy();
+});
+
+test('agenda has a title with a muted count, like the other lists', async () => {
+  events = [ev('a', 'Zahnarzt', '2026-11-24', '14:00'), ev('b', 'Training', '2026-11-25', '10:00')];
+  const { container } = render(CalendarAgenda, props({ days: 4 }));
+  await screen.findByText('Zahnarzt');
+  expect(container.querySelector('h3')!.textContent).toMatch(/Termine\s*2 Termine/);
+  expect(container.querySelector('h3 .count')).toBeTruthy();
+  const schema = (specs as unknown as { type: string; config_schema: { properties: Record<string, { default?: boolean }> } }[]).find((s) => s.type === 'calendar_agenda')!.config_schema;
+  expect(schema.properties.detailed.default).toBe(false);
+});

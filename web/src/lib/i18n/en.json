@@ -2666,6 +2666,7 @@
     "presence": {
       "title": "Presence",
       "home_count": "{n} at home",
+      "home_of": "{n} of {total} home",
       "empty": "No persons or devices with presence.",
       "home": "At home",
       "away": "Away",
@@ -2688,7 +2689,8 @@
       "empty": "No window or door sensors.",
       "open": "open",
       "open_since": "open {since}",
-      "closed": "closed"
+      "closed": "closed",
+      "closed_short": "closed"
     },
     "battery": {
       "charging": "charging",
@@ -3085,6 +3087,7 @@
       "max_events": "At most this many events (compact)",
       "show_calendar": "Show calendar",
       "compact": "Compact (one line per event)",
+      "detailed": "Detailed (location and calendar on their own lines)",
       "agenda_weather": "Weather per day (weather source)",
       "shortcuts": "Shortcuts (up to 8)",
       "shortcut_name": "Name",
@@ -4543,6 +4546,9 @@
     "no_calendars": "There are no calendars for you yet.",
     "failed": "The events could not be loaded.",
     "agenda": {
+      "title": "Agenda",
+      "count": "{n} events",
+      "count_one": "1 event",
       "empty": "No events in the next {n} days.",
       "empty_one": "No events today.",
       "add": "+ Event",

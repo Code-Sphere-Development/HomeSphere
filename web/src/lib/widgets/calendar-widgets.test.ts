@@ -104,7 +104,7 @@ test('agenda groups and sorts', async () => {
     ev('t', 'Training', { start: at('2026-11-25', '10:00'), end: at('2026-11-25', '11:00') }),
     ev('w', 'Elternabend', { start: at('2026-11-26', '19:00'), end: at('2026-11-26', '20:00') })
   ];
-  render(CalendarAgenda, props({ days: 14 }));
+  render(CalendarAgenda, props({ days: 14, detailed: true }));
   const heads = await screen.findAllByRole('heading', { level: 4 });
   expect(heads.map((h) => h.textContent)).toEqual(['Heute', 'Morgen', 'Do., 26. Nov.']);
   expect(calls.find((c) => c.path.startsWith('/calendars/events'))?.path).toBe('/calendars/events?from=2026-11-24&to=2026-12-08');

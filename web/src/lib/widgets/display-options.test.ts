@@ -368,12 +368,12 @@ test('TemperatureList: hide room headings, humidity and trend; own name', async 
   api.devices = [d];
   const { container, unmount } = render(TemperatureList, props());
   await waitFor(() => expect(container.querySelectorAll('li').length).toBe(1));
-  expect(container.querySelector('h4')).toBeTruthy();
+  expect(container.querySelector('h4')).toBeNull();
+  expect(container.querySelector('li .name')!.textContent).toBe('Bad'); // the room names the row
   expect(container.querySelector('li .hum')).toBeTruthy();
   unmount();
   const second = render(TemperatureList, props({ show_area: false, show_humidity: false, show_trend: false, labels: { [idOf(d)]: 'Bad oben' } }));
   await waitFor(() => expect(second.container.querySelectorAll('li').length).toBe(1));
-  expect(second.container.querySelector('h4')).toBeNull();
   expect(second.container.querySelector('li .hum')).toBeNull();
   expect(second.container.querySelector('li .name')!.textContent).toBe('Bad oben');
 });
@@ -405,6 +405,28 @@ test('fitRows hides the rows that do not fit and says how many are missing', asy
   await waitFor(() => expect(node.querySelector('.more-rows')!.textContent).toBe('+5 more'));
   action.destroy();
   expect(node.querySelector('.more-rows')).toBeNull();
+  node.remove();
+});
+
+test('fitRows with a row selector only hides those rows', async () => {
+  const node = document.createElement('div');
+  const hours = document.createElement('ul');
+  hours.className = 'hours';
+  const days = document.createElement('ul');
+  days.className = 'days';
+  for (let i = 0; i < 3; i++) hours.append(document.createElement('li'));
+  for (let i = 0; i < 6; i++) days.append(document.createElement('li'));
+  node.append(hours, days);
+  const shown = () => [...node.querySelectorAll('li')].filter((li) => li.style.display !== 'none').length;
+  Object.defineProperty(node, 'scrollHeight', { get: () => (shown() + (node.querySelector('.more-rows') ? 1 : 0)) * 10, configurable: true });
+  Object.defineProperty(node, 'clientHeight', { get: () => 70, configurable: true });
+  document.body.append(node);
+  const action = fitRows(node, { text: (k) => `+${k}`, rows: '.days li' });
+  await waitFor(() => expect(node.querySelector('.more-rows')).toBeTruthy());
+  expect([...hours.querySelectorAll('li')].every((li) => li.style.display !== 'none')).toBe(true);
+  expect([...days.querySelectorAll('li')].filter((li) => li.style.display === 'none').length).toBe(3);
+  expect(node.querySelector('.more-rows')!.textContent).toBe('+3');
+  action.destroy();
   node.remove();
 });
 

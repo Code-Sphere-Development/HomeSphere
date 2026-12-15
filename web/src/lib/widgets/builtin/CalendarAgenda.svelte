@@ -16,6 +16,7 @@
   import type { WidgetProps } from '../contract';
   import { deviceSource } from '../device-source';
   import { pickWeather, weatherView } from '../home-data';
+  import { fitRows } from '../fit-rows';
   import { weatherIcon } from '../weather-icons';
 
   /**
@@ -27,6 +28,10 @@
    * running events say "jetzt". A click opens the event dialog; "+ Termin"
    * shows when the viewer may write to a calendar.
    * `show_calendar` (default true) shows or hides the calendar of each event.
+   * Each event is one line (start time, calendar colour dot, title up to two
+   * lines, location muted behind it) and only whole lines show, with "+N
+   * weitere" below; `detailed` brings back the old rows with location and
+   * calendar on lines of their own.
    * `compact`: one tight line per event, at most `max_events` (default 3) in
    * all. `weather_capability_id`: a weather capability (weather contract)
    * whose daily forecast adds a symbol with high/low to each day's heading.
@@ -37,6 +42,7 @@
   const days = $derived(Number.isInteger(config.days) && (config.days as number) >= 1 ? Math.min(31, config.days as number) : 7);
   const compact = $derived(config.compact === true);
   const showCalendar = $derived(config.show_calendar !== false);
+  const dense = $derived(config.detailed !== true);
   const count = (v: unknown, def: number, top: number) => (Number.isInteger(v) && (v as number) >= 1 ? Math.min(top, v as number) : def);
   const max = $derived(compact ? count(config.max_events, 3, 50) : count(config.max_items, 20, 100));
 
@@ -59,6 +65,7 @@
   const hidden = $derived(followsSelection(config) ? $hiddenCalendars : []);
   const groups = $derived(data ? agendaGroups(filterEvents(data.events, hidden), data.today, days, max) : []);
   /** The widget's own calendars: "+ Termin" and the dialog offer only these. */
+  const total = $derived(groups.reduce((n, g) => n + g.items.length, 0));
   const own = $derived(data ? widgetCalendars(data.calendars, ids) : []);
   const canAdd = $derived(writableCalendars(own).length > 0);
 
@@ -74,6 +81,10 @@
 </script>
 
 <div class="agenda" class:compact>
+  {#if data && data.calendars.length > 0 && groups.length > 0}
+    <h3>{host.t('calendar.agenda.title')} <span class="count">{host.t(total === 1 ? 'calendar.agenda.count_one' : 'calendar.agenda.count', { n: total })}</span></h3>
+  {/if}
+  <div class="list" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
   {#if $feed.status === 'failed'}
     <p class="meta" role="status">{host.t('calendar.failed')}</p>
   {:else if $feed.status === 'denied'}
@@ -90,19 +101,20 @@
           <h4><span>{dayHeading(g.day, data.today, host.t, formatDay)}</span>{#if wx}<span class="wx" data-testid="day-weather"><Icon path={weatherIcon(wx.condition)} size="1.25em" label={host.t(`widgets.weather.conditions.${wx.condition}`)} /><span>{deg(wx.max)} / {deg(wx.min)}</span></span>{/if}</h4>
           <ul>
             {#each g.items as it (it.event.calendar_id + '|' + it.event.occ_key)}
-              <li><EventRow event={it.event} time={timeText(it.event, host.t, formatClock, g.day)} now={$now} t={host.t} {compact} {showCalendar} onclick={() => (dialog = { event: it.event })} /></li>
+              <li><EventRow event={it.event} time={timeText(it.event, host.t, formatClock, g.day)} now={$now} t={host.t} {compact} {dense} {showCalendar} onclick={() => (dialog = { event: it.event })} /></li>
             {/each}
           </ul>
         </section>
       {/each}
     {/if}
-    {#if canAdd}
-      <div class="foot">
-        <button type="button" class="secondary" aria-label={host.t('calendar.agenda.add_label')} onclick={() => (dialog = { event: null })}>{host.t('calendar.agenda.add')}</button>
-      </div>
-    {/if}
   {:else}
     <p class="meta" role="status">{host.t('common.loading')}</p>
+  {/if}
+  </div>
+  {#if canAdd}
+    <div class="foot">
+      <button type="button" class="secondary" aria-label={host.t('calendar.agenda.add_label')} onclick={() => (dialog = { event: null })}>{host.t('calendar.agenda.add')}</button>
+    </div>
   {/if}
 </div>
 
@@ -118,10 +130,29 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    overflow: auto;
+    overflow: hidden;
   }
-  .agenda > p {
+  .list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .list > p {
     margin: 0;
+  }
+  h3 {
+    flex: none;
+    margin: 0;
+    font-size: var(--font-size-m);
+  }
+  .count {
+    margin-inline-start: var(--space-1);
+    font-weight: 400;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-s);
   }
   h4 {
     display: flex;
@@ -130,16 +161,14 @@
     gap: var(--space-2);
     margin: 0 0 var(--space-1);
     font-size: var(--font-size-s);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    font-weight: 600;
     color: var(--color-text-muted);
   }
   .wx {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    text-transform: none;
-    letter-spacing: 0;
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
     color: var(--color-text);
     white-space: nowrap;
@@ -151,6 +180,9 @@
   .compact h4 {
     margin-bottom: 0;
   }
+  .compact h3 {
+    display: none;
+  }
   ul {
     list-style: none;
     margin: 0;
@@ -158,14 +190,9 @@
     display: grid;
     gap: var(--space-1);
   }
-  /* Sticky: "+ Termin" stays visible at the bottom edge while the list scrolls. */
+  /* "+ Termin" stays below the list, which only shows whole rows. */
   .foot {
-    position: sticky;
-    bottom: calc(-1 * var(--space-3));
-    z-index: 1;
-    margin: auto calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
-    padding: var(--space-1) var(--space-3) var(--space-3);
-    background: var(--color-surface-raised);
+    flex: none;
   }
   @container tile (max-width: 8rem) {
     .wx span:last-child {
@@ -185,14 +212,14 @@
     .day li:nth-child(n + 2) {
       display: none;
     }
-    .agenda {
+    .list {
       justify-content: center;
-      overflow: hidden;
     }
   }
-  /* Two rows: no "+ Termin" button, the list is what counts. */
+  /* Two rows: no title and no "+ Termin" button, the list is what counts. */
   @container tile (max-height: 11rem) {
-    .foot {
+    .foot,
+    h3 {
       display: none;
     }
   }

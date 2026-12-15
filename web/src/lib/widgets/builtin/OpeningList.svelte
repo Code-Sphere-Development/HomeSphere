@@ -20,6 +20,10 @@
    * "grid" with `columns` (default 3) shows only icon and name per entry, the
    * state by colour (and as tooltip); in the list `show_area`, `show_status`,
    * `show_icon` hide those parts; `labels`/`icons` per entry (see ../display).
+   * In the list the state is short on the right ("seit 14:38" for an open
+   * one, whose colour and icon say "open"; "geschlossen", "zu" when narrow;
+   * the full text is the accessible name and tooltip) and a long name wraps to
+   * two lines; only whole rows show, with "+N weitere" below.
    */
   let { config, host }: WidgetProps = $props();
 
@@ -45,6 +49,8 @@
     const since = sinceText(r.since, at, host.t);
     return r.state === 'open' ? (since ? host.t('widgets.openings.open_since', { since }) : host.t('widgets.openings.open')) : host.t('widgets.openings.closed');
   };
+  /** What shows on the right of an open row: the time only ("seit 14:38"), the colour and icon say "open". */
+  const shortOpen = (r: OpeningRow) => sinceText(r.since, at, host.t) || host.t('widgets.openings.open');
 </script>
 
 <div class="openings" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
@@ -80,7 +86,15 @@
               <span class="name">{entryName(config, r.capabilityId, r.name)}</span>
               {#if showArea && r.area}<span class="meta">{r.area}</span>{/if}
             </span>
-            {#if showStatus}<span class="status">{status(r)}</span>{/if}
+            {#if showStatus}
+              {#if r.state === 'open'}
+                <span class="status" title={status(r)}><span aria-hidden="true">{shortOpen(r)}</span><span class="sr">{status(r)}</span></span>
+              {:else if r.state === 'closed'}
+                <span class="status"><span class="long">{status(r)}</span><span class="short" aria-hidden="true">{host.t('widgets.openings.closed_short')}</span></span>
+              {:else}
+                <span class="status">{status(r)}</span>
+              {/if}
+            {/if}
           </li>
         {/if}
       {/each}
@@ -121,6 +135,7 @@
     gap: var(--space-2);
   }
   li {
+    position: relative;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
@@ -136,12 +151,26 @@
     white-space: nowrap;
   }
   .name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .status {
     text-align: right;
+    white-space: nowrap;
+  }
+  .short {
+    display: none;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
     white-space: nowrap;
   }
   li.no-icon {
@@ -168,6 +197,9 @@
     display: block;
   }
   li.cell .name {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     max-width: 100%;
     font-size: var(--font-size-s);
   }
@@ -184,21 +216,36 @@
   li[data-state='unknown'] {
     color: var(--color-text-muted);
   }
-  /* Narrow: the status moves below the name, the room is dropped. */
+  /* Narrow: the room is dropped, "closed" shrinks to "zu". */
   @container tile (max-width: 19rem) {
     li {
-      grid-template-columns: auto minmax(0, 1fr);
       gap: 0 var(--space-2);
+    }
+    .status {
+      font-size: var(--font-size-s);
+    }
+    .who .meta {
+      display: none;
+    }
+    .long {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .short {
+      display: inline;
+    }
+  }
+  /* Narrow: the status moves below the name. */
+  @container tile (max-width: 14rem) {
+    li {
+      grid-template-columns: auto minmax(0, 1fr);
     }
     .status {
       grid-column: 2;
       text-align: left;
-      font-size: var(--font-size-s);
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .who .meta {
-      display: none;
     }
   }
   /* One column: no icon, name over status. */
@@ -211,6 +258,7 @@
     }
     .status {
       grid-column: 1;
+      text-align: left;
     }
     .name {
       font-size: var(--font-size-s);

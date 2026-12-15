@@ -2666,6 +2666,7 @@
     "presence": {
       "title": "Anwesenheit",
       "home_count": "{n} zu Hause",
+      "home_of": "{n} von {total} zu Hause",
       "empty": "Keine Personen oder Geräte mit Anwesenheit.",
       "home": "Zu Hause",
       "away": "Unterwegs",
@@ -2688,7 +2689,8 @@
       "empty": "Keine Fenster- oder Türsensoren.",
       "open": "offen",
       "open_since": "offen {since}",
-      "closed": "geschlossen"
+      "closed": "geschlossen",
+      "closed_short": "zu"
     },
     "battery": {
       "charging": "lädt",
@@ -3085,6 +3087,7 @@
       "max_events": "Höchstens so viele Termine (kompakt)",
       "show_calendar": "Kalender anzeigen",
       "compact": "Kompakt (eine Zeile pro Termin)",
+      "detailed": "Ausführlich (Ort und Kalender in eigenen Zeilen)",
       "agenda_weather": "Wetter pro Tag (Wetter-Quelle)",
       "shortcuts": "Schnellzugriffe (bis zu 8)",
       "shortcut_name": "Name",
@@ -4543,6 +4546,9 @@
     "no_calendars": "Es gibt noch keine Kalender für dich.",
     "failed": "Die Termine konnten nicht geladen werden.",
     "agenda": {
+      "title": "Termine",
+      "count": "{n} Termine",
+      "count_one": "1 Termin",
       "empty": "Keine Termine in den nächsten {n} Tagen.",
       "empty_one": "Heute keine Termine.",
       "add": "+ Termin",

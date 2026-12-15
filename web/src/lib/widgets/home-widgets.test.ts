@@ -15,7 +15,7 @@ import TemperatureList from './builtin/TemperatureList.svelte';
 import Weather from './builtin/Weather.svelte';
 import { deviceChoices } from './choices';
 import type { WidgetHost, WidgetProps } from './contract';
-import { openingRows, presenceRows, temperatureGroups, trendOf, upcomingDays, upcomingHours, weatherView } from './home-data';
+import { openingRows, presenceEntries, presenceRows, temperatureGroups, trendOf, upcomingDays, upcomingHours, weatherView } from './home-data';
 import { createRegistry } from './registry';
 import { weatherIcon } from './weather-icons';
 
@@ -91,6 +91,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -366,7 +367,7 @@ test('Presence lists home first with initials, zone and since; empty state; pers
   expect(container.querySelector('li')!.textContent).toMatch(/Zu Hause/);
   expect(container.querySelector('li')!.textContent).toMatch(/seit 08:15/);
   expect(container.querySelectorAll('li')[1].textContent).toMatch(/Unterwegs · Arbeit/);
-  expect(screen.getAllByText('1 zu Hause').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('1 von 3 zu Hause').length).toBeGreaterThan(0);
   unmount();
   render(Presence, props({ show_devices: false }));
   await waitFor(() => expect(document.querySelectorAll('li').length).toBe(2));
@@ -384,8 +385,11 @@ test('TemperatureList groups by room, shows humidity and the trend from the hist
     [cold.capabilities[0].id]: []
   });
   const { container } = render(TemperatureList, props());
-  await waitFor(() => expect(container.querySelectorAll('section').length).toBe(2));
-  expect([...container.querySelectorAll('h4')].map((x) => x.textContent)).toEqual(['Bad', 'Wohnzimmer']);
+  await waitFor(() => expect(container.querySelectorAll('li').length).toBe(2));
+  expect(container.querySelector('h4')).toBeNull();
+  // One sensor per room: the room is the row's name, the sensor's name its tooltip.
+  expect([...container.querySelectorAll('li .name')].map((x) => x.textContent)).toEqual(['Bad', 'Wohnzimmer']);
+  expect([...container.querySelectorAll('li')].map((x) => x.getAttribute('title'))).toEqual(['Bad (Bad)', 'Wohnzimmer (Wohnzimmer) · 45 %']);
   expect(screen.getByText('22 °C')).toBeTruthy();
   expect(screen.getByText('19,5 °C')).toBeTruthy();
   expect(screen.getByText('45 %')).toBeTruthy();
@@ -399,8 +403,8 @@ test('TemperatureList: empty state and area filter', async () => {
   unmount();
   serve([dev('A', [cap('t', 'temperature', 'sensor', { value: 1 })], 'Küche'), dev('B', [cap('t', 'temperature', 'sensor', { value: 2 })], 'Bad')]);
   const { container } = render(TemperatureList, props({ area_ids: ['a-Bad'] }));
-  await waitFor(() => expect(container.querySelectorAll('section').length).toBe(1));
-  expect(container.querySelector('h4')!.textContent).toBe('Bad');
+  await waitFor(() => expect(container.querySelectorAll('li').length).toBe(1));
+  expect(container.querySelector('li .name')!.textContent).toBe('Bad');
 });
 
 test('OpeningList: open first with "offen seit", count in the header, closed after', async () => {
@@ -517,4 +521,106 @@ test('Weather renders with null values', async () => {
   const { container } = render(Weather, props());
   await waitFor(() => expect(container.querySelector('.temp')!.textContent).toBe('–'));
   expect(container.querySelectorAll('.days li')).toHaveLength(1);
+});
+
+// ------------------------------------------------------------- U2: Listen-Widgets
+
+const onFloor = (d: Device, floor: string | null): Device => ({ ...d, area: d.area ? { ...d.area, floor_id: floor } : null });
+const temp = (name: string, area: string | null, v: number, floor: string | null = null) =>
+  onFloor(dev(name, [cap('t', 'temperature', 'sensor', { value: v }, { attributes: { unit: '°C' } })], area), floor);
+
+test('temperature groups: floor (in the order of the device list), then room, "ohne Raum" last', () => {
+  // The core sends the devices sorted by floor level: f-eg comes before f-og by list position.
+  const devices = [temp('A', 'Zimmer', 20, 'f-eg'), temp('B', 'Bad', 21, 'f-eg'), temp('C', 'Arbeit', 19, 'f-og'), temp('D', 'Keller', 15), temp('E', null, 12)];
+  expect(temperatureGroups(devices, () => undefined, {}).map((g) => g.area)).toEqual(['Bad', 'Zimmer', 'Arbeit', 'Keller', '']);
+});
+
+test('TemperatureList: one row per sensor, no headings; room as name, "Raum · Sensor" for several, label wins', async () => {
+  const k1 = onFloor(dev('Klimasensor Küche', [cap('t', 'temperature', 'sensor', { value: 20 }, { attributes: { unit: '°C' } })], 'Küche'), 'f1');
+  const k2 = onFloor(dev('Backofen', [cap('t', 'temperature', 'sensor', { value: 80 }, { attributes: { unit: '°C' } })], 'Küche'), 'f1');
+  const b = onFloor(dev('Klimasensor Bad', [cap('t', 'temperature', 'sensor', { value: 23 }, { attributes: { unit: '°C' } })], 'Bad'), 'f1');
+  serve([b, k1, k2]);
+  const { container, unmount } = render(TemperatureList, props());
+  await waitFor(() => expect(container.querySelectorAll('li').length).toBe(3));
+  expect(container.querySelector('section, h4')).toBeNull();
+  expect([...container.querySelectorAll('li .name')].map((x) => x.textContent)).toEqual(['Bad', 'Küche · Backofen', 'Küche · Klimasensor']);
+  expect(container.querySelectorAll('li')[0].getAttribute('title')).toBe('Klimasensor Bad (Bad)');
+  unmount();
+  const off = render(TemperatureList, props({ show_area: false, labels: { [k1.capabilities[0].id]: 'Eigen' } }));
+  await waitFor(() => expect(off.container.querySelectorAll('li').length).toBe(3));
+  expect([...off.container.querySelectorAll('li .name')].map((x) => x.textContent)).toEqual(['Klimasensor Bad', 'Backofen', 'Eigen']);
+});
+
+test('TemperatureList: sparkline in a column of its own, never as a background', async () => {
+  const d = dev('Sensor', [cap('t', 'temperature', 'sensor', { value: 20 }, { attributes: { unit: '°C' } })], 'Bad');
+  const pts = [18, 19, 21].map((v, i) => ({ ts: String(i), availability: 'available', reported: { value: v } }));
+  serve([d], { [d.capabilities[0].id]: pts });
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb: (e: { isIntersecting: boolean }[]) => void) {
+        cb([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const { container } = render(TemperatureList, props({ show_sparkline: true }));
+  await waitFor(() => expect(container.querySelector('[data-testid="sparkline"]')).toBeTruthy());
+  expect(container.querySelector('.has-spark')).toBeTruthy();
+  expect(container.querySelector('li > .sparkcell > svg.spark')).toBeTruthy();
+});
+
+test('Presence: one line per person, the phone muted behind the state, a zone that repeats the state left out, header "n von m"', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-03T12:00:00'));
+  const phone = (name: string, on: boolean, zone: [string, string]) =>
+    dev(name, [cap('presence', 'presence', 'binary_sensor', { on }), cap('zone', 'sensor', 'sensor', { value: zone[0] }, { attributes: { value_labels: { [zone[0]]: zone[1] } } })]);
+  const annasPhone = phone('iPhone Anna', true, ['home', 'Zuhause']);
+  const bensPhone = phone('iPhone Ben', false, ['work', 'Arbeit']);
+  const tablet = dev('Tablet Flur', [cap('presence', 'presence', 'binary_sensor', { on: true })]);
+  const since = new Date('2026-12-03T08:15:00').toISOString();
+  const people = dev('Anwesenheit', []);
+  const person = (name: string, on: boolean, source: Device) =>
+    withTime(cap(`person:${name}`, 'presence', 'binary_sensor', { on }, { name, device_id: people.id, attributes: { sources: [source.capabilities[0].id] } }), since);
+  people.capabilities = [person('Anna Berger', true, annasPhone), person('Ben Berger', false, bensPhone)];
+  serve([people, annasPhone, bensPhone, tablet]);
+  const { container, unmount } = render(Presence, props());
+  await waitFor(() => expect(container.querySelectorAll('li').length).toBe(3));
+  expect([...container.querySelectorAll('.name')].map((x) => x.textContent)).toEqual(['Anna Berger', 'Tablet Flur', 'Ben Berger']);
+  const metas = [...container.querySelectorAll('li .meta')].map((x) => x.textContent);
+  expect(metas[0]).toBe('Zu Hause seit 08:15 · iPhone Anna'); // "Zuhause" repeats the state: left out
+  expect(metas[1]).toBe('Zu Hause');
+  expect(metas[2]).toBe('Unterwegs · Arbeit seit 08:15 · iPhone Ben');
+  expect(screen.getAllByText('2 von 3 zu Hause').length).toBeGreaterThan(0);
+  unmount();
+  const persons = render(Presence, props({ show_devices: false }));
+  await waitFor(() => expect(persons.container.querySelectorAll('li').length).toBe(2));
+  expect(persons.container.querySelector('li .meta')!.textContent).toBe('Zu Hause seit 08:15');
+});
+
+test('presenceEntries: a person without sources stays alone, its phone is an entry of its own', () => {
+  const phone = dev('iPhone', [cap('presence', 'presence', 'binary_sensor', { on: true })]);
+  const people = dev('Anwesenheit', [cap('person:a', 'presence', 'binary_sensor', { on: true }, { name: 'Anna' })]);
+  const entries = presenceEntries(presenceRows([people, phone], () => undefined));
+  expect(entries.map((e) => [e.name, e.devices.length])).toEqual([
+    ['Anna', 0],
+    ['iPhone', 0]
+  ]);
+});
+
+test('OpeningList: short state on the right ("seit 07:30"), full text as accessible name, closed as "geschlossen" plus "zu"', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-03T12:00:00'));
+  const o = (name: string, on: boolean, at: string | null) => dev(name, [{ ...cap('o', 'window', 'binary_sensor', { on }), state: { ...cap('o', 'window', 'binary_sensor', { on }).state, reported_at: at } }], 'Bad');
+  serve([o('Fenster mit sehr langem Namen im Badezimmer', true, new Date('2026-12-03T07:30:00').toISOString()), o('Fenster zu', false, null)]);
+  const { container } = render(OpeningList, props());
+  await waitFor(() => expect(container.querySelectorAll('li').length).toBe(2));
+  const open = container.querySelectorAll('li')[0];
+  expect(open.querySelector('.status > [aria-hidden]')!.textContent).toBe('seit 07:30');
+  expect(open.querySelector('.status .sr')!.textContent).toBe('offen seit 07:30');
+  expect(open.querySelector('.status')!.getAttribute('title')).toBe('offen seit 07:30');
+  const closed = container.querySelectorAll('li')[1];
+  expect(closed.querySelector('.status .long')!.textContent).toBe('geschlossen');
+  expect(closed.querySelector('.status .short')!.textContent).toBe('zu');
 });
