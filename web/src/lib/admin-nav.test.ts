@@ -27,13 +27,13 @@ test('twelve areas in a fixed order (by use); areas with one page open it, the o
     ['Räume', '/admin/areas'],
     ['Dashboards', '/admin/dashboards'],
     ['Netzwerk', '/admin/netzwerk'],
-    ['Automationen', '/admin/automationen'],
+    ['Automatisierung', '/admin/automationen'],
     ['Aufgaben', '/admin/tasks'],
     ['Kalender', '/admin/calendars'],
     ['Marktplatz', '/admin/marktplatz/entdecken'],
     ['Apps', '/admin/apps'],
     ['Mitteilungen', '/admin/notifications'],
-    ['Benutzer', '/admin/benutzer'],
+    ['Benutzer und Rechte', '/admin/benutzer'],
     ['System', '/admin/system']
   ]);
   // Geräte & Dienste: tabs, opened on Integrationen.
@@ -171,7 +171,7 @@ test('back link target: the list a page or list belongs to, from the same tree',
   expect(parent('/admin/hardware')).toBe('/admin/netzwerk');
   // A route below a page leads back to that page, the page itself to its list.
   expect(parent('/admin/automations/42')).toBe('/admin/automations');
-  expect(parentOf(root, '/admin/automations/42')!.label).toBe('Automationen');
+  expect(parentOf(root, '/admin/automations/42')!.label).toBe('Automationen'); // the page, not its area
   expect(parent('/admin/automations')).toBe('/admin/automationen');
   expect(parent('/admin/devices/dev-1')).toBe('/admin/devices');
   expect(parent('/admin/plugins/zigbee')).toBe('/admin/marktplatz/installiert');
@@ -242,4 +242,30 @@ test('HA-Import is listed under System only with the Home Assistant plugin', () 
   expect(hrefs(buildAdminTree([hass], 'de'))).toContain('/admin/ha-import');
   expect(hrefs(buildAdminTree([zigbee, hue], 'de'))).not.toContain('/admin/ha-import');
   expect(hrefs(buildAdminTree([], 'de'))).toEqual(['/admin/settings', '/admin/health', '/admin/backup', '/admin/update', '/admin/audit', '/admin/logs', '/admin/mqtt', '/admin/info']);
+});
+
+/** Every page of the tree: the node and the list it stands in (tabs and aliases do not count). */
+function pagesWithList(n: HubNode, out: { page: HubNode; list: HubNode }[] = []) {
+  if (n.alias) return out;
+  for (const c of n.children ?? []) {
+    if (!c.alias && !n.tabs) out.push({ page: c, list: n });
+    pagesWithList(c, out);
+  }
+  return out;
+}
+
+test('the back link names the parent level, never the page itself (every list, de and en)', () => {
+  const dup: PluginUI = { plugin_id: 'dup', name: { de: 'Doppelt', en: 'Dup' }, pages: [page('a', 'A'), page('b', 'B')], actions: [] };
+  for (const lang of ['de', 'en'] as const) {
+    locale.set(lang);
+    const root = buildAdminTree([zigbee, hue, sim, matter, hass, dup], lang);
+    const pairs = pagesWithList(root);
+    expect(pairs.length).toBeGreaterThan(20);
+    for (const { page: pg, list } of pairs) {
+      // the page's own address leads back to its list, and the list is not called like the page
+      expect(parentOf(root, pg.href)?.href, pg.href).toBe(list.href);
+      expect(list.label, `${pg.href} under ${list.href}`).not.toBe(pg.label);
+    }
+  }
+  locale.set('de');
 });

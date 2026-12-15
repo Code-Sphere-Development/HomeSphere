@@ -397,11 +397,11 @@
       "logs": "Fehler und Warnungen von Kern, Plugins und Weboberfläche zum Kopieren"
     },
     "areas": {
-      "users": "Benutzer",
+      "users": "Benutzer und Rechte",
       "devices": "Geräte & Dienste",
       "areas": "Räume",
       "dashboards": "Dashboards",
-      "automation": "Automationen",
+      "automation": "Automatisierung",
       "notifications": "Mitteilungen",
       "integrations": "Integrationen",
       "extensions": "Apps",

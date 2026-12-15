@@ -397,11 +397,11 @@
       "logs": "Errors and warnings of the core, plugins and web UI, ready to copy"
     },
     "areas": {
-      "users": "Users",
+      "users": "Users and access",
       "devices": "Devices & services",
       "areas": "Rooms",
       "dashboards": "Dashboards",
-      "automation": "Automations",
+      "automation": "Automation",
       "notifications": "Notifications",
       "integrations": "Integrations",
       "extensions": "Apps",
