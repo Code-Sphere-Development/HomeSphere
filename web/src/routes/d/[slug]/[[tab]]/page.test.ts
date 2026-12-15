@@ -40,6 +40,11 @@ const twoTabs = {
     ]
   }
 };
+const adminCap = (id: string, type: string, displayType: string) => ({ id, device_id: '', key: 'main', name: '', type, display_override: '', display_type: displayType, disabled: false });
+const adminDevice = (id: string, name: string, caps: ReturnType<typeof adminCap>[], extra: Record<string, unknown> = {}) => ({
+  id, name, area_id: null, manufacturer: '', model: '', category: '', is_group: false, disabled: false, capabilities: caps, sources: [{ plugin_id: 'tuya', external_id: id, identifiers: [] }], availability: 'available', ...extra
+});
+let adminDevices: unknown[] = [];
 let served: typeof oneTab | typeof twoTabs = oneTab;
 const capOf = (id: string) => ({
   id,
@@ -103,6 +108,9 @@ beforeEach(() => {
       if (url.includes('/dashboards/mein')) {
         return json({ dashboard: { ...dashboard, template, background }, ...served, revision: 1, inherited_from: null });
       }
+      if (url.endsWith('/admin/devices') && (init?.method ?? 'GET') === 'GET') return json({ devices: adminDevices });
+      if (url.includes('/admin/devices/') && init?.method === 'PATCH') return json({});
+      if (url.endsWith('/admin/plugins')) return json({ plugins: [{ id: 'tuya', name: { de: 'Tuya', en: 'Tuya' } }] });
       if (url.endsWith('/devices')) return json({ devices });
       if (url.endsWith('/admin/areas')) return json({ areas: [] });
       return json({ error: { code: 'not_found' } }, 404);
@@ -112,6 +120,7 @@ beforeEach(() => {
 
 afterEach(() => {
   template = null;
+  adminDevices = [];
   background = { kind: 'none' };
   calls.length = 0;
   kiosk = false;
@@ -350,4 +359,58 @@ test('a preset over a kept image shows the preset, not the image', async () => {
   await screen.findByRole('heading', { name: 'Mein Dashboard' });
   expect(container.querySelector('.dash-bg')?.getAttribute('style')).toContain('var(--dash-bg-dusk)');
   expect(container.querySelector('.dash-bg img')).toBeNull();
+});
+
+test('an empty Beleuchtung dashboard explains itself; a user sees no administration elements', async () => {
+  template = 'lighting';
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  expect(await screen.findByRole('heading', { level: 2, name: 'Noch keine Lichter' })).toBeTruthy();
+  expect(screen.getByText('Dieses Dashboard zeigt alle Geräte vom Typ „Lampe / Licht“.')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'Gerät hinzufügen' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Alle Geräte' })).toBeNull();
+  expect(screen.queryByText('Diese Geräte schalten vielleicht eine Lampe')).toBeNull();
+  expect(calls.some((c) => c.url.includes('/admin/'))).toBe(false);
+});
+
+test('an admin gets the next steps and the lamp suggestions (switches and outlets without a category, five at most, by name)', async () => {
+  template = 'lighting';
+  adminDevices = [
+    adminDevice('z', 'Zimmer-Stecker', [adminCap('c-z', 'switch', 'outlet')], { category: 'outlet' }),
+    adminDevice('a', 'Aquarium', [adminCap('c-a', 'switch', 'switch')]),
+    adminDevice('l', 'Schon Licht', [adminCap('c-l', 'switch', 'light')]),
+    adminDevice('p', 'Telefon', [adminCap('c-p', 'switch', 'switch')], { category: 'phone' }),
+    adminDevice('s', 'Sensor', [adminCap('c-s', 'sensor', 'temperature')]),
+    ...['b', 'c', 'd', 'e', 'f'].map((x) => adminDevice(x, `Dose ${x}`, [adminCap(`c-${x}`, 'switch', 'switch')]))
+  ];
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  expect(await screen.findByRole('link', { name: 'Gerät hinzufügen' })).toHaveProperty('href', expect.stringContaining('/admin/geraete-dienste'));
+  expect(screen.getByRole('link', { name: 'Alle Geräte' }).getAttribute('href')).toBe('/admin/devices');
+  const buttons = await screen.findAllByRole('button', { name: /als Licht markieren/ });
+  expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
+    'Aquarium als Licht markieren',
+    'Dose b als Licht markieren',
+    'Dose c als Licht markieren',
+    'Dose d als Licht markieren',
+    'Dose e als Licht markieren'
+  ]);
+  expect(screen.getAllByText('Tuya').length).toBe(5);
+});
+
+test('"Als Licht" asks first and then sends only category lamp, then reloads the dashboard', async () => {
+  template = 'lighting';
+  adminDevices = [adminDevice('a', 'Aquarium', [adminCap('c-a', 'switch', 'switch')])];
+  app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  await fireEvent.click(await screen.findByRole('button', { name: 'Aquarium als Licht markieren' }));
+  expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+  const dialog = await screen.findByRole('dialog');
+  const before = calls.filter((c) => c.url.includes('/dashboards/mein')).length;
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Als Licht markieren' }));
+  await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')).toBeTruthy());
+  const patch = calls.find((c) => c.method === 'PATCH')!;
+  expect(patch.url).toContain('/admin/devices/a');
+  expect(patch.body).toEqual({ category: 'lamp' });
+  await waitFor(() => expect(calls.filter((c) => c.url.includes('/dashboards/mein')).length).toBeGreaterThan(before));
 });

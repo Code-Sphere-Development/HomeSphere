@@ -555,6 +555,25 @@
   },
   "dashboard": {
     "empty": "There is nothing here (yet) that you may see.",
+    "empty_title": "Nothing here yet",
+    "empty_by": {
+      "lighting": { "title": "No lights yet", "text": "This dashboard shows every device of the type “Lamp / light”." },
+      "media": { "title": "No media devices yet", "text": "This dashboard shows every device of the type “Media player”, such as speakers and TVs." },
+      "security": { "title": "No security devices yet", "text": "This dashboard shows locks, alarm panels, cameras and door, window, motion and smoke sensors." },
+      "climate": { "title": "No room climate yet", "text": "This dashboard shows heaters, air conditioners, fans and temperature, humidity and air quality sensors." },
+      "calendar": { "title": "No calendars yet", "text": "This dashboard shows the calendars you may see." },
+      "energy": { "title": "No energy data yet" }
+    },
+    "empty_add_device": "Add device",
+    "empty_all_devices": "All devices",
+    "light_suggest": {
+      "title": "These devices may switch a lamp",
+      "as_light": "As light",
+      "as_light_name": "Mark {name} as a light",
+      "confirm_title": "Mark as light",
+      "confirm_text": "“{name}” will be treated as a lamp / light and then appear on this dashboard. You can change the device category in the device settings at any time.",
+      "confirm_run": "Mark as light"
+    },
     "no_area": "No room",
     "not_found_title": "Dashboard not found",
     "not_found": "This dashboard does not exist or you may not open it.",

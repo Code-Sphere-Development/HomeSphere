@@ -555,6 +555,25 @@
   },
   "dashboard": {
     "empty": "Hier gibt es (noch) nichts, was du sehen darfst.",
+    "empty_title": "Noch keine Inhalte",
+    "empty_by": {
+      "lighting": { "title": "Noch keine Lichter", "text": "Dieses Dashboard zeigt alle Geräte vom Typ „Lampe / Licht“." },
+      "media": { "title": "Noch keine Mediengeräte", "text": "Dieses Dashboard zeigt alle Geräte vom Typ „Mediaplayer“, etwa Lautsprecher und Fernseher." },
+      "security": { "title": "Noch keine Sicherheitsgeräte", "text": "Dieses Dashboard zeigt Schlösser, Alarmanlagen, Kameras sowie Tür-, Fenster-, Bewegungs- und Rauchmelder." },
+      "climate": { "title": "Noch kein Raumklima", "text": "Dieses Dashboard zeigt Heizungen, Klimageräte, Ventilatoren sowie Temperatur-, Luftfeuchte- und Luftqualitätssensoren." },
+      "calendar": { "title": "Noch keine Kalender", "text": "Dieses Dashboard zeigt die Kalender, die du sehen darfst." },
+      "energy": { "title": "Noch keine Energiedaten" }
+    },
+    "empty_add_device": "Gerät hinzufügen",
+    "empty_all_devices": "Alle Geräte",
+    "light_suggest": {
+      "title": "Diese Geräte schalten vielleicht eine Lampe",
+      "as_light": "Als Licht",
+      "as_light_name": "{name} als Licht markieren",
+      "confirm_title": "Als Licht markieren",
+      "confirm_text": "„{name}“ wird als Lampe / Licht geführt und erscheint dann auf diesem Dashboard. Die Gerätekategorie lässt sich in den Geräteeinstellungen jederzeit ändern.",
+      "confirm_run": "Als Licht markieren"
+    },
     "no_area": "Ohne Raum",
     "not_found_title": "Dashboard nicht gefunden",
     "not_found": "Dieses Dashboard gibt es nicht oder du darfst es nicht öffnen.",

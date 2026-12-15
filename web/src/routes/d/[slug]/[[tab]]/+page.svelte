@@ -14,7 +14,10 @@
   import Subheader from '$lib/components/dashboard/Subheader.svelte';
   import DashboardSettings from '$lib/components/editor/DashboardSettings.svelte';
   import EditMode from '$lib/components/editor/EditMode.svelte';
+  import EmptyState from '$lib/components/EmptyState.svelte';
+  import LightSuggestions from '$lib/components/dashboard/LightSuggestions.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
+  import { mdiDevices, mdiLightbulbOutline, mdiSofaOutline } from '@mdi/js';
 
   let dashboard = $state<Dashboard | null>(null);
   let layout = $state<Layout | null>(null);
@@ -171,7 +174,7 @@
       {devices}
       dashboardId={dashboard.id}
       labelNoArea={dashboard.template !== 'todo' && dashboard.template !== 'energy'}
-      empty={dashboard.template === 'todo' ? todoEmpty : dashboard.template === 'energy' ? energyEmpty : undefined}
+      empty={dashboard.template === 'todo' ? todoEmpty : dashboard.template === 'energy' ? energyEmpty : genericEmpty}
     />
   {/if}
 {:else if error}
@@ -198,8 +201,32 @@
 
 <!-- The Energie dashboard without power or energy sensors: say which devices provide them. -->
 {#snippet energyEmpty()}
-  <p class="meta">{t('dashboard.energy_empty')}</p>
-  {#if $app.me?.is_admin && !kiosk}<LinkButton href="/admin/devices">{t('dashboard.energy_empty_admin')}</LinkButton>{/if}
+  <EmptyState icon={mdiDevices} title={t('dashboard.empty_by.energy.title')} text={t('dashboard.energy_empty')}>
+    {#snippet actions()}
+      {#if isAdmin}<LinkButton href="/admin/devices">{t('dashboard.energy_empty_admin')}</LinkButton>{/if}
+    {/snippet}
+  </EmptyState>
+{/snippet}
+
+<!-- Any other dashboard without visible content: what it would show; administrators get the next steps (never in kiosk mode). -->
+{#snippet genericEmpty()}
+  {@const key = dashboard?.template ?? ''}
+  {@const known = ['lighting', 'media', 'security', 'climate', 'calendar'].includes(key)}
+  <EmptyState
+    icon={key === 'lighting' ? mdiLightbulbOutline : mdiSofaOutline}
+    title={known ? t(`dashboard.empty_by.${key}.title`) : t('dashboard.empty_title')}
+    text={known ? t(`dashboard.empty_by.${key}.text`) : t('dashboard.empty')}
+  >
+    {#snippet children()}
+      {#if isAdmin && key === 'lighting'}<LightSuggestions ondone={() => void load(slug, $formFactor)} />{/if}
+    {/snippet}
+    {#snippet actions()}
+      {#if isAdmin}
+        <LinkButton href="/admin/geraete-dienste">{t('dashboard.empty_add_device')}</LinkButton>
+        <LinkButton href="/admin/devices">{t('dashboard.empty_all_devices')}</LinkButton>
+      {/if}
+    {/snippet}
+  </EmptyState>
 {/snippet}
 
 <style>
