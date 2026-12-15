@@ -1,15 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { request } from '$lib/api';
-  import { groupProblems } from '$lib/health';
   import { formatBytes, label } from '$lib/admin/format';
-  import { problemDetail, problemKey, problemSubject, type Problem } from '$lib/admin/health';
+  import type { Problem } from '$lib/admin/health';
   import { listAreasWithFloors, listDevices, type AdminArea, type AdminDevice } from '$lib/admin/types';
   import type { Floor } from '$lib/floors';
   import { formatDate, formatNumber, locale, t } from '$lib/i18n';
   import { localized, type LocalizedText } from '$lib/plugins';
   import { errorMessage } from '$lib/errors';
-  import ProblemMembers from '$lib/components/ProblemMembers.svelte';
+  import ProblemList from '$lib/components/ProblemList.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import DevicesByRoom from '$lib/components/admin/DevicesByRoom.svelte';
 
@@ -66,14 +65,6 @@
   const deviceName = (id?: string) => devices.find((d) => d.id === id)?.name ?? '';
   const pluginName = (id: string) => localized(report?.plugins?.find((p) => p.id === id)?.name, $locale) || id;
 
-  const problemCols = [
-    { key: 'severity', label: t('admin.health.severity'), sortable: true, value: (p: Problem) => label('health.severity', p.severity), sortValue: (p: Problem) => [p.severity === 'problem' ? 0 : 1, Date.parse(p.since)] },
-    { key: 'kind', label: t('admin.health.kind'), sortable: true, value: (p: Problem) => label('health.kinds', p.kind) },
-    { key: 'subject', label: t('admin.health.subject'), sortable: true, value: (p: Problem) => problemSubject(p, deviceName, pluginName) },
-    { key: 'detail', label: t('admin.health.detail'), sortable: true, value: (p: Problem) => problemDetail(p, t, pluginName) },
-    { key: 'since', label: t('admin.health.since'), sortable: true, value: (p: Problem) => formatDate(new Date(p.since)), sortValue: (p: Problem) => Date.parse(p.since) }
-  ];
-  const uid = $props.id();
   const capName = (id?: string) => devices.flatMap((d) => d.capabilities).find((c) => c.id === id)?.name || id || '';
   const pluginCols = [
     { key: 'id', label: t('admin.plugins.name'), sortable: true, value: (p: PluginHealth) => pluginName(p.id) },
@@ -104,12 +95,7 @@
   </p>
 
   <h2>{t('admin.health.platform_problems')}</h2>
-  <DataTable columns={problemCols} rows={groupProblems(report.problems)} rowKey={problemKey} defaultSort={{ key: 'severity', dir: 'asc' }} caption={t('admin.health.platform_problems')} empty={t('health.no_problems')}>
-    {#snippet cell(p, col, text)}
-      {text}
-      {#if col.key === 'detail' && p.count > 1}<ProblemMembers members={p.members} name={capName} id={`${uid}-pm-${[...problemKey(p)].map((c) => c.charCodeAt(0).toString(16)).join('')}`} />{/if}
-    {/snippet}
-  </DataTable>
+  <ProblemList problems={report.problems} {deviceName} {pluginName} {capName} />
 
   {#if report.plugins}
     <h2>{t('admin.plugins.title')}</h2>

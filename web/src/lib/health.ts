@@ -71,6 +71,24 @@ export function groupProblems<T extends Groupable>(problems: T[]): GroupedProble
   return out;
 }
 
+const SEVERITY_RANK: Record<string, number> = { problem: 0, warning: 1 };
+
+/**
+ * The display order of problems, explicit (not whatever the core sent):
+ * problems before warnings, then the oldest first; equal ones by their key.
+ */
+export function compareProblems(a: Groupable, b: Groupable): number {
+  const rank = (p: Groupable) => SEVERITY_RANK[p.severity] ?? 2;
+  const time = (p: Groupable) => {
+    const n = Date.parse(p.since);
+    return Number.isNaN(n) ? Infinity : n;
+  };
+  const key = (p: Groupable) => [p.kind, p.capability_id ?? '', p.device_id ?? '', p.plugin_id ?? ''].join('/');
+  const ta = time(a);
+  const tb = time(b);
+  return rank(a) - rank(b) || (ta === tb ? 0 : ta < tb ? -1 : 1) || (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
+}
+
 /** Number of distinct devices the problems concern (problems without a device are not counted). */
 export function affectedDevices(problems: { device_id?: string }[]): number {
   return new Set(problems.map((p) => p.device_id).filter(Boolean)).size;

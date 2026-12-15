@@ -27,6 +27,6 @@ test('the health page lists both problems with the user as subject (no duplicate
   };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(body[url] ?? {}), { status: 200 })));
   render(Page);
-  await waitFor(() => expect(screen.getByText('anna')).toBeTruthy());
-  expect(screen.getByText('ben')).toBeTruthy();
+  await waitFor(() => expect(screen.getByText(/^anna/)).toBeTruthy());
+  expect(screen.getByText(/^ben/)).toBeTruthy();
 });
