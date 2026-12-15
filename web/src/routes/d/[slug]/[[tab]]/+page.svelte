@@ -9,6 +9,7 @@
   import { t } from '$lib/i18n';
   import { app, formFactor } from '$lib/stores/app';
   import type { FormFactor } from '$lib/formfactor';
+  import { desktopMinCells, needsWidening, observeContentSize, type ContentSize } from '$lib/layout/narrow';
   import { onAccessChanged, onDeviceChanged, onReconnected, onTasksChanged } from '$lib/ws';
   import DashboardHeader from '$lib/components/dashboard/DashboardHeader.svelte';
   import Grid from '$lib/components/dashboard/Grid.svelte';
@@ -55,6 +56,14 @@
   const isAdmin = $derived($app.me?.is_admin === true && !kiosk); // no edit button in kiosk mode
   let editing = $state(false);
   let settingsOpen = $state(false);
+  // Desktop in the view with a content area (beside an open sidebar, e.g. iPad in landscape) too narrow for
+  // 2-cell tiles: the cell count they need then (else 0). If the desktop layout has tiles that narrow, the
+  // tablet layout of the dashboard is shown instead (see load). Editing always works on the device's own layout.
+  let contentSize = $state<ContentSize>({ gridPx: 0, gapPx: 0, remPx: 16 });
+  const narrowCells = $derived(
+    $formFactor === 'desktop' && !editing ? desktopMinCells(contentSize.gridPx, contentSize.gapPx, contentSize.remPx) : 0
+  );
+  $effect(() => observeContentSize((s) => (contentSize = s)));
   // The url of an image that failed to load: the page then shows no
   // background (a dim layer and light text over the plain page colour would
   // be unreadable). A new url (?v=) tries again.
@@ -67,11 +76,18 @@
     return null;
   });
 
-  async function load(s: string, ff: typeof $formFactor) {
+  async function load(s: string, device: typeof $formFactor, narrow: number) {
     const my = ++seq;
     error = '';
     try {
-      const [d, devs] = await Promise.all([loadDashboard(s, ff), loadDevices()]);
+      let ff = device;
+      let [d, devs] = await Promise.all([loadDashboard(s, ff), loadDevices()]);
+      if (my !== seq) return; // a newer load is under way
+      // A desktop layout whose tiles are too narrow for this content area would have to be rebuilt: show the tablet one.
+      if (ff === 'desktop' && narrow > 2 && needsWidening(d.layout.tabs.flatMap((x) => x.sections), 12, narrow)) {
+        ff = 'tablet';
+        d = await loadDashboard(s, ff);
+      }
       if (my !== seq) return; // a newer load is under way
       dashboard = d.dashboard;
       // An unchanged layout is kept: its widgets (and what they show) stay.
@@ -93,7 +109,7 @@
   }
 
   $effect(() => {
-    void load(slug, $formFactor);
+    void load(slug, $formFactor, narrowCells);
   });
 
   // Another dashboard: not in edit mode (the editor asked before leaving).
@@ -104,7 +120,7 @@
   });
 
   $effect(() => {
-    const reload = () => void load(slug, $formFactor);
+    const reload = () => void load(slug, $formFactor, narrowCells);
     const offs = [onAccessChanged(reload), onReconnected(reload), onDeviceChanged(reload)];
     return () => offs.forEach((off) => off());
   });
@@ -113,7 +129,7 @@
   // added, renamed or given recurring tasks changes it.
   $effect(() => {
     if (dashboard?.template !== 'todo') return;
-    return onTasksChanged(() => void load(slug, $formFactor));
+    return onTasksChanged(() => void load(slug, $formFactor, narrowCells));
   });
 </script>
 
@@ -149,7 +165,7 @@
       {dashboard}
       onclose={(changed) => {
         settingsOpen = false;
-        if (changed) void load(slug, $formFactor);
+        if (changed) void load(slug, $formFactor, narrowCells);
       }}
     />
   {/if}
@@ -159,11 +175,11 @@
       <EditMode
         {dashboard}
         {devices}
-        formFactor={layoutFor}
+        formFactor={$formFactor}
         tab={activeTab.id}
         onclose={(saved, tabId) => {
           editing = false;
-          if (saved) void load(slug, $formFactor);
+          if (saved) void load(slug, $formFactor, narrowCells);
           // Back on the tab that was edited (it may have been added or moved meanwhile).
           if (tabId && tabId !== activeTab.id) void goto(`/d/${encodeURIComponent(slug)}/${encodeURIComponent(tabId)}`, { replace: true });
         }}
@@ -186,7 +202,7 @@
   {/if}
 {:else if error}
   <p class="error" role="alert">{error}</p>
-  <button onclick={() => load(slug, $formFactor)}>{t('common.retry')}</button>
+  <button onclick={() => load(slug, $formFactor, narrowCells)}>{t('common.retry')}</button>
 {:else}
   <p class="meta">{t('common.loading')}</p>
 {/if}
@@ -225,7 +241,7 @@
     text={known ? t(`dashboard.empty_by.${key}.text`) : t('dashboard.empty')}
   >
     {#snippet children()}
-      {#if isAdmin && key === 'lighting'}<LightSuggestions ondone={() => void load(slug, $formFactor)} />{/if}
+      {#if isAdmin && key === 'lighting'}<LightSuggestions ondone={() => void load(slug, $formFactor, narrowCells)} />{/if}
     {/snippet}
     {#snippet actions()}
       {#if isAdmin}

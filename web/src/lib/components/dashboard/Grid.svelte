@@ -4,7 +4,7 @@
   import { currentState, type Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
-  import { columns, compact, derive, fitRowHeight, measureChrome, minCells, place, sectionCols, sectionRows, tabLayout, widenNarrow, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
+  import { columns, compact, derive, fitRowHeight, measureChrome, minCells, MIN_TILE_REM, place, sectionCols, sectionRows, tabLayout, TILE_TYPES, widenNarrow, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
   import { isVisible, visibleIfOf } from '$lib/visibility';
   import { states } from '$lib/ws';
@@ -54,9 +54,8 @@
     empty?: Snippet;
   } = $props();
 
-  /** The tiles with a face (symbol, name, state): they must not get narrower than this, whatever size the layout saved. */
-  const TILE_TYPES: ReadonlySet<string> = new Set(['tile', 'light', 'lock', 'cover', 'group', 'climate', 'value']);
-  const minTileRem = 10;
+  /** Tiles of the tile family (TILE_TYPES) must not get narrower than this, whatever size the layout saved. */
+  const minTileRem = MIN_TILE_REM;
 
   type Resolved = { entry: RegisteredWidget; bound: BoundCapability[] };
 
