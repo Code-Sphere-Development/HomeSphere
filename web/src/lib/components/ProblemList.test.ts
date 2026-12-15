@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { render, screen, within } from '@testing-library/svelte';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
 import { app, type Me } from '$lib/stores/app';
 import ProblemList from './ProblemList.svelte';
@@ -52,4 +52,22 @@ test('without problems it says so', () => {
   app.set({ me: me(true), navigation: null, plugins: [], apps: [] });
   render(ProblemList, { ...props, problems: [] });
   expect(screen.getByText('Keine Probleme.')).toBeTruthy();
+});
+
+test('a device with two unreachable values is one row; the values open as members', async () => {
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  const un = (cap: string, since: string) => ({ kind: 'unavailable', severity: 'problem', capability_id: cap, device_id: 'd1', plugin_id: 'tuya', since });
+  render(ProblemList, {
+    ...props,
+    problems: [un('c-temp', '2026-12-09T10:00:00Z'), un('c-hum', '2026-12-08T10:00:00Z')],
+    capName: (id?: string) => (id === 'c-temp' ? 'Temperatur' : 'Feuchte')
+  });
+  expect(rows()).toHaveLength(1);
+  expect(within(rows()[0]).getByText(/Türsensor/)).toBeTruthy();
+  const toggle = within(rows()[0]).getByRole('button', { name: /2 Werte/ });
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  await fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(within(rows()[0]).getByText('Temperatur')).toBeTruthy();
+  expect(within(rows()[0]).getByText('Feuchte')).toBeTruthy();
 });

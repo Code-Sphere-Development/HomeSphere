@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { affectedDevices, compareProblems, groupProblems, type HealthProblem } from './health';
+import { affectedDevices, compareProblems, groupProblems, problemRows, type HealthProblem } from './health';
 
 const stale = (cap: string, since: string, over: Partial<HealthProblem> = {}): HealthProblem => ({
   kind: 'stale', severity: 'warning', capability_id: cap, device_id: 'd1', plugin_id: 'systemmonitor', since, ...over
@@ -23,11 +23,44 @@ test('different device or plugin stay apart; order is kept; members are kept', (
   expect(g[0].members.map((m) => m.capability_id)).toEqual(['c1', 'c4']);
 });
 
-test('only stale warnings are grouped: problems, unavailable, faults, batteries stay single', () => {
-  const same = (over: Partial<HealthProblem>) => stale('c', '2026-12-09T18:00:00Z', over);
+test('every kind of device problem is grouped per device: two unreachable values are one row', () => {
+  const same = (cap: string, over: Partial<HealthProblem>) => stale(cap, '2026-12-09T18:00:00Z', over);
   for (const over of [{ kind: 'unavailable', severity: 'problem' }, { kind: 'device_fault', severity: 'problem' }, { kind: 'battery_low' }, { kind: 'stale', severity: 'problem' }]) {
-    expect(groupProblems([same(over), same(over)])).toHaveLength(2);
+    const g = groupProblems([same('c1', over), same('c2', over)]);
+    expect(g, over.kind).toHaveLength(1);
+    expect(g[0].count).toBe(2);
   }
+});
+
+test('the earliest "since" of the group counts; the members keep their own times', () => {
+  const un = (cap: string, since: string) => stale(cap, since, { kind: 'unavailable', severity: 'problem', plugin_id: 'tuya', device_id: 'wasser' });
+  const g = groupProblems([un('c1', '2026-12-09T18:46:00Z'), un('c2', '2026-12-09T18:40:00Z')]);
+  expect(g).toHaveLength(1);
+  expect(g[0].since).toBe('2026-12-09T18:40:00Z');
+  expect(g[0].members.map((m) => m.since)).toEqual(['2026-12-09T18:46:00Z', '2026-12-09T18:40:00Z']);
+});
+
+test('kinds and severities of one device stay apart', () => {
+  const g = groupProblems([
+    stale('c1', '2026-12-09T18:00:00Z', { kind: 'unavailable', severity: 'problem' }),
+    stale('c2', '2026-12-09T18:00:00Z'),
+    stale('c3', '2026-12-09T18:00:00Z', { kind: 'battery_low', severity: 'warning' }),
+    stale('c4', '2026-12-09T18:00:00Z', { kind: 'battery_low', severity: 'problem' })
+  ]);
+  expect(g.map((p) => [p.kind, p.severity, p.count])).toEqual([['unavailable', 'problem', 1], ['stale', 'warning', 1], ['battery_low', 'warning', 1], ['battery_low', 'problem', 1]]);
+});
+
+test('one value reporting a kind twice (signal strength) is one member', () => {
+  const g = groupProblems([stale('c1', '2026-12-09T18:00:00Z', { kind: 'signal_weak' }), stale('c1', '2026-12-09T17:00:00Z', { kind: 'signal_weak' })]);
+  expect(g).toHaveLength(1);
+  expect(g[0].count).toBe(1);
+  expect(g[0].since).toBe('2026-12-09T17:00:00Z');
+});
+
+test('problemRows is the number of rows of the list', () => {
+  const un = (cap: string, device: string) => stale(cap, '2026-12-09T18:00:00Z', { kind: 'unavailable', severity: 'problem', device_id: device });
+  expect(problemRows([un('c1', 'd1'), un('c2', 'd1'), un('c3', 'd2'), { kind: 'disk_low', severity: 'problem', since: '2026-12-09T18:00:00Z' }])).toBe(3);
+  expect(problemRows([])).toBe(0);
 });
 
 test('affectedDevices counts distinct devices', () => {

@@ -32,31 +32,31 @@ interface Groupable {
   since: string;
 }
 
-/** One list row: the first (oldest) problem of its group, how many problems it stands for and the problems themselves. */
+/** One list row: the first (oldest) problem of its group, how many values it stands for and the problems themselves. */
 export type GroupedProblem<T extends Groupable> = T & { count: number; members: T[] };
 
-/** Only silent values (kind stale) of one device are combined; every other kind stays a line of its own. */
-const GROUPED_KIND = 'stale';
-
 /**
- * Combines stale warnings of the same device and plugin (one device whose
- * 34 values all stopped reporting is one line, not 34). Everything else
- * (problems, unavailable, device faults, low batteries, platform
- * problems ...) stays single, so nothing important hides in a group. The
- * order of the input (problem before warning, oldest first) is kept: a
- * group stands where its first problem stood, and its `since` is the
- * earliest. The API still delivers the single problems; only the display
- * groups them, and `members` keeps them for expanding the group.
+ * Combines the problems of one device that have the same kind and severity
+ * and the same plugin into one row: a device with two values that are both
+ * unreachable is one "nicht erreichbar", one whose 34 values all stopped
+ * reporting is one line, not 34. Problems without a capability (platform,
+ * plugins, backups ...) stay single. The order of the input (problem before
+ * warning, oldest first) is kept: a group stands where its first problem
+ * stood, and its `since` is the earliest. A severity of its own keeps a low
+ * battery (warning) and an empty one (problem) apart. The API still delivers
+ * the single problems (notifications and automations work on those); only the
+ * display groups them, and `members` keeps them for expanding the group
+ * (one per value: `count`).
  */
 export function groupProblems<T extends Groupable>(problems: T[]): GroupedProblem<T>[] {
   const out: GroupedProblem<T>[] = [];
   const index = new Map<string, GroupedProblem<T>>();
   for (const p of problems) {
-    if (!p.capability_id || p.kind !== GROUPED_KIND || p.severity !== 'warning') {
+    if (!p.capability_id) {
       out.push({ ...p, count: 1, members: [p] });
       continue;
     }
-    const key = [p.device_id ?? '', p.plugin_id ?? ''].join('/');
+    const key = [p.kind, p.severity, p.device_id ?? '', p.plugin_id ?? ''].join('/');
     const g = index.get(key);
     if (!g) {
       const n = { ...p, count: 1, members: [p] };
@@ -64,11 +64,17 @@ export function groupProblems<T extends Groupable>(problems: T[]): GroupedProble
       out.push(n);
       continue;
     }
+    if (Date.parse(p.since) < Date.parse(g.since)) g.since = p.since;
+    if (g.members.some((m) => m.capability_id === p.capability_id)) continue; // one value reporting the same kind twice (signal strength)
     g.count++;
     g.members.push(p);
-    if (Date.parse(p.since) < Date.parse(g.since)) g.since = p.since;
   }
   return out;
+}
+
+/** The number of rows of the list: what the counters (chip, summary) show. */
+export function problemRows(problems: Groupable[]): number {
+  return groupProblems(problems).length;
 }
 
 const SEVERITY_RANK: Record<string, number> = { problem: 0, warning: 1 };

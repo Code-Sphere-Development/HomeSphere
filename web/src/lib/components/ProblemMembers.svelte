@@ -18,7 +18,7 @@
 </button>
 {#if open}
   <ul {id} class="members">
-    {#each members as m, i (m.capability_id ?? i)}
+    {#each members as m, i (i)}
       <li>
         <span class="mname">{name(m.capability_id)}</span>
         <span class="meta">({t('health.since', { time: formatDate(new Date(m.since)) })}{#if seen(m.detail)}, {t('health.last_seen', { time: formatDate(new Date(seen(m.detail))) })}{/if})</span>

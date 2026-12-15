@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Device } from '$lib/devices';
-  import { affectedDevices, type HealthReport } from '$lib/health';
+  import { affectedDevices, problemRows, type HealthReport } from '$lib/health';
   import ProblemList from './ProblemList.svelte';
   import { formatDate, t } from '$lib/i18n';
   import { displayName } from '$lib/text';
@@ -8,7 +8,8 @@
   /** Health summary or problem list (dashboard "Wartung/Health"). */
   let { kind, report, devices }: { kind: 'summary' | 'list'; report: HealthReport; devices: Device[] } = $props();
 
-  const total = $derived(report.problems.length);
+  // As many as the list has rows (a device with two unreachable values is one problem).
+  const total = $derived(problemRows(report.problems));
   const nDevices = $derived(affectedDevices(report.problems));
   const counted = $derived(
     [total === 1 ? t('health.problem_count_one') : t('health.problem_count', { count: total }), nDevices === 1 ? t('health.on_devices_one') : nDevices > 1 ? t('health.on_devices', { devices: nDevices }) : ''].filter(Boolean).join(' ')
