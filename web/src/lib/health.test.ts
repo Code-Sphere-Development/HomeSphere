@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { affectedDevices, groupProblems, type HealthProblem } from './health';
+import { affectedDevices, compareProblems, groupProblems, type HealthProblem } from './health';
 
 const stale = (cap: string, since: string, over: Partial<HealthProblem> = {}): HealthProblem => ({
   kind: 'stale', severity: 'warning', capability_id: cap, device_id: 'd1', plugin_id: 'systemmonitor', since, ...over
@@ -37,4 +37,10 @@ test('affectedDevices counts distinct devices', () => {
 test('platform problems without a capability are never combined', () => {
   const p: HealthProblem = { kind: 'disk_low', severity: 'problem', since: '2026-12-09T18:00:00Z' };
   expect(groupProblems([p, { ...p }])).toHaveLength(2);
+});
+
+test('display order: an unknown severity first, then problems, then warnings; the oldest first', () => {
+  const p = (severity: string, since: string, kind = 'k') => ({ kind, severity, since });
+  const list = [p('warning', '2026-01-01T00:00:00Z'), p('problem', '2026-01-02T00:00:00Z'), p('critical', '2026-01-03T00:00:00Z'), p('problem', '2026-01-01T00:00:00Z'), p('toString', '2026-01-04T00:00:00Z')];
+  expect(list.sort(compareProblems).map((x) => `${x.severity}@${x.since.slice(8, 10)}`)).toEqual(['critical@03', 'toString@04', 'problem@01', 'problem@02', 'warning@01']);
 });

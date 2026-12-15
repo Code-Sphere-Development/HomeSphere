@@ -76,9 +76,11 @@ const SEVERITY_RANK: Record<string, number> = { problem: 0, warning: 1 };
 /**
  * The display order of problems, explicit (not whatever the core sent):
  * problems before warnings, then the oldest first; equal ones by their key.
+ * A severity this version does not know sorts first: it must not hide below
+ * the known ones.
  */
 export function compareProblems(a: Groupable, b: Groupable): number {
-  const rank = (p: Groupable) => SEVERITY_RANK[p.severity] ?? 2;
+  const rank = (p: Groupable) => (Object.hasOwn(SEVERITY_RANK, p.severity) ? SEVERITY_RANK[p.severity] : -1);
   const time = (p: Groupable) => {
     const n = Date.parse(p.since);
     return Number.isNaN(n) ? Infinity : n;
