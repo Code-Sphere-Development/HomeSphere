@@ -927,7 +927,6 @@
   "admin": {
     "table": {
       "actions": "Actions",
-      "empty": "No entries.",
       "empty_title": "No entries yet",
       "no_matches": "No matches",
       "reset_filters": "Reset filters",
@@ -1619,9 +1618,6 @@
     "health": {
       "title": "System health",
       "platform_problems": "Problems",
-      "severity": "Severity",
-      "kind": "Kind",
-      "subject": "Concerns",
       "since": "Since",
       "resources": "Resources",
       "disk": "Disk space",
@@ -1636,7 +1632,6 @@
       "day": "Day",
       "available": "Available",
       "problems": "Problems",
-      "detail": "Details",
       "device_count": "{count} devices",
       "all_assigned": "All devices have an area.",
       "no_devices": "No devices in this area.",
@@ -3777,7 +3772,6 @@
     "empty_no_templates": "You have no rules yet. Create one with “New event rule” or “New state rule” above.",
     "new_event": "New event rule",
     "new_state": "New state rule",
-    "none": "No automations.",
     "templates": {
       "badge_hint": "Template – does not run until you adopt it",
       "title": "Templates",

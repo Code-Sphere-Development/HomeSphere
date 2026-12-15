@@ -927,7 +927,6 @@
   "admin": {
     "table": {
       "actions": "Aktionen",
-      "empty": "Keine Einträge.",
       "empty_title": "Noch keine Einträge",
       "no_matches": "Keine Treffer",
       "reset_filters": "Filter zurücksetzen",
@@ -1619,9 +1618,6 @@
     "health": {
       "title": "Systemzustand",
       "platform_problems": "Meldungen",
-      "severity": "Schwere",
-      "kind": "Art",
-      "subject": "Betrifft",
       "since": "Seit",
       "resources": "Ressourcen",
       "disk": "Speicherplatz",
@@ -1636,7 +1632,6 @@
       "day": "Tag",
       "available": "Erreichbar",
       "problems": "Meldungen",
-      "detail": "Details",
       "device_count": "{count} Geräte",
       "all_assigned": "Alle Geräte haben einen Raum.",
       "no_devices": "Keine Geräte in diesem Raum.",
@@ -3777,7 +3772,6 @@
     "empty_no_templates": "Du hast noch keine Regeln. Lege oben mit „Neue Ereignisregel“ oder „Neue Zustandsregel“ eine Regel an.",
     "new_event": "Neue Ereignisregel",
     "new_state": "Neue Zustandsregel",
-    "none": "Keine Automationen.",
     "templates": {
       "badge_hint": "Vorlage – läuft nicht, bis du sie übernimmst",
       "title": "Vorlagen",
