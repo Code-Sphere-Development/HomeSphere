@@ -91,6 +91,9 @@ func New(db *store.DB, reg *devices.Registry, bus *events.Bus) *Service {
 	}
 }
 
+// StartBusyBudget is how long Start keeps trying while the database is busy.
+var StartBusyBudget = 2 * time.Minute
+
 // Start repairs the helper source (a device without a mode or person is
 // removed: a delete or create that failed half-way), then reports every
 // helper device and its persisted state to the registry (a core start:
@@ -100,41 +103,49 @@ func New(db *store.DB, reg *devices.Registry, bus *events.Bus) *Service {
 func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	modes, err := s.modes(ctx)
-	if err != nil {
-		return err
-	}
-	if err := s.backfillUserPresence(ctx); err != nil {
-		return err
-	}
-	persons, err := s.persons(ctx)
-	if err != nil {
-		return err
-	}
-	numbers, err := s.numbers(ctx)
-	if err != nil {
-		return err
-	}
-	timers, err := s.timerRows(ctx)
-	if err != nil {
-		return err
-	}
-	if err := s.reconcile(ctx, modes, persons, numbers, timers); err != nil {
-		return err
-	}
-	for _, m := range modes {
-		if err := s.publish(ctx, m); err != nil {
-			return fmt.Errorf("helpers: report mode %s: %w", m.ID, err)
+	// At a cold start every plugin, the history and the helpers write at once;
+	// a write that stays SQLITE_BUSY must not end the core. Every step is
+	// a repair or an upsert report, so repeating all of them is safe.
+	var modes []Mode
+	var persons []Person
+	var numbers []Number
+	var timers []timerRow
+	err := store.RetryBusy(ctx, StartBusyBudget, func(ctx context.Context) error {
+		var err error
+		if modes, err = s.modes(ctx); err != nil {
+			return err
 		}
-	}
-	for _, n := range numbers {
-		if err := s.publishNumber(ctx, n); err != nil {
-			return fmt.Errorf("helpers: report number %s: %w", n.ID, err)
+		if err := s.backfillUserPresence(ctx); err != nil {
+			return err
 		}
-	}
-	if err := s.startTimers(ctx); err != nil {
+		if persons, err = s.persons(ctx); err != nil {
+			return err
+		}
+		if numbers, err = s.numbers(ctx); err != nil {
+			return err
+		}
+		if timers, err = s.timerRows(ctx); err != nil {
+			return err
+		}
+		if err := s.reconcile(ctx, modes, persons, numbers, timers); err != nil {
+			return err
+		}
+		for _, m := range modes {
+			if err := s.publish(ctx, m); err != nil {
+				return fmt.Errorf("helpers: report mode %s: %w", m.ID, err)
+			}
+		}
+		for _, n := range numbers {
+			if err := s.publishNumber(ctx, n); err != nil {
+				return fmt.Errorf("helpers: report number %s: %w", n.ID, err)
+			}
+		}
+		return s.startTimers(ctx)
+	})
+	if err != nil {
 		return err
 	}
+	// startPresence retries only its reports; it must not subscribe twice.
 	if err := s.startPresence(ctx, persons); err != nil {
 		return err
 	}

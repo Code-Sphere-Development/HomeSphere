@@ -178,15 +178,19 @@ func (s *Service) startPresence(ctx context.Context, persons []Person) error {
 	if len(persons) == 0 {
 		return nil
 	}
-	if err := s.syncDevice(ctx, persons); err != nil {
-		return err
-	}
-	for _, p := range persons {
-		if err := s.recompute(ctx, s.presence[p.ID], true); err != nil {
+	// The listener runs from here on; only the reports are repeated on
+	// SQLITE_BUSY (a cold start writes a lot at once).
+	return store.RetryBusy(ctx, StartBusyBudget, func(ctx context.Context) error {
+		if err := s.syncDevice(ctx, persons); err != nil {
 			return err
 		}
-	}
-	return s.reportAnyone(ctx, true)
+		for _, p := range persons {
+			if err := s.recompute(ctx, s.presence[p.ID], true); err != nil {
+				return err
+			}
+		}
+		return s.reportAnyone(ctx, true)
+	})
 }
 
 // listen recomputes the persons whose source changed.

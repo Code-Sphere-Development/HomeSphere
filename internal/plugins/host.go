@@ -249,6 +249,9 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// StartBusyBudget is how long Start keeps trying while the database is busy.
+var StartBusyBudget = 2 * time.Minute
+
 // Start discovers the plugin manifests and starts all enabled plugins in
 // parallel, without waiting for them. Invalid manifests are logged and
 // skipped. Plugins run until ctx is cancelled or Stop is called.
@@ -265,27 +268,36 @@ func (h *Host) Start(ctx context.Context) error {
 		enabled bool
 	}
 	var all []found
-	for _, d := range discovered {
-		enabled, err := h.ensureRow(ctx, d.Manifest)
+	// A cold start writes a lot at once; SQLITE_BUSY must not end the core.
+	// Both steps are upserts or resets, so repeating them is safe.
+	err := store.RetryBusy(ctx, StartBusyBudget, func(ctx context.Context) error {
+		all = all[:0]
+		for _, d := range discovered {
+			enabled, err := h.ensureRow(ctx, d.Manifest)
+			if err != nil {
+				return fmt.Errorf("plugins: register %s: %w", d.Manifest.ID, err)
+			}
+			all = append(all, found{d.Manifest, d.Origin, enabled})
+		}
+		// Availability stored by an earlier run says nothing about now: every
+		// plugin's capabilities are unknown until the plugin reports them,
+		// including plugins whose manifest is gone or that are disabled.
+		sources, err := h.reg.SourcePlugins(ctx)
 		if err != nil {
-			return fmt.Errorf("plugins: register %s: %w", d.Manifest.ID, err)
+			return fmt.Errorf("plugins: list device sources: %w", err)
 		}
-		all = append(all, found{d.Manifest, d.Origin, enabled})
-	}
-	// Availability stored by an earlier run says nothing about now: every
-	// plugin's capabilities are unknown until the plugin reports them,
-	// including plugins whose manifest is gone or that are disabled.
-	sources, err := h.reg.SourcePlugins(ctx)
+		for _, id := range sources {
+			if devices.IsCoreSource(id) {
+				continue // core-internal source, always available
+			}
+			if err := h.reg.SetPluginAvailability(ctx, id, devices.AvailUnknown, h.now()); err != nil {
+				return fmt.Errorf("plugins: reset availability of %s: %w", id, err)
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("plugins: list device sources: %w", err)
-	}
-	for _, id := range sources {
-		if devices.IsCoreSource(id) {
-			continue // core-internal source, always available
-		}
-		if err := h.reg.SetPluginAvailability(ctx, id, devices.AvailUnknown, h.now()); err != nil {
-			return fmt.Errorf("plugins: reset availability of %s: %w", id, err)
-		}
+		return err
 	}
 	conflicts := topicConflicts(discovered)
 	hctx, cancel := context.WithCancel(ctx)

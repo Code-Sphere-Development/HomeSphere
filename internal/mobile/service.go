@@ -173,6 +173,9 @@ func (s *Service) ReportInterval(ctx context.Context) time.Duration {
 	return time.Duration(n) * time.Second
 }
 
+// StartBusyBudget is how long Start keeps trying while the database is busy.
+var StartBusyBudget = 2 * time.Minute
+
 // Start removes registry devices whose registration is gone (a user was
 // deleted), reports every device's spec to the registry again (names and
 // labels follow the system language and the code) and starts the
@@ -180,21 +183,30 @@ func (s *Service) ReportInterval(ctx context.Context) time.Duration {
 func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.reconcileLocked(ctx); err != nil {
-		return err
-	}
-	list, err := s.list(ctx, "")
-	if err != nil {
-		return err
-	}
-	zones, err := s.zones(ctx)
-	if err != nil {
-		return err
-	}
-	for _, d := range list {
-		if err := s.syncSpecLocked(ctx, d, zones); err != nil {
-			return fmt.Errorf("mobile: report device %s: %w", d.ID, err)
+	// A cold start writes a lot at once; SQLITE_BUSY must not end the core.
+	// Reconcile and the spec reports are repeatable.
+	var list []Device
+	err := store.RetryBusy(ctx, StartBusyBudget, func(ctx context.Context) error {
+		if err := s.reconcileLocked(ctx); err != nil {
+			return err
 		}
+		var err error
+		if list, err = s.list(ctx, ""); err != nil {
+			return err
+		}
+		zones, err := s.zones(ctx)
+		if err != nil {
+			return err
+		}
+		for _, d := range list {
+			if err := s.syncSpecLocked(ctx, d, zones); err != nil {
+				return fmt.Errorf("mobile: report device %s: %w", d.ID, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	rctx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
