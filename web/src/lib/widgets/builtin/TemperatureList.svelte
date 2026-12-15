@@ -84,6 +84,8 @@
       clearInterval(h);
     };
   });
+  /** The line column exists only once there is a history to draw: no empty reserved column, the names keep the room. */
+  const hasLine = $derived(showSpark && Object.values(sparks).some((v) => v !== null && v !== undefined));
   onMount(() => () => watcher.stop());
 
   const icons: Record<Trend, string> = { up: mdiTrendingUp, down: mdiTrendingDown, flat: mdiTrendingNeutral };
@@ -108,7 +110,7 @@
   );
 </script>
 
-<div class="temps" class:has-spark={showSpark} use:fitRows={(n) => host.t('widgets.more_rows', { n })} use:inView={(v) => (onScreen = v)}>
+<div class="temps" class:has-spark={hasLine} use:fitRows={(n) => host.t('widgets.more_rows', { n })} use:inView={(v) => (onScreen = v)}>
   <div class="summary">
     {#if mean !== null}
       <strong class="big">{one(mean)} {values[0]?.unit}</strong>
@@ -132,7 +134,7 @@
         {@const spark = showSpark ? sparks[r.capabilityId] : null}
         <li style:--row-color={color} {title}>
           <span class="name">{#if color}<span class="dot" aria-hidden="true"></span>{/if}{#if own}<Icon path={own} size="1.1em" />{/if}{label}</span>
-          {#if showSpark}<span class="sparkcell">{#if spark}<svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" data-testid="sparkline"><path d={linePath(spark, 100, 24, 2)} fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" /></svg>{/if}</span>{/if}
+          {#if hasLine}<span class="sparkcell">{#if spark}<svg class="spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true" data-testid="sparkline"><path d={linePath(spark, 100, 24, 2)} fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" /></svg>{/if}</span>{/if}
           {#if showHumidity && r.humidity !== null}<span class="meta hum">{one(r.humidity)} %</span>{:else}<span></span>{/if}
           <span class="value">{r.value === null ? '–' : `${one(r.value)} ${r.unit}`}</span>
           <span class="trend">{#if showTrend && tr}<Icon path={icons[tr]} size="1.1em" label={host.t(`widgets.temperatures.trend.${tr}`)} />{/if}</span>
@@ -197,10 +199,11 @@
     border-radius: 50%;
     background: var(--row-color);
   }
-  /* The sparkline has a column of its own between name and value, only when the row is wide enough. */
+  /* The sparkline has a column of its own between name and value. The name has priority: its column is as wide as the longest name (all rows share the columns), the line gets what is left and is hidden when that is less than 3rem. */
   .sparkcell {
     display: none;
     min-width: 0;
+    container: spark / inline-size;
   }
   .spark {
     display: block;
@@ -209,10 +212,20 @@
     color: var(--row-color, var(--color-text-muted));
     opacity: 0.75;
   }
+  @container spark (max-width: 3rem) {
+    .spark {
+      display: none;
+    }
+  }
   @container tile (min-width: 23rem) {
+    .has-spark ul {
+      grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto auto 1.5rem;
+      column-gap: var(--space-3);
+    }
     .has-spark li {
-      grid-template-columns: minmax(6.5rem, 1fr) minmax(2rem, 6rem) auto auto 1.5rem;
-      gap: var(--space-2);
+      grid-template-columns: subgrid;
+      grid-column: 1 / -1;
+      gap: var(--space-3);
     }
     .sparkcell {
       display: block;

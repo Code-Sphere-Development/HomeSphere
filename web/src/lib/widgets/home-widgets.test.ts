@@ -16,6 +16,7 @@ import Weather from './builtin/Weather.svelte';
 import { deviceChoices } from './choices';
 import type { WidgetHost, WidgetProps } from './contract';
 import { openingRows, presenceEntries, presenceRows, temperatureGroups, trendOf, upcomingDays, upcomingHours, weatherView } from './home-data';
+import { clearHistoryCache } from './history-cache';
 import { createRegistry } from './registry';
 import { weatherIcon } from './weather-icons';
 
@@ -569,6 +570,26 @@ test('TemperatureList: sparkline in a column of its own, never as a background',
   await waitFor(() => expect(container.querySelector('[data-testid="sparkline"]')).toBeTruthy());
   expect(container.querySelector('.has-spark')).toBeTruthy();
   expect(container.querySelector('li > .sparkcell > svg.spark')).toBeTruthy();
+});
+
+test('TemperatureList: no line column is reserved while there is no history', async () => {
+  clearHistoryCache();
+  const d = dev('Sensor', [cap('t', 'temperature', 'sensor', { value: 20 }, { attributes: { unit: '°C' } })], 'Bad');
+  serve([d], { [d.capabilities[0].id]: [] });
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb: (e: { isIntersecting: boolean }[]) => void) {
+        cb([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const { container } = render(TemperatureList, props({ show_sparkline: true }));
+  await waitFor(() => expect(container.querySelectorAll('li').length).toBe(1));
+  expect(container.querySelector('.has-spark')).toBeNull();
+  expect(container.querySelector('.sparkcell')).toBeNull();
 });
 
 test('Presence: one line per person, the phone muted behind the state, a zone that repeats the state left out, header "n von m"', async () => {
