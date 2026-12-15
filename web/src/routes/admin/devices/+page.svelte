@@ -289,16 +289,25 @@
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
+    /* the state badge moves to the line below when name and badge do not fit side by side */
+    flex-wrap: wrap;
     gap: var(--space-2) var(--space-3);
   }
+  /* icon left, the name takes the rest of the width (and wraps there, never below the icon) */
   .dmain {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: var(--space-2);
     min-width: 0;
+    max-width: 100%;
+  }
+  .dmain > :global(svg) {
+    flex: none;
   }
   .dname {
+    flex: 0 1 auto;
+    min-width: 0;
     font-size: var(--font-size-l);
     font-weight: 600;
     overflow-wrap: anywhere;

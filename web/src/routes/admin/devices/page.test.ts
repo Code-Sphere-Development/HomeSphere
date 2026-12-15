@@ -266,6 +266,11 @@ test('narrow: one tidy card per device: icon + name, "Integration · Raum", stat
   expect(row.querySelectorAll('.chip:not(.more)')).toHaveLength(3);
   expect(row.querySelector('.chip.more')!.textContent).toBe('+2');
   expect(within(row).getByText('5 Fähigkeiten')).toBeTruthy();
+  // structure the layout relies on: icon and name side by side in one group, the badge beside the group (it wraps below it, the name never goes under the icon)
+  const main = row.querySelector('.dhead > .dmain')!;
+  expect(main.firstElementChild!.tagName.toLowerCase()).toBe('svg');
+  expect(main.querySelector(':scope > a.dname')!.textContent).toBe('Stehlampe');
+  expect(row.querySelector('.dhead > .state')).toBeTruthy();
   // the sorted list and the search stay what they were
   expect(screen.getAllByRole('link').map((a) => a.textContent).filter((x) => ['Abstellkammer-Sensor', 'Markise', 'Stehlampe'].includes(x!))).toEqual(['Abstellkammer-Sensor', 'Markise', 'Stehlampe']);
   await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'markise' } });
