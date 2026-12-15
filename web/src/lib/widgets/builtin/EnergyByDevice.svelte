@@ -84,6 +84,19 @@
     align-items: center;
     gap: var(--space-2);
   }
+  .rng {
+    flex: 1 1 17rem;
+    max-width: 22rem;
+    margin-left: auto;
+  }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   table {
     width: 100%;
     border-collapse: collapse;

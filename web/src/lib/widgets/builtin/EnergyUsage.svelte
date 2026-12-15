@@ -61,6 +61,12 @@
     align-items: center;
     gap: var(--space-2);
   }
+  /* The period switch takes what is left beside the title and wraps below it, full width, where that is too little. */
+  .rng {
+    flex: 1 1 17rem;
+    max-width: 22rem;
+    margin-left: auto;
+  }
   .sum {
     display: flex;
     align-items: baseline;

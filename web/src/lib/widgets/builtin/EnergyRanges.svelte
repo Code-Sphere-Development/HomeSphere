@@ -18,9 +18,30 @@
 </div>
 
 <style>
+  /* One segmented row, the four choices equally wide (they must fit 390 px without wrapping). */
   .ranges {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-m);
+    background: var(--color-surface-raised);
+    overflow: hidden;
+  }
+  .ranges button {
+    min-width: 0;
+    padding-inline: var(--space-1);
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    white-space: nowrap;
+    font-size: var(--font-size-s, 0.9rem);
+  }
+  .ranges button + button {
+    border-left: 1px solid var(--color-border);
+  }
+  /* The focus ring stays inside the clipped group. */
+  .ranges button:focus-visible {
+    outline-offset: -3px;
   }
 </style>

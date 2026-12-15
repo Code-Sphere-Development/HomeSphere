@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
 	"testing"
 
 	"smarthome/internal/devices"
@@ -777,8 +778,8 @@ func TestGenerateEnergy(t *testing.T) {
 	}
 	for typ, want := range map[string]map[FormFactor][2]int{
 		"energy_usage":     {FFPhone: {4, 5}, FFTablet: {8, 5}, FFDesktop: {8, 5}},
-		"power_list":       {FFPhone: {4, 4}, FFTablet: {8, 4}, FFDesktop: {4, 5}},
-		"energy_by_device": {FFPhone: {4, 5}, FFTablet: {8, 5}, FFDesktop: {12, 4}},
+		"power_list":       {FFPhone: {4, 2}, FFTablet: {8, 2}, FFDesktop: {4, 2}}, // one device: two rows are enough
+		"energy_by_device": {FFPhone: {4, 3}, FFTablet: {8, 3}, FFDesktop: {12, 3}},
 	} {
 		for ff, w := range want {
 			if got := size(ff, typ); got != w {
@@ -790,6 +791,56 @@ func TestGenerateEnergy(t *testing.T) {
 	d := Generate("energy", both, nil, FFDesktop).Tabs[0].Sections[0].Widgets
 	if *d[0].Y != *d[1].Y || *d[2].Y <= *d[0].Y {
 		t.Errorf("desktop placement: %+v", d)
+	}
+}
+
+// The two lists are as high as their rows need, up to the size of the table.
+func TestGenerateEnergyListsFollowTheirContent(t *testing.T) {
+	devs := func(n int) []devices.DeviceView {
+		var out []devices.DeviceView
+		for i := 0; i < n; i++ {
+			id := strconv.Itoa(i)
+			out = append(out, devView("d"+id, "Steckdose "+id, nil, energyCap("p"+id, "W", policy.LevelView), energyCap("e"+id, "kWh", policy.LevelView)))
+		}
+		return out
+	}
+	h := func(n int, ff FormFactor, typ string) int {
+		for _, w := range Generate("energy", devs(n), nil, ff).Tabs[0].Sections[0].Widgets {
+			if w.Type == typ {
+				return w.H
+			}
+		}
+		t.Fatalf("no %s", typ)
+		return 0
+	}
+	for _, c := range []struct {
+		n         int
+		ff        FormFactor
+		typ       string
+		want      int
+		whyBounds string
+	}{
+		{3, FFDesktop, "power_list", 3, ""},
+		{10, FFDesktop, "power_list", 5, "up to the size of the table"},
+		{10, FFTablet, "power_list", 4, "up to the size of the table"},
+		{3, FFDesktop, "energy_by_device", 3, ""},
+		{3, FFPhone, "energy_by_device", 4, "the period switch wraps on a phone"},
+		{12, FFDesktop, "energy_by_device", 4, "up to the size of the table"},
+	} {
+		if got := h(c.n, c.ff, c.typ); got != c.want {
+			t.Errorf("%d devices, %s, %s: height %d, want %d (%s)", c.n, c.ff, c.typ, got, c.want, c.whyBounds)
+		}
+	}
+	// The chart keeps its height; nothing overlaps or leaves the grid at any size.
+	for _, n := range []int{1, 3, 10} {
+		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+			if err := Validate(Generate("energy", devs(n), nil, ff), Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
+				t.Errorf("%d/%s: %v", n, ff, err)
+			}
+			if got := h(n, ff, "energy_usage"); got != 5 {
+				t.Errorf("%d/%s: chart height %d", n, ff, got)
+			}
+		}
 	}
 }
 

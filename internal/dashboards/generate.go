@@ -452,31 +452,68 @@ func subheaderFor(template string, visible []devices.DeviceView, lists []TaskLis
 
 // Sizes of the Energie dashboard: the consumption chart beside the current
 // power where the grid is wide enough, the per-device table below, all
-// stacked on tablets and phones.
+// stacked on tablets and phones. The two lists are only as high as their
+// rows need (rowsHeight), at most as high as the sizes below.
 var (
 	genEnergyUsage    = generated{"energy_usage", tileSize{Size{4, 5}, Size{8, 5}, Size{8, 5}}}
 	genPowerList      = generated{"power_list", tileSize{Size{4, 4}, Size{8, 4}, Size{4, 5}}}
 	genEnergyByDevice = generated{"energy_by_device", tileSize{Size{4, 5}, Size{8, 5}, Size{12, 4}}}
 )
 
+// Estimated heights (px) of the rows of the two lists and of what stands
+// around them (padding, title, header line, footnote), and of one grid row
+// (--tile-row 4.5 rem plus the gap of 0.5 rem). Deliberately on the safe side:
+// too high wastes a little room, too low would hide rows behind a scrollbar.
+const (
+	powerBase, powerRow       = 104, 28 // title with total, footnote
+	byDeviceBase, byDeviceRow = 100, 31 // title with the period switch, table header
+	byDevicePhoneExtra        = 44      // the period switch wraps below the title on narrow screens
+	gridRowPx, gridGapPx      = 72, 8
+	maxListRows               = 6
+	// Below 11 rem the table of devices drops its period switch (EnergyByDevice.svelte): three rows.
+	minPowerRows, minByDeviceRows = 2, 3
+	byDeviceTop                   = 8 // devices with a row of their own; the rest is "Sonstige" (EnergyByDevice.svelte)
+)
+
+// rowsHeight is the number of grid rows (at least minRows) that hold px of
+// content, within the limits of the lists.
+func rowsHeight(px, minRows int) int {
+	h := (px + gridGapPx + gridRowPx + gridGapPx - 1) / (gridRowPx + gridGapPx)
+	return min(max(h, minRows), maxListRows)
+}
+
 // energySources tells whether the viewer sees a device with power (W/kW)
 // and one with an energy counter (kWh). Groups repeat their members and do
 // not count.
 func energySources(visible []devices.DeviceView) (power, meter bool) {
+	p, m := energyDevices(visible)
+	return p > 0, m > 0
+}
+
+// energyDevices counts the devices the viewer sees with a power sensor and
+// with an energy counter (see energySources).
+func energyDevices(visible []devices.DeviceView) (power, meter int) {
 	for _, d := range visible {
 		if d.IsGroup {
 			continue
 		}
+		var hasPower, hasMeter bool
 		for _, c := range d.Capabilities {
 			if c.Level < policy.LevelView {
 				continue
 			}
 			switch kind, _ := devices.EnergyOf(c); kind {
 			case devices.EnergyPower:
-				power = true
+				hasPower = true
 			case devices.EnergyMeter:
-				meter = true
+				hasMeter = true
 			}
+		}
+		if hasPower {
+			power++
+		}
+		if hasMeter {
+			meter++
 		}
 	}
 	return power, meter
@@ -491,24 +528,37 @@ func energySources(visible []devices.DeviceView) (power, meter bool) {
 // what provides energy data.
 func generateEnergy(visible []devices.DeviceView, ff FormFactor) LayoutV2 {
 	cols := Columns(ff)
-	power, meter := energySources(visible)
+	nPower, nMeter := energyDevices(visible)
+	power, meter := nPower > 0, nMeter > 0
 	var ws []WidgetV2
-	add := func(g generated, alone bool) {
+	// h > 0 replaces the height of the size table (the list is only as high as its rows).
+	add := func(g generated, alone bool, h int) {
 		sz := g.size.of(ff)
 		w := WidgetV2{ID: "w" + strconv.Itoa(len(ws)+1), Type: g.typ, W: min(sz.W, cols), H: sz.H}
+		if h > 0 {
+			w.H = min(sz.H, h)
+		}
 		if alone {
 			w.W = cols
 		}
 		ws = append(ws, w)
 	}
 	if meter {
-		add(genEnergyUsage, !power)
+		add(genEnergyUsage, !power, 0)
 	}
 	if power {
-		add(genPowerList, !meter)
+		add(genPowerList, !meter, rowsHeight(powerBase+powerRow*nPower, minPowerRows))
 	}
 	if meter {
-		add(genEnergyByDevice, false)
+		rows := min(nMeter, byDeviceTop)
+		if nMeter > byDeviceTop {
+			rows++
+		}
+		px := byDeviceBase + byDeviceRow*rows
+		if ff == FFPhone {
+			px += byDevicePhoneExtra
+		}
+		add(genEnergyByDevice, false, rowsHeight(px, minByDeviceRows))
 	}
 	secs := []SectionV2{}
 	if len(ws) > 0 {
