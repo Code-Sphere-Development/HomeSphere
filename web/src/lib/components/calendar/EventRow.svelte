@@ -28,7 +28,7 @@
     t: (key: string, params?: Record<string, string | number>) => string;
     /** One tight line: time and title, calendar as a dot (its name stays in the accessible name), no location. */
     compact?: boolean;
-    /** The agenda's one-line row: start time (the end follows from 28rem width on, and is in the title), colour dot, title up to two lines, location muted behind it (hidden when narrow, still read out). */
+    /** The agenda's one-line row: start time (the end follows from 28rem width on, and is in the title), colour dot, title on one line, location muted behind it when it fits, else on a line of its own, cut with an ellipsis (hidden when very narrow, still read out). */
     dense?: boolean;
     /** Colour dot and calendar name (default true); false drops both, also from the accessible name. */
     showCalendar?: boolean;
@@ -54,7 +54,7 @@
   <span class="body">
     {#if isRunning(event, now)}<span class="now">{t('calendar.now')}</span>{/if}
     <span class="title" class:private={event.private}>{title}</span>
-    {#if event.location}<span class="loc">· {event.location}</span>{/if}
+    {#if event.location}<span class="loc">{event.location}</span>{/if}
     {#if showCalendar}<span class="calname sr">{event.calendar_name}</span>{/if}
   </span>
 </button>
@@ -205,12 +205,13 @@
       flex: none;
     }
   }
-  /* dense: the agenda's one-line row */
+  /* dense: the agenda's one-line row: time and title on one baseline; the location follows the title when it fits, else it takes a muted line of its own, cut with an ellipsis. */
   .dense {
     position: relative;
-    align-items: center;
+    align-items: baseline;
     gap: var(--space-2);
-    min-height: 2rem;
+    padding-block: 2px;
+    min-height: 1.75rem;
   }
   @media (pointer: coarse) {
     .dense {
@@ -224,18 +225,32 @@
     white-space: nowrap;
   }
   .dense .dot {
-    align-self: center;
+    align-self: flex-start;
+    margin-top: calc((1lh - 0.65rem) / 2 + 2px);
   }
   .dense .body {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-2);
+    row-gap: 0;
     overflow: hidden;
-    overflow-wrap: anywhere;
+  }
+  .dense .title {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .dense .loc {
-    margin-inline-start: var(--space-1);
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--font-size-s);
     color: var(--color-text-muted);
   }
@@ -280,7 +295,7 @@
       flex: 1 1 0;
     }
   }
-  @container evrow (max-width: 20rem) {
+  @container evrow (max-width: 14rem) {
     .dense .loc {
       position: absolute;
       width: 1px;

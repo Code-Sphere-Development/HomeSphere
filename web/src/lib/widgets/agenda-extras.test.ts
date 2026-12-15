@@ -172,7 +172,7 @@ test('dense (default): one line per event with the start time, colour dot, locat
   // No line of its own for location or calendar; the button's name and tooltip carry everything.
   expect(item.querySelector('.sub')).toBeNull();
   expect(item.getAttribute('title')).toBe('14:00 – 15:00 · Zahnarzt · Ort · Familie');
-  expect(screen.getByRole('button', { name: /14:00 – 15:00\s*Zahnarzt\s*· Ort\s*Familie/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: /14:00 – 15:00\s*Zahnarzt\s*Ort\s*Familie/ })).toBeTruthy();
   cleanup();
   const old = render(CalendarAgenda, props({ days: 4, detailed: true }));
   await screen.findByText('Zahnarzt');

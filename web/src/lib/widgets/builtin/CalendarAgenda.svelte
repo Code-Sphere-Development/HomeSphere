@@ -28,8 +28,8 @@
    * running events say "jetzt". A click opens the event dialog; "+ Termin"
    * shows when the viewer may write to a calendar.
    * `show_calendar` (default true) shows or hides the calendar of each event.
-   * Each event is one line (start time, calendar colour dot, title up to two
-   * lines, location muted behind it) and only whole lines show, with "+N
+   * Each event is one line (start time, calendar colour dot, title on one
+   * line, location muted behind it or on a line of its own) and only whole lines show, with "+N
    * weitere" below; `detailed` brings back the old rows with location and
    * calendar on lines of their own.
    * `compact`: one tight line per event, at most `max_events` (default 3) in
@@ -139,6 +139,8 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+    /* spaced by the gap above */
+    --more-rows-gap: 0px;
   }
   .list > p {
     margin: 0;
@@ -188,7 +190,7 @@
     margin: 0;
     padding: 0;
     display: grid;
-    gap: var(--space-1);
+    gap: 2px;
   }
   /* "+ Termin" stays below the list, which only shows whole rows. */
   .foot {

@@ -24,7 +24,7 @@
    * one sensor, "Küche · Klimasensor" for a room with several; the sensor
    * name is the tooltip; no heading rows), `show_humidity`, `show_trend`,
    * `show_sparkline` (the last 24 hours as a small line in a column of its
-   * own between name and value when the row is wide enough, else only the
+   * own between name and value when the tile is at least 23rem wide, else only the
    * arrow; loaded lazily once the widget is on screen and cached for ten minutes),
    * `labels`, `icons` and `colors` per sensor (see ../display). A sensor named
    * in `include_ids` may also be a humidity or pressure sensor.
@@ -209,9 +209,10 @@
     color: var(--row-color, var(--color-text-muted));
     opacity: 0.75;
   }
-  @container tile (min-width: 26rem) {
+  @container tile (min-width: 23rem) {
     .has-spark li {
-      grid-template-columns: minmax(0, 1fr) minmax(4rem, 7rem) auto auto 1.5rem;
+      grid-template-columns: minmax(6.5rem, 1fr) minmax(2rem, 6rem) auto auto 1.5rem;
+      gap: var(--space-2);
     }
     .sparkcell {
       display: block;
