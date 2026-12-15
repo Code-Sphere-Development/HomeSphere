@@ -7,7 +7,7 @@
   import OnOffSwitch from './OnOffSwitch.svelte';
   import type { ControlProps } from './types';
 
-  let { cap, current, disabled, run, commands, compact = false, part }: ControlProps = $props();
+  let { cap, current, disabled, run, commands, compact = false, part, detail = false, deviceName }: ControlProps = $props();
 
   const on = $derived(bool(current.reported, 'on'));
   const playing = $derived(bool(current.reported, 'playing'));
@@ -39,6 +39,14 @@
   const nowText = $derived([media.title, media.artist].filter(Boolean).join(' · '));
   const hasNow = $derived(nowText !== '' || !!media.image || (media.position !== undefined && !!media.duration));
   const transport = $derived(['previous', playing ? 'pause' : 'play', 'next'].filter((c) => commands.includes(c)));
+
+  // Detail dialog.
+  const nextRepeat = $derived(REPEAT[(Math.max(REPEAT.indexOf(repeat ?? 'off'), 0) + 1) % REPEAT.length]);
+  const repeatMode = $derived(repeat && REPEAT.includes(repeat) ? repeat : 'off');
+  const headTitle = $derived(media.title ?? (playing === undefined ? cap.name : t(playing ? 'state.playing' : 'state.paused')));
+  const subLine = $derived([media.artist, media.album && media.album !== media.title ? media.album : undefined].filter(Boolean).join(' · '));
+  const sourceLine = $derived([deviceName, source].filter(Boolean).join(' · '));
+  const sideKey = (c: string) => ['previous', 'next'].includes(c);
 </script>
 
 {#if part}
@@ -170,6 +178,98 @@
     </span>
   {/if}
 {:else}
+{#if detail}
+<div class="m-head">
+  {#if media.image}
+    <img class="m-cover" src={media.image} alt={t('controls.cover')} referrerpolicy="no-referrer" loading="lazy" />
+  {:else}
+    <span class="m-cover placeholder" aria-hidden="true"><Icon path={appIcons.music} size="2rem" /></span>
+  {/if}
+  <div class="m-text" data-testid="now-playing">
+    <strong class="m-title" title={headTitle}>{headTitle}</strong>
+    {#if subLine}<span class="m-sub">{subLine}</span>{/if}
+    {#if sourceLine}<span class="m-sub">{sourceLine}</span>{/if}
+  </div>
+</div>
+{#if media.position !== undefined && media.duration}
+  <div class="m-progress">
+    <progress max={media.duration} value={Math.min(media.position, media.duration)} aria-label={t('controls.position')}></progress>
+    <span class="m-times"><span>{clock(media.position)}</span><span>{clock(media.duration)}</span></span>
+  </div>
+{/if}
+<div class="m-keys" role="group" aria-label={t('controls.transport')}>
+  {#if commands.includes('shuffle')}
+    <button
+      type="button"
+      class="m-key toggle"
+      class:active={shuffle === true}
+      {disabled}
+      aria-label={t('controls.shuffle')}
+      aria-pressed={shuffle === true}
+      onclick={() => run('shuffle', { shuffle: shuffle !== true })}><Icon path={appIcons.shuffle} size="1.4rem" /></button
+    >
+  {/if}
+  {#each transport as c (c)}
+    <button
+      type="button"
+      class="m-key"
+      class:play={!sideKey(c)}
+      {disabled}
+      aria-label={t(`commands.${c}`)}
+      onclick={() => run(c)}><Icon path={appIcons[c as 'play' | 'pause' | 'next' | 'previous']} size={sideKey(c) ? '1.6rem' : '2rem'} /></button
+    >
+  {/each}
+  {#if commands.includes('repeat')}
+    <button
+      type="button"
+      class="m-key toggle"
+      class:active={repeatMode !== 'off'}
+      {disabled}
+      aria-label={`${t('controls.repeat')}: ${t(`controls.repeat_${repeatMode}`)}`}
+      aria-pressed={repeatMode !== 'off'}
+      onclick={() => run('repeat', { mode: nextRepeat })}><Icon path={repeatMode === 'one' ? appIcons.repeatOnce : appIcons.repeat} size="1.4rem" /></button
+    >
+  {/if}
+</div>
+{#if commands.includes('set_volume') || commands.includes('mute')}
+  <div class="m-volume">
+    {#if commands.includes('mute')}
+      <button
+        type="button"
+        class="m-key toggle"
+        class:active={muted === true}
+        {disabled}
+        aria-label={t('controls.mute')}
+        aria-pressed={muted === true}
+        onclick={() => run('mute', { muted: muted !== true })}><Icon path={muted === true ? appIcons.volumeOff : appIcons.volume} size="1.4rem" /></button
+      >
+    {:else}
+      <span class="m-vol-icon" aria-hidden="true"><Icon path={appIcons.volume} size="1.4rem" /></span>
+    {/if}
+    {#if commands.includes('set_volume')}
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        aria-label={t('controls.volume')}
+        value={volume ?? 0}
+        {disabled}
+        onchange={(e) => run('set_volume', { value: Number(e.currentTarget.value) })}
+      />
+      <span class="m-percent">{volume !== undefined ? `${volume} %` : '–'}</span>
+    {/if}
+  </div>
+{/if}
+<div class="row">
+  <OnOffSwitch
+    {on}
+    disabled={disabled || !commands.includes('turn_on') || !commands.includes('turn_off')}
+    label={cap.name}
+    onchange={(v) => run(v ? 'turn_on' : 'turn_off')}
+  />
+</div>
+{:else}
 <div class="row">
   <OnOffSwitch
     {on}
@@ -238,6 +338,8 @@
 </label>
 {/if}
 
+{/if}
+
 {#if commands.includes('select_source') && sources.length > 0}
 <label class="field">
   <span>{t('controls.source')}</span>
@@ -293,6 +395,145 @@
 {/if}
 
 <style>
+  .m-head {
+    display: flex;
+    gap: var(--space-3);
+    align-items: center;
+    min-width: 0;
+  }
+  .m-cover {
+    flex: none;
+    width: 5rem;
+    height: 5rem;
+    border-radius: var(--radius-m);
+    object-fit: cover;
+  }
+  .m-cover.placeholder {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    color: var(--color-text-muted);
+  }
+  .m-text {
+    display: grid;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+  .m-title {
+    font-size: var(--font-size-l, 1.1rem);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .m-sub {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-s);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .m-progress {
+    display: grid;
+    gap: 0.2rem;
+  }
+  .m-progress progress {
+    width: 100%;
+    height: 0.5rem;
+    appearance: none;
+    border: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--color-border-subtle);
+    accent-color: var(--color-accent);
+  }
+  .m-progress progress::-webkit-progress-bar {
+    background: var(--color-border-subtle);
+  }
+  .m-progress progress::-webkit-progress-value {
+    background: var(--color-accent);
+  }
+  .m-progress progress::-moz-progress-bar {
+    background: var(--color-accent);
+  }
+  .m-times {
+    display: flex;
+    justify-content: space-between;
+    font-size: var(--font-size-s);
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-muted);
+  }
+  .m-keys {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+  }
+  .m-key {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 3rem;
+    height: 3rem;
+    min-height: 0;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid transparent;
+    background: none;
+    color: var(--color-text);
+  }
+  .m-key.play {
+    width: 4rem;
+    height: 4rem;
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+  }
+  .m-key.toggle {
+    color: var(--color-text-muted);
+  }
+  .m-key.toggle.active {
+    background: var(--color-accent-soft);
+    border-color: var(--color-accent);
+    color: var(--color-accent);
+  }
+  .m-key:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  .m-key:disabled {
+    opacity: 0.5;
+  }
+  .m-volume {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .m-volume input[type='range'] {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 2.25rem;
+    accent-color: var(--color-accent);
+  }
+  .m-vol-icon {
+    display: inline-flex;
+    width: 3rem;
+    justify-content: center;
+    color: var(--color-text-muted);
+  }
+  .m-percent {
+    flex: none;
+    min-width: 3rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-muted);
+  }
+  @media (max-width: 380px) {
+    .m-keys {
+      gap: var(--space-2);
+    }
+  }
   .now {
     display: flex;
     gap: var(--space-3);

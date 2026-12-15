@@ -1,6 +1,8 @@
 <script lang="ts">
   import { bool, num, str } from '$lib/devices';
   import { t } from '$lib/i18n';
+  import { appIcons } from '$lib/icons';
+  import Icon from '../Icon.svelte';
   import OnOffSwitch from './OnOffSwitch.svelte';
   import type { ControlProps } from './types';
 
@@ -10,7 +12,7 @@
    * then show the value last sent from here; the server sends a command only
    * to the members that support it.
    */
-  let { cap, current, disabled, isGroup, commands, run, part }: ControlProps = $props();
+  let { cap, current, disabled, isGroup, commands, run, part, detail = false }: ControlProps = $props();
 
   let sentBrightness = $state<number>();
   let sentKelvin = $state<number>();
@@ -52,6 +54,24 @@
     sentColor = rgb;
     run('set_color', { rgb });
   }
+
+  // Detail dialog. The colour temperature is in kelvin (small = warm, large = cold), so the gradient
+  // runs warm → cold from the minimum to the maximum; the quick choices stay inside what the light can.
+  const clampK = (k: number) => Math.min(maxK, Math.max(minK, k));
+  const LIGHT_COLORS = [
+    { key: 'warm', kelvin: 2700 },
+    { key: 'neutral', kelvin: 4000 },
+    { key: 'daylight', kelvin: 6500 }
+  ] as const;
+  const BRIGHTNESS_STEPS = [25, 50, 100];
+  // Dragging shows its value at once; the command goes out when the finger lifts.
+  let dragBrightness = $state<number>();
+  let dragKelvin = $state<number>();
+  const shownBrightness = $derived(dragBrightness ?? brightness);
+  const shownKelvin = $derived(dragKelvin ?? kelvin);
+  const pct = (v: number | undefined, lo: number, hi: number) => (v === undefined ? 0 : Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100)));
+  // A word for the temperature, the number stays small behind it.
+  const kelvinWord = (k: number) => t(`controls.color_${k < 3500 ? 'warm' : k < 5000 ? 'neutral' : 'daylight'}`);
 </script>
 
 {#if part}
@@ -99,6 +119,105 @@
       <span class="value hex">{color?.toUpperCase() ?? '–'}</span>
     </span>
   {/if}
+{:else if detail}
+  <div class="detail">
+    <div class="top">
+      <span class="state">
+        {on === undefined ? t('state.unknown') : on ? t('state.on') : t('state.off')}{#if isGroup && onCount !== undefined && members !== undefined}
+          · {t('controls.group_count', { on: onCount, total: members })}{/if}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        class="power"
+        class:on
+        aria-checked={on === true}
+        aria-label={cap.name}
+        disabled={powerDisabled}
+        onclick={() => run(on ? 'turn_off' : 'turn_on')}><Icon path={appIcons.power} size="1.5rem" /></button
+      >
+    </div>
+    {#if commands.includes('set_brightness')}
+      <div class="slider">
+        <span class="label">{t('controls.brightness')}</span>
+        <div class="big" class:off={disabled} style:--fill="{shownBrightness ?? 0}%">
+          <span class="value">{shownBrightness !== undefined ? `${shownBrightness} %` : '–'}</span>
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            aria-label={t('controls.brightness')}
+            aria-valuetext={shownBrightness !== undefined ? `${shownBrightness} %` : undefined}
+            value={shownBrightness ?? 0}
+            {disabled}
+            oninput={(e) => (dragBrightness = Number(e.currentTarget.value))}
+            onchange={(e) => {
+              setBrightness(Number(e.currentTarget.value));
+              dragBrightness = undefined;
+            }}
+          />
+        </div>
+      </div>
+    {/if}
+    {#if commands.includes('set_color_temp') && kelvin !== undefined}
+      <div class="slider">
+        <span class="label ct-label">
+          <span>{t('controls.light_color')}</span>
+          <span class="ct-value"><strong>{kelvinWord(shownKelvin ?? kelvin)}</strong> · {shownKelvin ?? kelvin} K</span>
+        </span>
+        <div class="big ct" class:off={disabled} style:--pos="{pct(shownKelvin, minK, maxK)}%">
+          <span class="marker" aria-hidden="true"></span>
+          <input
+            type="range"
+            min={minK}
+            max={maxK}
+            step="50"
+            aria-label={t('controls.light_color')}
+            aria-valuetext={`${kelvinWord(shownKelvin ?? kelvin)}, ${shownKelvin ?? kelvin} K`}
+            value={shownKelvin ?? kelvin}
+            {disabled}
+            oninput={(e) => (dragKelvin = Number(e.currentTarget.value))}
+            onchange={(e) => {
+              setKelvin(Number(e.currentTarget.value));
+              dragKelvin = undefined;
+            }}
+          />
+        </div>
+      </div>
+    {/if}
+    {#if commands.includes('set_brightness')}
+      <div class="chips" role="group" aria-label={t('controls.brightness')}>
+        {#each BRIGHTNESS_STEPS as p (p)}
+          <button
+            type="button"
+            class="chip secondary"
+            aria-pressed={brightness === p}
+            aria-label={t('controls.quick_brightness', { percent: p })}
+            {disabled}
+            onclick={() => setBrightness(p)}>{p} %</button
+          >
+        {/each}
+      </div>
+    {/if}
+    {#if commands.includes('set_color_temp')}
+      <div class="chips" role="group" aria-label={t('controls.light_color')}>
+        {#each LIGHT_COLORS as c (c.key)}
+          {@const k = clampK(c.kelvin)}
+          <button type="button" class="chip secondary" aria-pressed={kelvin === k} {disabled} onclick={() => setKelvin(k)}>{t(`controls.color_${c.key}`)}</button>
+        {/each}
+      </div>
+    {/if}
+    {#if commands.includes('set_color') && color !== undefined}
+      <label class="color-field">
+        <span class="label">{t('controls.color')}</span>
+        <span class="color-row">
+          <input type="color" value={color} {disabled} onchange={(e) => setColor(e.currentTarget.value)} />
+          <span class="hex">{color.toUpperCase()}</span>
+        </span>
+      </label>
+    {/if}
+  </div>
 {:else}
 <div class="row">
   <OnOffSwitch
@@ -149,6 +268,164 @@
 {/if}
 
 <style>
+  .detail {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .state {
+    font-weight: 600;
+  }
+  .power {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 3rem;
+    height: 3rem;
+    min-height: 0;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text);
+  }
+  .power.on {
+    background: var(--color-on);
+    border-color: var(--color-on);
+    color: var(--color-on-text);
+  }
+  .power:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  .slider {
+    display: grid;
+    gap: var(--space-1);
+  }
+  .label {
+    font-size: var(--font-size-s);
+    color: var(--color-text-muted);
+    font-weight: 600;
+  }
+  /* A wide track the thumb can hit; the real range input lies invisibly over it (keyboard, screen reader, touch). */
+  .big {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 2.75rem;
+    border-radius: var(--radius-m);
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    overflow: hidden;
+    --light-warm: #ffb45e;
+    --light-cold: #bcd9ff;
+  }
+  .big:not(.ct)::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--fill);
+    background: var(--color-on);
+  }
+  .big.ct {
+    background: linear-gradient(90deg, var(--light-warm), var(--light-cold));
+  }
+  .big .marker {
+    position: absolute;
+    top: 0.3rem;
+    bottom: 0.3rem;
+    left: clamp(0.4rem, var(--pos), calc(100% - 0.4rem));
+    width: 0.35rem;
+    transform: translateX(-50%);
+    border-radius: 0.2rem;
+    background: var(--color-surface-raised);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+  }
+  .big .value {
+    position: relative;
+    padding: 0 var(--space-3);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-on-text);
+    pointer-events: none;
+  }
+  .big:not(.ct) .value {
+    color: var(--color-text);
+  }
+  .ct-label {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .ct-value {
+    font-variant-numeric: tabular-nums;
+  }
+  .ct-value strong {
+    color: var(--color-text);
+  }
+  .big input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .big:has(input:focus-visible) {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  .big.off {
+    opacity: 0.6;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .chip {
+    min-height: 2.5rem;
+    padding: 0 var(--space-3);
+    border-radius: 999px;
+    font-size: var(--font-size-m);
+  }
+  .chip[aria-pressed='true'] {
+    background: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-accent-text);
+  }
+  .color-field {
+    display: grid;
+    gap: var(--space-1);
+  }
+  .color-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .color-row input[type='color'] {
+    width: 100%;
+    max-width: 12rem;
+    height: 2.75rem;
+    padding: 0.15rem;
+    cursor: pointer;
+  }
+  .color-row .hex {
+    font-variant-numeric: tabular-nums;
+    color: var(--color-text-muted);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .big::before {
+      transition: width 0.12s linear;
+    }
+  }
   .part {
     display: inline-flex;
     align-items: center;
