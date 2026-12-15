@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -259,6 +260,9 @@ func (s *Service) resync(ctx context.Context) {
 	renamed := false
 	for _, p := range persons {
 		if st := s.presence[p.ID]; st != nil {
+			if !slices.Equal(st.sources, p.Sources) { // a phone came or went: the capability lists the sources
+				renamed = true
+			}
 			st.sources = p.Sources
 			if st.name != p.Name {
 				st.name, renamed = p.Name, true
@@ -414,6 +418,8 @@ func (s *Service) syncDevice(ctx context.Context, persons []Person) error {
 		caps = append(caps, devices.PluginCapability{
 			ExternalID: personExt(p.ID), Key: personExt(p.ID), Name: p.Name,
 			Type: devices.CapBinarySensor, DisplayHint: "presence",
+			// The sources (capability IDs), so a widget can show a person's devices under the person.
+			Attributes: map[string]any{"sources": sourcesOrEmpty(p.Sources)},
 		})
 	}
 	caps = append(caps, devices.PluginCapability{
@@ -423,6 +429,13 @@ func (s *Service) syncDevice(ctx context.Context, persons []Person) error {
 	return s.reg.UpsertFromPlugin(ctx, devices.HelpersPluginID, devices.PluginDevice{
 		ExternalID: presenceDeviceID, Name: "Anwesenheit", Model: "Anwesenheit", Capabilities: caps,
 	})
+}
+
+func sourcesOrEmpty(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
 }
 
 func cleanDebounce(v *int) (int, error) {
