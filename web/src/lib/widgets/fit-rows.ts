@@ -11,6 +11,26 @@
 export type FitRowsParam = ((n: number) => string) | { text: (n: number) => string; onmore?: () => void; rows?: string };
 const parts = (p: FitRowsParam) => (typeof p === 'function' ? { text: p, onmore: undefined, rows: 'li' } : { rows: 'li', ...p });
 
+/**
+ * How many rows to hide (counted from the end) so the list fits: the least
+ * `h` in 0..total-1 for which `over(h)` is false ("is it still too tall with
+ * `h` rows hidden and, for h > 0, the "+N weitere" line shown?"). Hiding more
+ * rows never makes the list taller, so a binary search finds it with few
+ * layouts and the space left below is less than one row. One row always
+ * stays (`total - 1`), even if it does not fit.
+ */
+export function hiddenCount(total: number, over: (hidden: number) => boolean): number {
+  if (total < 2 || !over(0)) return 0;
+  let lo = 1;
+  let hi = total - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (over(mid)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 export function fitRows(node: HTMLElement, param: FitRowsParam) {
   let { text: label, onmore, rows: rowSelector } = parts(param);
   let button: HTMLButtonElement | null = null;
@@ -35,7 +55,7 @@ export function fitRows(node: HTMLElement, param: FitRowsParam) {
   const more = document.createElement('p');
   more.className = 'more-rows';
   more.setAttribute('data-testid', 'more-rows');
-  more.style.cssText = 'margin: var(--space-2) 0 0; font-size: var(--font-size-s); color: var(--color-text-muted);';
+  more.style.cssText = 'margin: var(--more-rows-gap, var(--space-2)) 0 0; font-size: var(--font-size-s); color: var(--color-text-muted);';
   let frame = 0;
 
   const over = () => node.scrollHeight > node.clientHeight + 1;
@@ -53,17 +73,19 @@ export function fitRows(node: HTMLElement, param: FitRowsParam) {
     if (more.parentNode) more.remove();
     if (rows.length < 2 || !over()) return;
     node.appendChild(more);
-    let hidden = 0;
-    setText(label(0));
-    while (over() && hidden < rows.length - 1) {
-      const row = rows[rows.length - 1 - hidden];
-      row.style.display = 'none';
-      hidden += 1;
+    const apply = (hidden: number) => {
+      rows.forEach((row, i) => (row.style.display = i >= rows.length - hidden ? 'none' : ''));
       syncSections();
       setText(label(hidden));
-    }
-    if (hidden === 0) more.remove();
-    else if (hadFocus) button?.focus();
+    };
+    // With h = 0 the line is not there: measured above; every h > 0 shows it.
+    const hidden = hiddenCount(rows.length, (h) => {
+      if (h === 0) return true;
+      apply(h);
+      return over();
+    });
+    apply(hidden);
+    if (hadFocus) button?.focus();
   }
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(fit);

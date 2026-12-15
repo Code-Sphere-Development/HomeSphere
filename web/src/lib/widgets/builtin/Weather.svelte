@@ -113,8 +113,10 @@
     overflow: auto;
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
+    gap: var(--space-2);
     min-width: 0;
+    /* the "+N weitere" line is spaced by the gap, not by a margin on top of it */
+    --more-rows-gap: 0px;
   }
   .weather > p {
     margin: 0;
@@ -182,7 +184,7 @@
   /* Compact rows of limited width: the temperatures stay near the day instead of far right. */
   .days {
     display: grid;
-    gap: var(--space-1);
+    gap: 2px;
     max-width: 26rem;
   }
   .days li {
@@ -207,8 +209,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    margin: auto 0 0;
+    flex: none;
     font-size: var(--font-size-xs, 0.75rem);
+    line-height: 1.2;
   }
   .cond {
     overflow: hidden;
@@ -220,6 +223,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* Wide enough: the facts stand as a column beside the temperature instead of a line of their own. */
+  @container tile (min-width: 21rem) {
+    .facts {
+      flex-direction: column;
+      flex-wrap: nowrap;
+      align-items: flex-end;
+      gap: 0;
+      font-size: var(--font-size-s);
+    }
   }
   @container tile (max-width: 19rem) {
     .days li {
