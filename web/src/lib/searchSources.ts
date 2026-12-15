@@ -6,6 +6,7 @@ import { t } from './i18n';
 import { buildNav, type Navigation } from './nav';
 import type { PluginUI } from './plugins';
 import { pageItems, type SearchItem } from './search';
+import { displayName } from './text';
 
 /**
  * Where the search entries come from: only data the app has already (the
@@ -16,8 +17,8 @@ import { pageItems, type SearchItem } from './search';
  * device; the rest of the Verwaltung sends non-admins away).
  */
 
-/** The name a device is shown with. The place to plug in the central display-name cleaning once it exists. */
-export const deviceLabel = (d: { name: string }): string => d.name;
+/** The name a device is shown with (cleaned like everywhere else). */
+export const deviceLabel = (d: { name: string }): string => displayName(d.name);
 
 /** Dashboards (visible in the navigation) and pages (Verwaltung only for admins, plus Einstellungen). */
 export function staticItems(nav: Navigation | null, plugins: PluginUI[], lang: string, isAdmin: boolean): SearchItem[] {
