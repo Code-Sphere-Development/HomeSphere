@@ -268,7 +268,10 @@
 {/if}
 
 <style>
+  /* The colours of a lit light tile (blue, see Tile.svelte / TileBody.svelte): on = tile colour, off = neutral. */
   .detail {
+    --light-on: var(--color-tile-blue);
+    --light-on-text: var(--color-tile-icon);
     display: grid;
     gap: var(--space-3);
   }
@@ -296,9 +299,9 @@
     color: var(--color-text);
   }
   .power.on {
-    background: var(--color-on);
-    border-color: var(--color-on);
-    color: var(--color-on-text);
+    background: var(--light-on);
+    border-color: var(--light-on);
+    color: var(--light-on-text);
   }
   .power:focus-visible {
     outline: 2px solid var(--color-focus);
@@ -331,7 +334,8 @@
     position: absolute;
     inset: 0 auto 0 0;
     width: var(--fill);
-    background: var(--color-on);
+    /* like the level fill of a tile: tinted, so the value on top stays readable */
+    background: color-mix(in srgb, var(--light-on) 38%, transparent);
   }
   .big.ct {
     background: linear-gradient(90deg, var(--light-warm), var(--light-cold));
@@ -352,7 +356,7 @@
     padding: 0 var(--space-3);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
-    color: var(--color-on-text);
+    color: var(--light-on-text);
     pointer-events: none;
   }
   .big:not(.ct) .value {
