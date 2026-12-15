@@ -58,7 +58,7 @@
       {@const dated = showDate && b.reportedAt}
       {@const auto = showIcon && !own}
       <li data-level={b.level}>
-        <span class="nm">{#if own}<span class="ico"><Icon path={own} size="1.1em" /></span>{:else if showIcon}<span class="ico auto"><Icon path={batteryIcon(b)} size="1.35em" /></span>{/if}<span class="txt"><span class="n">{nameOf(b)}</span>{#if area || dated || b.replace}<span class="meta sub">{#if area}<span class="area">{area}</span>{/if}{#if b.replace}<span class="replace">{host.t('health.replace_battery')}</span>{/if}{#if dated}<span class="date">{formatDate(new Date(b.reportedAt!))}</span>{/if}</span>{/if}</span></span>
+        <span class="nm">{#if own}<span class="ico"><Icon path={own} size="1.1em" /></span>{:else if showIcon}<span class="ico auto"><Icon path={batteryIcon(b)} size="1.35em" /></span>{/if}<span class="txt"><span class="n" title={nameOf(b)}>{nameOf(b)}</span>{#if area || dated || b.replace}<span class="meta sub">{#if area}<span class="area">{area}</span>{/if}{#if b.replace}<span class="replace">{host.t('health.replace_battery')}</span>{/if}{#if dated}<span class="date">{formatDate(new Date(b.reportedAt!))}</span>{/if}</span>{/if}</span></span>
         {#if showBar}<span class="bar" aria-hidden="true"><span style:width="{b.percent ?? 0}%"></span></span>{/if}
         <span class="pct">
           {#if b.charging === 'charging'}{#if auto}<span class="sr-only">{host.t('widgets.battery.charging')}</span>{:else}<Icon path={mdiBatteryCharging} size="1em" label={host.t('widgets.battery.charging')} />{/if}{/if}
@@ -132,7 +132,7 @@
     display: grid;
     grid-template-areas: 'nm bar pct';
     /* Fixed value column ("100 %" plus charging icon) so the bars line up. */
-    grid-template-columns: minmax(0, 1fr) minmax(2.5rem, 5rem) calc(5ch + 1.6em);
+    grid-template-columns: minmax(0, 1fr) 3.5rem calc(5ch + 1.6em);
     align-items: center;
     gap: var(--space-3);
   }
@@ -147,12 +147,25 @@
     display: grid;
     min-width: 0;
   }
-  .n,
   .sub {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* The name gets the room: up to two lines (word boundaries; a single long word is hyphenated, only then cut) so two similar
+     names ("Bewegungsmelder Flur" / "… Keller") stay apart; the full name is in the title. */
+  .n {
+    min-width: 0;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    hyphens: auto;
+    hyphenate-limit-chars: 11 4 4;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
   }
   .sub {
     font-size: var(--font-size-s);
