@@ -4,7 +4,7 @@
   import { currentState, type Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
-  import { columns, compact, fitRowHeight, measureChrome, place, reflow, sectionCols, sectionRows, tabLayout, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
+  import { columns, compact, fitRowHeight, measureChrome, minCells, place, reflow, sectionCols, sectionRows, tabLayout, widenNarrow, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
   import { isVisible, visibleIfOf } from '$lib/visibility';
   import { states } from '$lib/ws';
@@ -54,6 +54,10 @@
     empty?: Snippet;
   } = $props();
 
+  /** The tiles with a face (symbol, name, state): they must not get narrower than this, whatever size the layout saved. */
+  const TILE_TYPES: ReadonlySet<string> = new Set(['tile', 'light', 'lock', 'cover', 'group', 'climate', 'value']);
+  const minTileRem = 10;
+
   type Resolved = { entry: RegisteredWidget; bound: BoundCapability[] };
 
   const cols = $derived(columns(formFactor));
@@ -92,6 +96,12 @@
     return isVisible(c, cap ? currentState(cap, $states.get(cap.id)) : undefined);
   }
 
+  // The tile family has a minimum width (see `minTileRem`): measured from the grid, display only (the saved layout stays as it is).
+  let cellPx = $state(0);
+  let gapPx = $state(0);
+  let remPx = $state(16);
+  const minTileCells = $derived(minCells(minTileRem * remPx, cellPx, gapPx));
+
   const shown = $derived.by((): LayoutV2 => {
     const from = inheritedFrom && inheritedFrom !== formFactor ? columns(inheritedFrom) : cols;
     let l: LayoutV2 = tabLayout(
@@ -103,6 +113,7 @@
     );
     l = from !== cols ? reflow(l, from, cols, (type) => getWidget(type)?.spec.sizes) : place(l, cols);
     if (!editing) {
+      l = widenNarrow(l, cols, minTileCells, TILE_TYPES);
       if (fillGaps) l = compact(l, cols);
       // Conditional widgets that are hidden now leave their cells empty: they are only dropped after compacting.
       l = { ...l, sections: l.sections.map((s) => ({ ...s, widgets: s.widgets.filter(conditionOk) })).filter((s) => s.widgets.length > 0) };
@@ -143,6 +154,22 @@
       window.removeEventListener('resize', measure);
       ro?.disconnect();
     };
+  });
+  // Cell width, gap and rem in px: the grid is cols equal columns with gaps, and the minimum width of a tile is turned into cells.
+  $effect(() => {
+    if (!sectionsEl) return;
+    const el = sectionsEl;
+    const measure = () => {
+      const cs = getComputedStyle(el);
+      const gap = parseFloat(cs.columnGap) || 0;
+      gapPx = gap;
+      remPx = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      cellPx = el.clientWidth > 0 ? (el.clientWidth - gap * (cols - 1)) / cols : 0;
+    };
+    measure();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    ro?.observe(el);
+    return () => ro?.disconnect();
   });
   const fitRow = $derived(fit ? fitRowHeight(rowCount, sectionRowList.length, chrome) : undefined);
 
@@ -205,6 +232,7 @@
     collapsible={section.collapsible}
     collapsed={section.collapsible && !!title && collapsed.includes(section.id)}
     ontoggle={() => toggle(section.id)}
+    room={section.area_id && section.title ? { areaId: section.area_id, title: section.title } : null}
   >
     {#each section.widgets.filter(placed) as w (w.id)}
       {@const r = resolved.get(w.id)}

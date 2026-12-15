@@ -4,3 +4,4 @@ export { place } from './place';
 export { reflow, compact, move, resize, moveToSectionAt, setSectionWidth, MIN_SECTION_COLS } from './reflow';
 export { findOverlaps } from './overlap';
 export { fitRowHeight, measureChrome, type PageChrome } from './fit';
+export { minCells, widenNarrow } from './minwidth';

@@ -459,6 +459,8 @@ export const appIcons = {
   unknown: mdiHelpCircleOutline,
   pending: mdiSync,
   readOnly: mdiPencilOff,
+  speaker: mdiSpeaker,
+  television: mdiTelevision,
   locked: mdiLock,
   unlocked: mdiLockOpenVariant,
   disarmed: mdiShieldOff,

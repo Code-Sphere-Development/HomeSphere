@@ -4,6 +4,7 @@ import { bool, field, formatEvent, num, str, type Capability, type CapabilitySta
 import { formatDate, formatNumber } from '$lib/i18n';
 import { isTimerCap, timerText, timerView } from '../ha-widgets';
 import { displayName } from '$lib/text';
+import { stripRoom } from '../room-name';
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -185,15 +186,18 @@ export function primaryAction(cap: Capability, s: CapabilityState, isGroup = fal
  * The name on a tile: the widget's own name if it has one, else the device,
  * plus the capability when the device has another one of the same kind
  * (three motion zones need telling apart, a contact next to a battery not).
+ * `room`: the room the tile stands under; it is left out of the device name (display only).
  */
 export function tileName(
   b: { cap: Capability; device: { name: string; capabilities: { id?: string; display_type?: string }[] } },
-  config?: Record<string, unknown>
+  config?: Record<string, unknown>,
+  room = ''
 ): string {
   const own = typeof config?.name === 'string' ? config.name.trim() : '';
   if (own) return own;
+  const name = stripRoom(displayName(b.device.name), room);
   const twin = b.device.capabilities.some((c) => c.id !== b.cap.id && c.display_type === b.cap.display_type);
-  return twin && b.cap.name ? `${displayName(b.device.name)} · ${b.cap.name}` : displayName(b.device.name);
+  return twin && b.cap.name ? `${name} · ${b.cap.name}` : name;
 }
 
 /** No commands for this viewer: the widget is read-only or the capability is only visible. */
@@ -230,4 +234,24 @@ export function pointInTime(v: unknown): string {
   const d = typeof v === 'number' ? new Date(v) : typeof v === 'string' ? new Date(v) : null;
   if (!d || Number.isNaN(d.getTime())) return String(v);
   return formatDate(d);
+}
+
+/** Device classes (attributes.device_class) of a media player that show a picture, and those that only play sound. */
+const VIDEO_CLASSES = new Set(['tv', 'television', 'monitor', 'projector', 'video', 'streaming', 'set_top_box', 'settop']);
+const AUDIO_CLASSES = new Set(['speaker', 'audio', 'receiver', 'soundbar', 'radio', 'music']);
+
+/**
+ * What kind of player a media capability is, for its symbol: 'video' (a TV: a
+ * video device class, remote keys `send_key`, an app list, video content),
+ * 'audio' (a speaker: an audio device class, or it reports an artist/album
+ * and nothing says video), or null when nothing tells (the tile keeps its
+ * usual symbol).
+ */
+export function mediaKind(cap: Capability, reported: unknown): 'video' | 'audio' | null {
+  const a = cap.attributes ?? {};
+  const cls = typeof a.device_class === 'string' ? a.device_class.trim().toLowerCase() : '';
+  const content = (str(reported, 'media_content_type') ?? '').toLowerCase();
+  if (VIDEO_CLASSES.has(cls) || (cap.commands ?? []).includes('send_key') || Array.isArray(a.media_list) || ['video', 'tvshow', 'movie'].includes(content)) return 'video';
+  if (AUDIO_CLASSES.has(cls) || str(reported, 'media_artist') || str(reported, 'media_album') || content === 'music') return 'audio';
+  return null;
 }

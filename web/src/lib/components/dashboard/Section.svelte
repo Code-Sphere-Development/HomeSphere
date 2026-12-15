@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { t } from '$lib/i18n';
+  import { provideSectionRoom, type SectionRoom } from '$lib/widgets/room-name';
 
   /**
    * A section of the grid: a slim heading (a button when it can be folded)
@@ -14,6 +15,7 @@
     collapsible,
     collapsed,
     ontoggle,
+    room = null,
     children
   }: {
     id: string;
@@ -22,9 +24,12 @@
     collapsible: boolean;
     collapsed: boolean;
     ontoggle: () => void;
+    /** The room this section stands for (its area and heading): tiles inside leave the room out of their names. */
+    room?: SectionRoom | null;
     children: Snippet;
   } = $props();
 
+  provideSectionRoom(() => room);
   const bodyId = $derived(`section-${id}`);
 </script>
 

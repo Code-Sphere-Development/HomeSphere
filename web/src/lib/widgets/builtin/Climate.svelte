@@ -9,6 +9,7 @@
   import { climateTinted, tileStyle } from '../ha-widgets';
   import { isReadOnly, tileName, unavailableReason } from './describe';
   import Tile from './Tile.svelte';
+  import { roomOf, useSectionRoom } from '../room-name';
   import TileBody from './TileBody.svelte';
 
   /**
@@ -25,7 +26,9 @@
   let props: WidgetProps = $props();
   const host = $derived(props.host);
 
+  const section = useSectionRoom();
   const b = $derived(props.bound[0]);
+  const room = $derived(b ? roomOf(section(), b.device) : '');
   const s = $derived(b ? host.state(b.cap.id) : undefined);
   const look = $derived(tileStyle(props.config));
   /** One row high (and at least two wide): symbol, name, actual temperature below, − target + on the right. */
@@ -65,7 +68,8 @@
   <TileBody
     {host}
     capId={b.cap.id}
-    name={tileName(b, props.config)}
+    name={tileName(b, props.config, room)}
+    fullName={tileName(b, props.config)}
     icon={iconPath(typeof props.config.icon === 'string' ? props.config.icon : null, b.cap.display_type)}
     text={tight && target !== undefined ? `${host.t('tile.target')} ${deg(target)}` : text}
     showState={props.config.show_state !== false}

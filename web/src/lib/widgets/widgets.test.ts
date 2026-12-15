@@ -325,7 +325,8 @@ test('Tile shows the state as text and marks "on" independent of colour', () => 
   const on = cap({ type: 'light', display_type: 'light', reported: { on: true, brightness: 60 } });
   const { unmount } = render(Tile, tileProps(on));
   const face = screen.getByRole('button', { pressed: true });
-  expect(face.textContent).toContain('An · 60 %');
+  // number and unit are glued with a no-break space so the line never wraps between them
+  expect(face.textContent?.replace(/\u00a0/g, ' ')).toContain('An · 60 %');
   expect(face.closest('[data-active]')?.getAttribute('data-active')).toBe('true');
   unmount();
 

@@ -5,7 +5,8 @@
   import { shows } from '../display';
   import { tileStyle } from '../ha-widgets';
   import type { WidgetProps } from '../contract';
-  import { describe, isReadOnly, primaryAction, tileName, unavailableReason } from './describe';
+  import { describe, isReadOnly, mediaKind, primaryAction, tileName, unavailableReason } from './describe';
+  import { roomOf, useSectionRoom } from '../room-name';
   import TileBody from './TileBody.svelte';
 
   /**
@@ -46,15 +47,25 @@
       const locked = bool(s.reported, 'locked');
       if (locked !== undefined) return locked ? appIcons.locked : appIcons.unlocked;
     }
+    if (b?.cap.type === 'media_player' && s) {
+      const kind = mediaKind(b.cap, s.reported);
+      if (kind) return kind === 'audio' ? appIcons.speaker : appIcons.television;
+    }
     return iconPath(null, b?.cap.display_type);
   });
+  // The room of the section the tile stands in (empty elsewhere): left out of the name shown, kept in the title and for assistive technology.
+  const section = useSectionRoom();
+  const room = $derived(b ? roomOf(section(), b.device) : '');
+  const fullName = $derived(b ? tileName(b, config) : '');
+  const name = $derived(b ? tileName(b, config, room) : '');
 </script>
 
 {#if b && s && d}
   <TileBody
     {host}
     capId={b.cap.id}
-    name={tileName(b, config)}
+    {name}
+    {fullName}
     {icon}
     text={d.text}
     showState={shows(config, 'show_state')}

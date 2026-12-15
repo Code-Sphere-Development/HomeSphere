@@ -21,6 +21,7 @@
     host,
     capId,
     name,
+    fullName,
     icon,
     text,
     active,
@@ -49,6 +50,8 @@
     host: WidgetHost;
     capId: string;
     name: string;
+    /** The whole name when `name` is shortened for display (the room left out): title, details label and accessible name. Default: `name`. */
+    fullName?: string;
     icon: string;
     text: string;
     active: boolean | undefined;
@@ -89,8 +92,11 @@
     children?: Snippet;
   } = $props();
 
+  const whole = $derived(fullName || name);
   const acts = $derived(!!onprimary && !unavailable && !readOnly);
-  const stateText = $derived(unavailable ? [host.t('tile.unavailable'), reason].filter(Boolean).join(' · ') : text);
+  /** A value stays with its unit when the line wraps ("21,5 °C", "70 %"): a no-break space between number and unit. */
+  const glue = (v: string) => v.replace(/(\d) (?=[°%a-zA-Zµ])/g, '$1 ');
+  const stateText = $derived(unavailable ? [host.t('tile.unavailable'), reason].filter(Boolean).join(' · ') : glue(text));
 
   function tap() {
     if (suppressTap) {
@@ -228,7 +234,8 @@
       <span class="sym"><Icon path={icon} size="1.25rem" /></span>
       <span class="body">
         <span class="head">
-          <span class="name" title={name}>{name}</span>
+          <span class="name" title={whole} aria-hidden={whole !== name ? 'true' : undefined}>{name}</span>
+          {#if whole !== name}<span class="sr">{whole}</span>{/if}
           {#if readOnly}<span class="flag"><Icon path={appIcons.readOnly} size="0.95rem" label={host.t('tile.read_only')} /></span>{/if}
         </span>
         {#if showState || unavailable || pending}
@@ -248,7 +255,7 @@
     type="button"
     class="more"
     aria-haspopup="dialog"
-    aria-label={host.t('tile.details', { name })}
+    aria-label={host.t('tile.details', { name: whole })}
     onclick={() => host.openDetails(capId)}
   >
     <Icon path={appIcons.more} size="1.2rem" />
@@ -400,8 +407,9 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
+    /* Breaks between words only; a word longer than the line breaks anywhere, but is never hyphenated ("Kli-ma-…"). */
     overflow-wrap: break-word;
-    hyphens: auto;
+    hyphens: manual;
   }
   .flag {
     flex: none;
@@ -435,10 +443,10 @@
       font-size: var(--font-size-xl);
     }
   }
+  /* The state is never cut with "…": it wraps ("Nicht verfügbar · Keine Antwort"). */
   .text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: break-word;
   }
   .spin {
     display: inline-flex;
@@ -617,22 +625,28 @@
     -webkit-line-clamp: 1;
     line-clamp: 1;
   }
-  /* A pill two grid cells wide or more (`wide`, from the grid: a one-cell pill keeps its two lines on any screen width): one line with an ellipsis instead of hyphenating ("Bade-zimme…"). Two-line stateless pills keep their clamp. */
-  .wide.pill:not(.vertical):not(.stateless) .name {
-    display: block;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    hyphens: none;
-    overflow-wrap: normal;
+  /* A tile of about two cells on a phone: a little less padding and a smaller symbol, so a name like "Klimasensor" fits on its line. */
+  @container (max-width: 12rem) and (max-height: 7.99rem) {
+    .inner {
+      padding-inline: var(--space-2);
+      gap: var(--space-2);
+    }
+    .sym {
+      width: 2rem;
+      height: 2rem;
+    }
+    .head {
+      padding-right: 1.2rem;
+    }
+    .name {
+      font-size: 0.8125rem;
+    }
   }
-  /* The same for a one-row tile in the default style (symbol left, name over the state; e.g. a light group that is on): never hyphenated, whatever its state. */
-  @container (max-height: 7.99rem) {
-    .wide.tile:not(.pill):not(.vertical):not(.stateless) .name {
-      display: block;
-      white-space: nowrap;
-      text-overflow: ellipsis;
-      hyphens: none;
-      overflow-wrap: normal;
+  /* The "…" sits closer to the corner on such a tile (its hit area stays), so the name can use the room next to it. */
+  @container tile (max-width: 12rem) {
+    .tile:not(.pill) .more {
+      justify-items: end;
+      padding-right: 0.375rem;
     }
   }
   .nosym .sym {

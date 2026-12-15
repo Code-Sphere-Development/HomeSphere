@@ -4,6 +4,7 @@
   import type { WidgetProps } from '../contract';
   import { configuredTypes, ofTypes } from '../display-types';
   import { labelPosition } from '../display';
+  import { roomOf, stripRoom, useSectionRoom } from '../room-name';
   import { describe } from './describe';
 
   /**
@@ -16,7 +17,7 @@
    * above (default) or below the value. Up to two values stand side by side;
    * from three on they are spread over one row. Nothing is ever cut off
    * silently: one row high (h = 1) the values stay in one row and shrink,
-   * labels and values get an ellipsis (full text in the title); taller
+   * labels get an ellipsis (full text in the title), values wrap; taller
    * cards wrap them into a grid (two equal columns on a narrow screen). Only capabilities the viewer may see are shown (`bound`
    * holds exactly those of the device); a device without any of the wanted
    * types shows nothing.
@@ -25,7 +26,10 @@
 
   const types = $derived(configuredTypes(config));
   const device = $derived(bound[0]?.device);
-  const name = $derived(typeof config.name === 'string' && config.name.trim() ? config.name.trim() : (device?.name ?? ''));
+  const section = useSectionRoom();
+  const fullName = $derived(typeof config.name === 'string' && config.name.trim() ? config.name.trim() : (device?.name ?? ''));
+  // Under a room's heading the room is left out of the device name shown (not of a name set by hand); the title and the accessible names keep it whole.
+  const name = $derived(typeof config.name === 'string' && config.name.trim() ? fullName : device ? stripRoom(fullName, roomOf(section(), device)) : fullName);
   const below = $derived(labelPosition(config) === 'below');
 
   const values = $derived(
@@ -49,13 +53,13 @@
 {#if values.length > 0}
   <div class="card" data-testid="device-values" class:many={values.length > 2}>
     <div class="head">
-      <span class="name" title={name}>{name}</span>
+      <span class="name" title={fullName}>{name}</span>
     </div>
     <button
       type="button"
       class="more"
       aria-haspopup="dialog"
-      aria-label={host.t('tile.details', { name })}
+      aria-label={host.t('tile.details', { name: fullName })}
       onclick={() => host.openDetails(values[0].id)}
     >
       <Icon path={appIcons.more} size="1.2rem" />
@@ -107,7 +111,7 @@
     font-weight: 600;
     line-height: 1.2;
     overflow-wrap: break-word;
-    hyphens: auto;
+    hyphens: manual;
   }
   /* One row high (4.5rem) leaves room for a single line of name next to the values; taller cards let it wrap. */
   @container (max-height: 5.75rem) {
@@ -149,7 +153,7 @@
     min-width: 0;
     font-variant-numeric: tabular-nums;
   }
-  /* One row high: no room for a second row, so the values stay in one row (spread out) and shrink; ellipsis instead of a lost value. */
+  /* One row high: no room for a second row, so the values stay in one row (spread out) and shrink; a value wraps instead of being cut. */
   @container (max-height: 5.75rem) {
     .vals {
       display: flex;
@@ -216,9 +220,8 @@
   .value {
     grid-row: 2;
     align-self: start;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    /* A value is never cut with "…": if the room is short it wraps. */
+    overflow-wrap: break-word;
     font-size: 1.1rem;
     font-weight: 650;
     line-height: 1.15;

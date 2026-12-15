@@ -6,6 +6,7 @@
   import { shows } from '../display';
   import { timerText, timerView } from '../ha-widgets';
   import { tileName, unavailableReason } from './describe';
+  import { roomOf, useSectionRoom } from '../room-name';
   import TileBody from './TileBody.svelte';
 
   /**
@@ -16,7 +17,9 @@
    */
   let { bound, config, host, size }: WidgetProps = $props();
 
+  const section = useSectionRoom();
   const b = $derived(bound[0]);
+  const room = $derived(b ? roomOf(section(), b.device) : '');
   const s = $derived(b ? host.state(b.cap.id) : undefined);
   const clock = createCountdownClock(() => {
     const v = s ? timerView(s.reported, 0) : undefined;
@@ -33,7 +36,8 @@
   <TileBody
     {host}
     capId={b.cap.id}
-    name={tileName(b, config)}
+    name={tileName(b, config, room)}
+    fullName={tileName(b, config)}
     {icon}
     text={timerText(view, host.t, str(config, 'idle_text') ?? '')}
     showState={shows(config, 'show_state')}
