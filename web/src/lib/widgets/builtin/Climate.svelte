@@ -38,9 +38,13 @@
   const tight = $derived(oneRow && props.size.w < 3);
   /** The tile's real width (px, 0 = unknown): a row narrower than STACK_REM (a derived phone or tablet layout) stacks like the two-cell tile. */
   let width = $state(0);
+  /** The tile's real height (px, 0 = unknown): the stacked variant (name above, − target + below) needs STACK_MIN_REM, else the row stays one line. */
+  let height = $state(0);
   const STACK_REM = 22;
+  const STACK_MIN_REM = 4.25;
   const rem = () => (typeof document === 'undefined' ? 16 : parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
-  const stack = $derived(tight || (oneRow && width > 0 && width < STACK_REM * rem()));
+  const roomToStack = $derived(height === 0 || height >= STACK_MIN_REM * rem());
+  const stack = $derived(roomToStack && (tight || (oneRow && width > 0 && width < STACK_REM * rem())));
   const heating = $derived(s ? climateTinted(props.config, s.reported) : false);
   const mode = $derived(s ? str(s.reported, 'mode') : undefined);
   const target = $derived(s ? num(s.reported, 'target_temperature') : undefined);
@@ -71,7 +75,7 @@
 {#if props.size.h < 2 && !look.pill && (props.size.w < 2 || look.vertical)}
   <Tile {...props} warm={heating} />
 {:else if b && s}
-  <div class="measure" bind:clientWidth={width}>
+  <div class="measure" bind:clientWidth={width} bind:clientHeight={height}>
     <TileBody
       {host}
       capId={b.cap.id}
@@ -204,6 +208,16 @@
   .adjust.tight .target {
     min-width: 0;
   }
+  /* Under 10rem (two small cells) − target + would not fit beside each other: smaller buttons and number. */
+  @container tile (max-width: 10rem) {
+    .adjust.tight button {
+      width: 2.5rem;
+      height: 2.5rem;
+    }
+    .adjust.tight .target {
+      font-size: var(--font-size-m);
+    }
+  }
   /* A narrow row keeps − and + and hides the number visually (it stays readable for screen readers). */
   @container tile (max-width: 14rem) {
     .compact:not(.tight) .target {
@@ -218,6 +232,7 @@
   .target {
     flex: 1;
     text-align: center;
+    white-space: nowrap;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }

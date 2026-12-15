@@ -815,8 +815,12 @@
   }
   .stack .inner,
   .nosym.stack .inner {
-    padding: 0.375rem var(--space-2) 0;
+    padding: 0.25rem var(--space-2) 0;
     align-items: center;
+  }
+  /* The stacked tile must fit one grid row (4.5rem): name line + 44 px buttons + these paddings stay below it. */
+  .stack .name {
+    line-height: 1.2;
   }
   .stack .state {
     position: absolute;
@@ -827,7 +831,7 @@
     white-space: nowrap;
   }
   .tile.pill.stack .extra.trail {
-    padding: 0 var(--space-1) var(--space-1);
+    padding: 0 var(--space-1) 0.125rem;
   }
   /* A pill tall enough and without a state line: the name may take two lines (smaller when narrow). */
   @container (min-height: 3.25rem) {
