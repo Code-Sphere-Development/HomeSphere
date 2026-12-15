@@ -16,6 +16,8 @@ import (
 type DB struct {
 	*sql.DB
 	retry txRetry
+	// wlock serializes writers inside this process (see lockWrite).
+	wlock chan struct{}
 }
 
 // DefaultBusyTimeout is how long SQLite itself waits for a lock on every
@@ -61,7 +63,7 @@ func OpenWithBusyTimeout(path string, busy time.Duration) (*DB, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("store: ping %s: %w", path, err)
 	}
-	return &DB{DB: sqlDB, retry: defaultTxRetry}, nil
+	return &DB{DB: sqlDB, retry: defaultTxRetry, wlock: make(chan struct{}, 1)}, nil
 }
 
 // TxAttempts is the number of attempts Tx makes (including the first).
@@ -84,6 +86,10 @@ func dsnFor(path string, busy time.Duration) string {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busy.Milliseconds()))
+	// NORMAL instead of the default FULL: in WAL mode it cannot corrupt the
+	// database; only a power loss (not a crash of the process) may drop the
+	// last commits. It saves an fsync per commit, which matters on a HDD.
+	q.Add("_pragma", "synchronous(NORMAL)")
 	q.Set("_txlock", "immediate") // modernc.org/sqlite: BEGIN IMMEDIATE for read-write tx
 	u := url.URL{Scheme: "file", Opaque: (&url.URL{Path: path}).EscapedPath(), RawQuery: q.Encode()}
 	return u.String()
@@ -134,6 +140,13 @@ func (d *DB) TxN(ctx context.Context, attempts int, fn func(*sql.Tx) error) erro
 }
 
 func (d *DB) txOnce(ctx context.Context, fn func(*sql.Tx) error) error {
+	// Taken per attempt and released before the backoff, so a waiting retry
+	// never blocks the other writers.
+	release, err := d.lockWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -149,6 +162,71 @@ func (d *DB) txOnce(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// lockWrite takes the process-wide write lock. SQLite's busy handler is
+// unfair: with many writers a single one can starve. Queueing them here lets
+// the waiters in order (a Go channel queues blocked receivers FIFO), so only
+// one writer at a time contends for SQLite's own lock. It aborts with ctx.
+//
+// Never call Tx, TxN, ExecContext or Exec on the same DB from inside a Tx
+// callback: the lock is not reentrant and that would deadlock. Use the *sql.Tx.
+func (d *DB) lockWrite(ctx context.Context) (release func(), err error) {
+	if d.wlock == nil {
+		return func() {}, nil
+	}
+	select {
+	case d.wlock <- struct{}{}:
+		return func() { <-d.wlock }, nil
+	default:
+	}
+	select {
+	case d.wlock <- struct{}{}:
+		return func() { <-d.wlock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// ExecContext shadows sql.DB.ExecContext: a write outside Tx goes through the
+// same write lock as Tx. Statements that only read are fine too, but prefer
+// QueryContext for those.
+func (d *DB) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	release, err := d.lockWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return d.DB.ExecContext(ctx, query, args...)
+}
+
+// Exec is ExecContext with a background context.
+func (d *DB) Exec(query string, args ...any) (sql.Result, error) {
+	return d.ExecContext(context.Background(), query, args...)
+}
+
+// RetryBusy runs fn and, as long as it fails with SQLITE_BUSY, again with a
+// jittered backoff (100ms doubling up to 5s) until total has passed since the
+// first call; then the last error is returned. ctx cancellation ends the wait.
+// fn must be safe to run again.
+func RetryBusy(ctx context.Context, total time.Duration, fn func(context.Context) error) error {
+	start := time.Now()
+	delay := 100 * time.Millisecond
+	for {
+		err := fn(ctx)
+		if err == nil || !IsBusy(err) || time.Since(start) >= total {
+			return err
+		}
+		wait := delay/2 + time.Duration(rand.Int64N(int64(delay/2)+1))
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return err
+		case <-t.C:
+		}
+		delay = min(delay*2, 5*time.Second)
+	}
 }
 
 // OpenReadOnly opens the SQLite file at path read-only and immutable: no
@@ -168,5 +246,5 @@ func OpenReadOnly(path string) (*DB, error) {
 		sqlDB.Close()
 		return nil, fmt.Errorf("store: ping %s: %w", path, err)
 	}
-	return &DB{DB: sqlDB, retry: defaultTxRetry}, nil
+	return &DB{DB: sqlDB, retry: defaultTxRetry, wlock: make(chan struct{}, 1)}, nil
 }

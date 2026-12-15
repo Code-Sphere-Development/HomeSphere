@@ -398,7 +398,9 @@ func writeBackup(ctx context.Context, db *store.DB, path string) (err error) {
 			return fmt.Errorf("backup: %w", err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, plain); err != nil {
+	// db.DB, not db: VACUUM INTO only reads, so it must not hold the write
+	// lock of store.DB for the minutes a big database takes.
+	if _, err := db.DB.ExecContext(ctx, `VACUUM INTO ?`, plain); err != nil {
 		return fmt.Errorf("backup: vacuum into %s: %w", plain, err)
 	}
 	if err := gzipFile(plain, packed); err != nil {
