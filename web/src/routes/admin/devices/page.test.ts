@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
+import { app } from '$lib/stores/app';
 import Page from './+page.svelte';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('http://x/admin/devices') } }));
@@ -173,8 +174,9 @@ test('the list bar is the shared one: a search field "Geräte suchen" (label "Su
 });
 
 test('a name wrapped in Markdown marks is shown cleaned and found by the cleaned text', async () => {
-  const base = vi.mocked(fetch).getMockImplementation() as (url: string) => Promise<Response>;
-  vi.mocked(fetch).mockImplementation(async (url: string) => {
+  const base = vi.mocked(fetch).getMockImplementation() as unknown as (url: string) => Promise<Response>;
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input);
     const res = await base(url);
     if (url !== '/api/v1/admin/devices') return res;
     const data = await res.json();
@@ -186,4 +188,55 @@ test('a name wrapped in Markdown marks is shown cleaned and found by the cleaned
   expect(screen.getByRole('link', { name: 'ZX-2820' })).toBeTruthy();
   await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'zx-28' } });
   expect(names()).toEqual(['ZX-2820']);
+});
+
+test('the integration column shows the plugin name (not its ID), sorts and filters by it; "Ohne Raum" is dimmed; "Unbekannt" explains itself', async () => {
+  const base = vi.mocked(fetch).getMockImplementation() as unknown as (url: string) => Promise<Response>;
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    // the admin list is not reachable: the names come from the plugin list of the shell
+    if (url === '/api/v1/admin/plugins') return json({}, 500);
+    return base(url);
+  });
+  app.update((a) => ({
+    ...a,
+    plugins: [
+      { plugin_id: 'hue', name: { de: 'Philips Hue' }, pages: [], actions: [] },
+      { plugin_id: 'zigbee', name: { de: 'Zigbee-Funk' }, pages: [], actions: [] }
+    ]
+  }));
+  render(Page);
+  await waitFor(() => expect(names()).toHaveLength(3));
+  expect(screen.queryByText('hue')).toBeNull();
+  expect(screen.getAllByText('Zigbee-Funk')).toHaveLength(2);
+  const pluginCells = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelectorAll('td')[3].textContent!.trim());
+  // sorted by the name shown: "Philips Hue" before "Zigbee-Funk" (the IDs would give the same, so sort down)
+  await fireEvent.click(screen.getByRole('button', { name: /^Integration/ }));
+  expect(pluginCells()).toEqual(['Philips Hue', 'Zigbee-Funk', 'Zigbee-Funk']);
+  await fireEvent.click(screen.getByRole('button', { name: /^Integration/ }));
+  expect(pluginCells()).toEqual(['Zigbee-Funk', 'Zigbee-Funk', 'Philips Hue']);
+  // the search finds by the name shown
+  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'funk' } });
+  expect(names()).toEqual(['Abstellkammer-Sensor', 'Markise']);
+  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: '' } });
+  // the room: text stays, but muted
+  const noRoom = screen.getByText('Ohne Raum');
+  expect(noRoom.classList.contains('meta')).toBe(true);
+  app.update((a) => ({ ...a, plugins: [] }));
+});
+
+test('a device whose state is unknown carries a short explanation as tooltip', async () => {
+  const base = vi.mocked(fetch).getMockImplementation() as unknown as (url: string) => Promise<Response>;
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const res = await base(url);
+    if (url !== '/api/v1/admin/devices') return res;
+    const data = await res.json();
+    data.devices[0].availability = 'unknown';
+    return json(data);
+  });
+  render(Page);
+  await waitFor(() => expect(names()).toHaveLength(3));
+  expect(screen.getByText('Unbekannt').closest('.avail')!.getAttribute('title')).toBe('Die Integration hat noch keinen Zustand gemeldet.');
+  expect(screen.getByText('Nicht erreichbar').closest('.avail')!.hasAttribute('title')).toBe(false);
 });

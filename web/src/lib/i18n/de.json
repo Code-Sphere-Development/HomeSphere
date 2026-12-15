@@ -1184,6 +1184,9 @@
         "partial": "Teilweise erreichbar",
         "unknown": "Unbekannt"
       },
+      "availability_hint": {
+        "unknown": "Die Integration hat noch keinen Zustand gemeldet."
+      },
       "filter_problems": "Nur Probleme",
       "all": "Alle",
       "disabled_field": "Gerät deaktiviert",

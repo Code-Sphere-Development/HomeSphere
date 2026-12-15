@@ -531,3 +531,20 @@ test('a name wrapped in Markdown marks is shown cleaned, but the edit field hold
   const edit = within(await screen.findByRole('dialog'));
   expect((edit.getByLabelText('Anzeigename') as HTMLInputElement).value).toBe('**ZX-2820**');
 });
+
+test('the meta line names the integration (plugin name), not its ID', async () => {
+  const { app } = await import('$lib/stores/app');
+  app.update((a) => ({ ...a, plugins: [{ plugin_id: 'tuya', name: { de: 'Tuya' }, pages: [], actions: [] }] }));
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    const res = await base(url, init);
+    if (url !== '/api/v1/admin/devices') return res;
+    const data = await res.json();
+    data.devices[0].sources = [{ plugin_id: 'tuya', external_id: 'x', identifiers: [] }];
+    return json(data);
+  });
+  render(Page);
+  expect(await screen.findByText('Tuya', { selector: 'b' })).toBeTruthy();
+  expect(screen.queryByText('tuya')).toBeNull();
+  app.update((a) => ({ ...a, plugins: [] }));
+});

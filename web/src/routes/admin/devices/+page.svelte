@@ -12,6 +12,7 @@
   import { areaRanker, areaWithFloor, type Floor } from '$lib/floors';
   import { iconPath } from '$lib/icons';
   import { localized, type LocalizedText } from '$lib/plugins';
+  import { integrationResolver } from '$lib/integrations';
   import { locale, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
@@ -22,6 +23,8 @@
   import Badge from '$lib/components/market/Badge.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
   import { builtinIntegration } from '$lib/builtin-integrations';
+  import PluginLogo from '$lib/components/PluginLogo.svelte';
+  import { tileColor } from '$lib/tile-color';
   import { displayName } from '$lib/text';
 
   /**
@@ -32,7 +35,7 @@
   let devices = $state<AdminDevice[]>([]);
   let areas = $state<AdminArea[]>([]);
   let floors = $state<Floor[]>([]);
-  let plugins = $state<{ id: string; name: LocalizedText }[]>([]);
+  let plugins = $state<{ id: string; name: LocalizedText; logo_url?: string }[]>([]);
   let suggestions = $state<Suggestion[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
@@ -57,7 +60,7 @@
         listDevices(),
         listAreasWithFloors(),
         listSuggestions(),
-        request<{ plugins: { id: string; name: LocalizedText }[] }>('GET', '/admin/plugins')
+        request<{ plugins: { id: string; name: LocalizedText; logo_url?: string }[] }>('GET', '/admin/plugins')
           .then((r) => r.plugins)
           .catch(() => [])
       ]);
@@ -71,7 +74,9 @@
   onMount(load);
 
   const suggested = $derived(new Set(suggestions.filter((s) => s.status === 'open').flatMap((s) => [s.device_a, s.device_b])));
-  const pluginName = (id: string) => localized(plugins.find((p) => p.id === id)?.name, $locale) || (builtinIntegration(id) ? t(builtinIntegration(id)!.name) : id);
+  // The integration shown by its name (from the manifest), the ID only as the last resort; sort, filter and search use the name.
+  const integrationOf = $derived(integrationResolver($app.plugins, plugins, $locale));
+  const pluginName = (id: string) => integrationOf(id).name;
   const pluginsOf = (d: AdminDevice) => [...new Set(d.sources.map((s) => s.plugin_id))];
   const typesOf = (d: AdminDevice) => [...new Set(d.capabilities.map((c) => c.display_type))];
   const typeLabel = (dt: string) => label('display_types', dt);
@@ -87,6 +92,8 @@
     partial: mdiCircleHalfFull,
     unknown: mdiHelpCircleOutline
   };
+  // Why a state reads as it does, where it is not obvious: "unknown" is nothing reported yet.
+  const availHint = (d: AdminDevice) => (d.availability === 'unknown' ? t('admin.devices.availability_hint.unknown') : undefined);
   const availText = (d: AdminDevice) => t(`admin.devices.availability.${d.availability}`);
 
   // What the filters can offer: only values that occur, by their label.
@@ -98,7 +105,7 @@
     return devices.filter(
       (d) =>
         !d.is_group &&
-        (!q || [displayName(d.name), d.name, d.manufacturer, d.model, roomOf(d)].some((s) => s.toLocaleLowerCase().includes(q))) &&
+        (!q || [displayName(d.name), d.name, d.manufacturer, d.model, roomOf(d), ...pluginsOf(d).map(pluginName)].some((s) => s.toLocaleLowerCase().includes(q))) &&
         (area === '' || (area === '-' ? !d.area_id && !isMobile(d) : d.area_id === area)) &&
         (plugin === '' || pluginsOf(d).includes(plugin)) &&
         (displayType === '' || typesOf(d).includes(displayType)) &&
@@ -214,10 +221,19 @@
           {#if d.disabled}<Badge text={t('admin.devices.disabled_badge')} />{/if}
           {#if suggested.has(d.id)}<span class="meta">· {t('admin.devices.has_suggestion')}</span>{/if}
         </span>
+      {:else if col.key === 'plugin'}
+        <span class="integs">
+          {#each pluginsOf(d) as id (id)}
+            {@const info = integrationOf(id)}
+            <span class="integ"><PluginLogo logoUrl={info.logoUrl} fallback={info.icon} color={tileColor(id)} size={1.5} />{info.name}</span>
+          {/each}
+        </span>
+      {:else if col.key === 'area' && text === t('devices.no_area')}
+        <span class="meta">{text}</span>
       {:else if col.key === 'availability' && d.disabled}
         <span class="meta">–</span>
       {:else if col.key === 'availability'}
-        <span class="avail" class:bad={d.availability === 'unavailable'}><Icon path={AVAIL_ICON[d.availability] ?? mdiHelpCircleOutline} size="1.1rem" />{text}</span>
+        <span class="avail" class:bad={d.availability === 'unavailable'} title={availHint(d)}><Icon path={AVAIL_ICON[d.availability] ?? mdiHelpCircleOutline} size="1.1rem" />{text}</span>
       {:else}
         {text}
       {/if}
@@ -230,10 +246,16 @@
 
 <style>
   .name,
-  .avail {
+  .avail,
+  .integ {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
+  }
+  .integs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
   }
   .avail.bad {
     color: var(--color-problem);

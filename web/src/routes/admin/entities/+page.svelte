@@ -8,7 +8,9 @@
   import { currentState, loadDevices, type Capability } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
   import { formatNumber, locale, t } from '$lib/i18n';
-  import { localized, type LocalizedText } from '$lib/plugins';
+  import type { LocalizedText } from '$lib/plugins';
+  import { integrationResolver } from '$lib/integrations';
+  import { app } from '$lib/stores/app';
   import { describe } from '$lib/widgets/builtin/describe';
   import { states } from '$lib/ws';
   import DataTable from '$lib/components/admin/DataTable.svelte';
@@ -67,7 +69,7 @@
       .filter((d) => !d.is_group)
       .flatMap((d) => d.capabilities.map((cap): Row => ({ cap, device: d, part: partOf(cap) })))
   );
-  const pluginName = (id: string) => localized(plugins.find((p) => p.id === id)?.name, $locale) || id;
+  const pluginName = (id: string) => integrationResolver($app.plugins, plugins, $locale)(id).name;
   const roomOf = (d: AdminDevice) => areaWithFloor(areas.find((a) => a.id === d.area_id), floors);
   const rankArea = $derived(areaRanker(areas, floors));
   const typeLabel = (dt: string) => label('display_types', dt);

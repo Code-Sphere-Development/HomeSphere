@@ -1184,6 +1184,9 @@
         "partial": "Partly reachable",
         "unknown": "Unknown"
       },
+      "availability_hint": {
+        "unknown": "The integration has not reported a state yet."
+      },
       "filter_problems": "Problems only",
       "all": "All",
       "disabled_field": "Device disabled",

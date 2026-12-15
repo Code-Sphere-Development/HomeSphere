@@ -10,7 +10,9 @@
   import Dialog from '$lib/components/Dialog.svelte';
   import Badge from '$lib/components/market/Badge.svelte';
   import type { Floor } from '$lib/floors';
-  import { t } from '$lib/i18n';
+  import { locale, t } from '$lib/i18n';
+  import { app } from '$lib/stores/app';
+  import { integrationResolver } from '$lib/integrations';
   import { errorMessage } from '$lib/errors';
   import CapabilityChip from '$lib/components/admin/CapabilityChip.svelte';
   import CapabilityHero from '$lib/components/admin/CapabilityHero.svelte';
@@ -80,6 +82,11 @@
     device?.sources?.find((s) => s.plugin_id === 'zigbee')?.identifiers.find((i) => i.kind === 'ieee')?.value
   );
   const others = $derived(devices.filter((d) => d.id !== id && !d.is_group));
+  // The integrations behind the device by their names (the plugin list the web already holds), the ID as a last resort.
+  const integrations = $derived.by(() => {
+    const info = integrationResolver($app.plugins, [], $locale);
+    return [...new Set((device?.sources ?? []).map((s) => s.plugin_id))].map((id) => info(id).name).join(', ');
+  });
   const areaName = $derived(areas.find((a) => a.id === device?.area_id)?.name ?? t('devices.no_area'));
   const viewCaps = $derived(new Map((view?.capabilities ?? []).map((c) => [c.id, c])));
   // "Steuerung": what the device lets us change (it offers commands); "Sensoren":
@@ -259,6 +266,7 @@
   <!-- One meta line under the title: manufacturer · model, room, category. A mobile device without a room shows none: it moves with its person. -->
   <p class="meta about">
     {#if device.manufacturer || device.model}<span>{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</span>{/if}
+    {#if integrations}<span>{t('admin.devices.integration')} <b>{integrations}</b></span>{/if}
     {#if device.area_id || !isMobile(device)}<span>{t('admin.devices.area')} <b>{areaName}</b></span>{/if}
     <span>{t('admin.devices.category')} <b>{categoryLabel(device.category)}</b></span>
   </p>
