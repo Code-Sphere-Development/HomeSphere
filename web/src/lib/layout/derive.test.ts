@@ -137,16 +137,46 @@ describe('derive: desktop to phone (real dashboard)', () => {
 
 describe('derive: desktop to tablet', () => {
   const tablet = derive(overview(), 12, 8, limits);
-  it('keeps the column order and puts two desktop columns side by side', () => {
-    expect(ids(tablet)).toEqual(ids(derive(overview(), 12, 4, limits)));
-    const weather = get(tablet, idsOfType('weather')[0]);
-    const presence = get(tablet, idsOfType('presence')[0]);
-    expect([weather.w, weather.x, presence.w, presence.x]).toEqual([4, 0, 4, 4]);
+  const side = (x: number) => tablet.sections[0].widgets.filter((w) => w.x! >= x && w.x! < x + 4);
+  it('makes two equal columns: left block left, middle block and the list below it right', () => {
+    const left = side(0).map((w) => w.id);
+    const right = side(4).map((w) => w.id);
+    expect(left).toEqual(['w00', 'w01', 'w02', 'w03', 'w04']);
+    expect(right.slice(0, 3)).toEqual(['w05', 'w06', 'w07']);
+    expect(right[right.length - 1]).toBe('w25');
+    expect(right).toHaveLength(OVERVIEW.length - 5);
+    // the list sits below the last thermostat, in the shorter column
+    expect(get(tablet, 'w25').y).toBeGreaterThanOrEqual(get(tablet, 'w24').y! + 1);
+    expect(get(tablet, 'w25').x).toBe(4);
   });
-  it('fits 8 columns, never a quarter width for a 4-cell tile', () => {
-    for (const w of tablet.sections[0].widgets) expect(w.x! + w.w).toBeLessThanOrEqual(8);
-    for (const r of OVERVIEW.filter((r) => r[4] >= 4)) expect(get(tablet, r[0]).w).toBeGreaterThanOrEqual(4);
-    for (const r of OVERVIEW.filter((r) => r[4] === 2)) expect(get(tablet, r[0]).w).toBe(2);
+  it('gives lists and 4-cell rows the column width, small tiles two per column row', () => {
+    for (const type of ['weather', 'presence', 'calendar_agenda', 'battery_list', 'climate', 'lock']) {
+      for (const id of idsOfType(type)) expect(get(tablet, id).w, type).toBe(4);
+    }
+    expect(get(tablet, 'w08')).toMatchObject({ x: 4, w: 2 });
+    expect(get(tablet, 'w09')).toMatchObject({ x: 6, w: 2 });
+  });
+  it('stacks each column without gaps or overlap', () => {
+    const ws = tablet.sections[0].widgets;
+    for (let i = 0; i < ws.length; i++) {
+      for (let j = i + 1; j < ws.length; j++) {
+        const a = ws[i];
+        const b = ws[j];
+        expect(a.x! < b.x! + b.w && b.x! < a.x! + a.w && a.y! < b.y! + b.h && b.y! < a.y! + a.h, `${a.id}/${b.id}`).toBe(false);
+      }
+    }
+    expect(get(tablet, 'w00').y).toBe(0);
+    expect(get(tablet, 'w01').y).toBe(4);
+  });
+  it('keeps a full-width widget full width and splits the blocks around it', () => {
+    const t = derive(lay([wd('l1', 0, 0, 6, 3, 'x'), wd('r1', 6, 0, 6, 3, 'x'), wd('head', 0, 3, 12, 1), wd('l2', 0, 4, 6, 3, 'x'), wd('r2', 6, 4, 6, 5, 'x')]), 12, 8, limits);
+    expect(['l1', 'r1', 'head', 'l2', 'r2'].map((id) => [get(t, id).x, get(t, id).y, get(t, id).w])).toEqual([
+      [0, 0, 4], [4, 0, 4], [0, 3, 8], [0, 4, 4], [4, 4, 4]
+    ]);
+  });
+  it('flows a layout without clear columns in one block', () => {
+    const t = derive(lay([wd('a', 0, 0, 4, 1), wd('b', 3, 1, 4, 1), wd('c', 2, 2, 4, 1)]), 12, 8, limits);
+    expect(ids(t).map((id) => [get(t, id).x, get(t, id).y])).toEqual([[0, 0], [0, 1], [0, 2]]);
   });
   it('caps list heights at 8 rows', () => {
     expect(get(tablet, idsOfType('battery_list')[0]).h).toBe(8);

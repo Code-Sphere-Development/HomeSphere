@@ -23,17 +23,30 @@ const finite = (n: number, fallback: number) => (Number.isFinite(n) ? n : fallba
  * widgets come last in list order.
  */
 export function columnOrder(widgets: WidgetV2[], cols: number): WidgetV2[] {
+  return columnBlocks(widgets, cols).flatMap((b) => b.widgets);
+}
+
+/** A run of widgets read together: one desktop column, or a single full-width widget (`full`). */
+export interface ColumnBlock {
+  widgets: WidgetV2[];
+  full: boolean;
+}
+
+/** The blocks columnOrder reads, in reading order; unpositioned widgets form one last block. */
+export function columnBlocks(widgets: WidgetV2[], cols: number): ColumnBlock[] {
   const positioned = widgets.filter((w) => w.x !== undefined && w.y !== undefined);
   const rest = widgets.filter((w) => w.x === undefined || w.y === undefined);
   const byY = (a: WidgetV2, b: WidgetV2) => a.y! - b.y! || a.x! - b.x!;
   const wide = positioned.filter((w) => w.w >= cols).sort(byY);
-  const out: WidgetV2[] = [];
+  const out: ColumnBlock[] = [];
   let from = -Infinity;
   const part = (list: WidgetV2[]) => {
     const sorted = [...list].sort((a, b) => a.x! - b.x! || a.y! - b.y!);
     let band: WidgetV2[] = [];
     let end = -Infinity;
-    const flush = () => out.push(...band.sort(byY));
+    const flush = () => {
+      if (band.length > 0) out.push({ widgets: band.sort(byY), full: false });
+    };
     for (const w of sorted) {
       if (band.length > 0 && w.x! >= end) {
         flush();
@@ -46,11 +59,12 @@ export function columnOrder(widgets: WidgetV2[], cols: number): WidgetV2[] {
   };
   for (const s of wide) {
     part(positioned.filter((w) => w.w < cols && w.y! >= from && w.y! < s.y!));
-    out.push(s);
+    out.push({ widgets: [s], full: true });
     from = s.y!;
   }
   part(positioned.filter((w) => w.w < cols && w.y! >= from));
-  return [...out, ...rest];
+  if (rest.length > 0) out.push({ widgets: rest, full: false });
+  return out;
 }
 
 /** A tile that is a list or content area rather than a small tile: tall, or its type needs a bigger minimum. */
@@ -82,6 +96,52 @@ function derivedSize(w: WidgetV2, fromCols: number, toCols: number, sc: number, 
   return { w: n, h };
 }
 
+const TABLET_COLS = 8;
+const HALF = TABLET_COLS / 2;
+
+const heightOf = (ws: WidgetV2[]) => ws.reduce((m, w) => Math.max(m, w.y! + w.h), 0);
+
+/**
+ * Tablet arrangement of a derived section: two equal columns of 4 cells.
+ * Desktop column blocks go as a whole, one after the other, into the
+ * currently shorter column (left on a tie); inside a block the order stays
+ * and small tiles pair up. Full-width widgets stay full width and separate
+ * the blocks above from those below. A block with a widget that cannot be
+ * narrower than a column (minimum width) is laid out across the full width.
+ */
+function twoColumns(blocks: { widgets: WidgetV2[]; full: boolean }[]): WidgetV2[] {
+  const out: WidgetV2[] = [];
+  let y = 0;
+  let group: WidgetV2[][] = [];
+  const flushGroup = () => {
+    const cols: { ws: WidgetV2[]; h: number }[] = [
+      { ws: [], h: 0 },
+      { ws: [], h: 0 }
+    ];
+    for (const ws of group) {
+      const flowed = flowSection({ id: '', title: '', area_id: '', collapsible: false, widgets: ws }, HALF).widgets;
+      const c = cols[0].h <= cols[1].h ? cols[0] : cols[1];
+      c.ws.push(...flowed.map((w) => ({ ...w, y: w.y! + c.h })));
+      c.h += heightOf(flowed);
+    }
+    cols.forEach((c, i) => out.push(...c.ws.map((w) => ({ ...w, x: w.x! + i * HALF, y: w.y! + y }))));
+    y += Math.max(cols[0].h, cols[1].h);
+    group = [];
+  };
+  for (const b of blocks) {
+    if (b.full) {
+      flushGroup();
+      const full = flowSection({ id: '', title: '', area_id: '', collapsible: false, widgets: b.widgets }, TABLET_COLS).widgets;
+      out.push(...full.map((w) => ({ ...w, y: w.y! + y })));
+      y += heightOf(full);
+    } else {
+      group.push(b.widgets.map((w) => ({ ...w, w: Math.min(w.w, HALF) })));
+    }
+  }
+  flushGroup();
+  return out;
+}
+
 /**
  * The layout for a form factor that has none of its own, made from the one of
  * a wider grid. From a wider grid (desktop to phone/tablet) the tiles are
@@ -108,13 +168,19 @@ export function derive(
     if (w > 0) out.w = w;
     else delete out.w;
     const toSC = sectionCols(out, toCols);
-    const widgets = columnOrder(s.widgets, fromSC).map((wd) => {
+    const sized = (wd: WidgetV2): WidgetV2 => {
       const c: WidgetV2 = { ...wd, ...derivedSize(wd, fromCols, toCols, toSC, limits?.(wd.type)) };
       delete c.x;
       delete c.y;
       return c;
-    });
-    return flowSection({ ...out, widgets }, toSC);
+    };
+    if (toSC === TABLET_COLS) {
+      return { ...out, widgets: twoColumns(columnBlocks(s.widgets, fromSC).map((b) => ({
+          full: b.full || b.widgets.some((wd) => (limits?.(wd.type)?.min.w ?? 1) > TABLET_COLS / 2),
+          widgets: b.widgets.map(sized)
+        }))) };
+    }
+    return flowSection({ ...out, widgets: columnOrder(s.widgets, fromSC).map(sized) }, toSC);
   });
   return { ...placed, sections };
 }
