@@ -200,6 +200,13 @@ export function displayTypesFor(capType: string): string[] {
   return [capType, ...out];
 }
 
+/**
+ * Device types the administrator can choose (device.category). The first five change how the
+ * device's capabilities are shown and must match the keys of categoryDisplay in the core
+ * (internal/devices/captypes.go; deviceCategories.test.ts compares both); the rest are mobile ones.
+ */
+export const DEVICE_CATEGORIES = ['lamp', 'outlet', 'heating', 'window', 'door', 'phone', 'watch', 'tablet'] as const;
+
 /** Categories of devices that move with a person (as the core's devices.IsMobileCategory). */
 const MOBILE_CATEGORIES = new Set(['phone', 'smartphone', 'watch', 'tablet', 'mobile']);
 

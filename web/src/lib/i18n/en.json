@@ -993,7 +993,9 @@
       "title": "Devices",
       "area": "Area",
       "device": "Device",
-      "category": "Category",
+      "category": "Device type",
+      "category_auto": "Automatic (as reported by the device)",
+      "category_hint": "Determines how the device's switches are shown – “Lamp” shows them as a light (also on the lighting dashboard).",
       "edit": "Edit device",
       "capabilities": "Capabilities",
       "controls": "Controls",
@@ -1004,7 +1006,12 @@
       "categories": {
         "phone": "Phone",
         "watch": "Watch",
-        "tablet": "Tablet"
+        "tablet": "Tablet",
+        "lamp": "Lamp / light",
+        "outlet": "Outlet",
+        "heating": "Heating",
+        "window": "Window",
+        "door": "Door"
       },
       "sensors": "Sensors",
       "group_settings": "Settings",

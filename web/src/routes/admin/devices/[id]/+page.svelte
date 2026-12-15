@@ -5,7 +5,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { isMobile, listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
+  import { DEVICE_CATEGORIES, isMobile,listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import Badge from '$lib/components/market/Badge.svelte';
@@ -154,6 +154,12 @@
   $effect(() => watcher.set((view?.capabilities ?? []).map((c) => c.id)));
   $effect(() => () => watcher.stop());
 
+  /** The translated device type; a value we do not know shows raw, none as a dash. */
+  function categoryLabel(c: string | null | undefined): string {
+    if (!c) return '–';
+    return (DEVICE_CATEGORIES as readonly string[]).includes(c) ? t(`admin.devices.categories.${c}`) : c;
+  }
+
   function edit() {
     if (!device) return;
     act.error = '';
@@ -253,7 +259,7 @@
   <p class="meta about">
     {#if device.manufacturer || device.model}<span>{[device.manufacturer, device.model].filter(Boolean).join(' · ')}</span>{/if}
     {#if device.area_id || !isMobile(device)}<span>{t('admin.devices.area')} <b>{areaName}</b></span>{/if}
-    <span>{t('admin.devices.category')} <b>{device.category || '–'}</b></span>
+    <span>{t('admin.devices.category')} <b>{categoryLabel(device.category)}</b></span>
   </p>
 
   {#if reduced}
@@ -352,10 +358,15 @@
       </label>
       <label class="field">
         <span>{t('admin.devices.category')}</span>
-        <input bind:value={form.category} list="device-categories" />
-        <datalist id="device-categories">
-          {#each ['phone', 'watch', 'tablet'] as c (c)}<option value={c}>{t(`admin.devices.categories.${c}`)}</option>{/each}
-        </datalist>
+        <select bind:value={form.category}>
+          <option value="">{t('admin.devices.category_auto')}</option>
+          {#each DEVICE_CATEGORIES as c (c)}<option value={c}>{t(`admin.devices.categories.${c}`)}</option>{/each}
+          <!-- A value set by an earlier version, a plugin or an import stays selectable, so saving keeps it. -->
+          {#if form.category && !(DEVICE_CATEGORIES as readonly string[]).includes(form.category)}
+            <option value={form.category}>{form.category}</option>
+          {/if}
+        </select>
+        <span class="meta">{t('admin.devices.category_hint')}</span>
       </label>
       {#if isMobile(form)}
         <label class="field">

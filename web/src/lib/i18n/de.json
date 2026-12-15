@@ -993,7 +993,9 @@
       "title": "Geräte",
       "area": "Raum",
       "device": "Gerät",
-      "category": "Kategorie",
+      "category": "Gerätetyp",
+      "category_auto": "Automatisch (wie vom Gerät gemeldet)",
+      "category_hint": "Bestimmt, wie Schalter des Geräts angezeigt werden – „Lampe“ zeigt sie als Licht (auch im Beleuchtungs-Dashboard).",
       "edit": "Gerät bearbeiten",
       "capabilities": "Fähigkeiten",
       "controls": "Steuerung",
@@ -1004,7 +1006,12 @@
       "categories": {
         "phone": "Handy",
         "watch": "Uhr",
-        "tablet": "Tablet"
+        "tablet": "Tablet",
+        "lamp": "Lampe / Licht",
+        "outlet": "Steckdose",
+        "heating": "Heizung",
+        "window": "Fenster",
+        "door": "Tür"
       },
       "sensors": "Sensoren",
       "group_settings": "Einstellungen",

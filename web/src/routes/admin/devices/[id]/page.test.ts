@@ -440,3 +440,78 @@ test('the own box of a light counts its rows like the other boxes', async () => 
   const h = await screen.findByRole('heading', { level: 2, name: /Licht/ });
   await waitFor(() => expect(h.textContent).toMatch(/2$/));
 });
+
+// Serves the device with the given category (admin list and viewer view).
+function withCategory(category: string) {
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === '/api/v1/admin/devices' || url === '/api/v1/devices/d1') {
+      const data = await (await base(url, init)).json();
+      (data.devices ? data.devices[0] : data).category = category;
+      return json(data);
+    }
+    if ((init?.method ?? 'GET') === 'PATCH' && url === '/api/v1/admin/devices/d1') return json({});
+    return base(url, init);
+  });
+}
+
+// Chooses an option. happy-dom does not know ":checked", which Svelte's select binding queries on
+// "change", so the query is answered from the selected index.
+async function choose(sel: HTMLSelectElement, value: string) {
+  const query = sel.querySelector.bind(sel);
+  sel.querySelector = ((q: string) => (q === ':checked' ? sel.options[sel.selectedIndex] : query(q))) as typeof sel.querySelector;
+  sel.value = value;
+  await fireEvent.change(sel);
+  expect(sel.value).toBe(value);
+}
+
+async function openEdit() {
+  await screen.findByRole('group', { name: 'Batterie' });
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+  return within(await screen.findByRole('dialog'));
+}
+
+test('the device type is a selection; "Lampe" is saved as category "lamp"', async () => {
+  withCategory('');
+  render(Page);
+  const edit = await openEdit();
+  const sel = edit.getByLabelText(/^Gerätetyp/) as HTMLSelectElement;
+  expect(Array.from(sel.options).map((o) => o.value)).toEqual(['', 'lamp', 'outlet', 'heating', 'window', 'door', 'phone', 'watch', 'tablet']);
+  expect(sel.options[0].textContent).toContain('Automatisch');
+  expect(edit.getByText(/zeigt sie als Licht/)).toBeTruthy();
+  await choose(sel, 'lamp');
+  await fireEvent.click(edit.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(1));
+  expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toMatchObject({ category: 'lamp' });
+});
+
+test('"Automatisch" saves an empty category', async () => {
+  withCategory('outlet');
+  render(Page);
+  const edit = await openEdit();
+  const sel = edit.getByLabelText(/^Gerätetyp/) as HTMLSelectElement;
+  expect(sel.value).toBe('outlet');
+  await choose(sel, '');
+  await fireEvent.click(edit.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(1));
+  expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toMatchObject({ category: '' });
+});
+
+test('an unknown existing category stays selectable and is kept on save', async () => {
+  withCategory('sonstwas');
+  render(Page);
+  const edit = await openEdit();
+  const sel = edit.getByLabelText(/^Gerätetyp/) as HTMLSelectElement;
+  expect(sel.value).toBe('sonstwas');
+  expect(Array.from(sel.options).map((o) => o.value)).toContain('sonstwas');
+  await fireEvent.click(edit.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls('PATCH', '/api/v1/admin/devices/d1')).toHaveLength(1));
+  expect(body(calls('PATCH', '/api/v1/admin/devices/d1')[0])).toMatchObject({ category: 'sonstwas' });
+});
+
+test('the meta line shows the translated device type', async () => {
+  withCategory('lamp');
+  render(Page);
+  await screen.findByRole('group', { name: 'Batterie' });
+  expect(screen.getByText('Lampe / Licht', { selector: 'b' })).toBeTruthy();
+});
