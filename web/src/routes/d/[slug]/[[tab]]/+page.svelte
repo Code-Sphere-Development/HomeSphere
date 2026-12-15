@@ -263,7 +263,7 @@
      picture or gradient shows through; text keeps its theme colour (the card stays opaque
      enough for >= 4.5:1: a photo gets the denser mix; gradients get transparency but no blur). Without a background nothing changes. */
   :global(main.content:has(> .dash-bg)) {
-    --dash-card: color-mix(in srgb, var(--color-surface-raised) 68%, transparent);
+    --dash-card: color-mix(in srgb, var(--color-surface-raised) var(--dash-card-mix, 68%), transparent);
     --dash-card-inner: transparent;
   }
   /* A photo: a dense card (muted text stays >= 4.5:1 on any picture) and a light blur; not in kiosk mode (a wall tablet stays cheap to paint). */
