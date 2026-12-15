@@ -633,14 +633,10 @@
     padding: max(var(--space-5), env(safe-area-inset-top)) var(--space-6) var(--space-6);
     box-sizing: border-box;
   }
-  /*
-   * A navigation page (a hub list): narrow, but on the same left edge as the
-   * back link and the title of every other page (never centred), so the
-   * title does not jump when navigating.
-   */
+  /* A navigation page (a hub list): title and list as one centred column; the back link stays at the left. */
   :global(.hub-page) {
     max-width: 44rem;
-    margin-inline: 0;
+    margin-inline: auto;
   }
   /* The back link of a drill-down page ("‹ Verwaltung"), above its title. */
   .back {

@@ -9,11 +9,10 @@ const rule = (selector: string) => {
   return layout.slice(start, layout.indexOf('}', start));
 };
 
-test('hub lists (/admin, /settings) are narrow but start at the left edge like every other page, not centred', () => {
+test('hub lists (/admin, /settings) are one narrow, centred column', () => {
   const hub = rule(':global(.hub-page)');
   expect(hub).toMatch(/max-width:\s*44rem/);
-  expect(hub).not.toMatch(/margin-inline:\s*auto/);
-  expect(hub).not.toMatch(/margin(-inline)?(-start)?:[^;]*\bauto\b/);
+  expect(hub).toMatch(/margin-inline:\s*auto/);
 });
 
 test('the back link and the page title share the content edge: neither is indented or centred by the shell', () => {
