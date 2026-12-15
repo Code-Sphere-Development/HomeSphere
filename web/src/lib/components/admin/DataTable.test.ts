@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
+import { createRawSnippet } from 'svelte';
 import { locale } from '$lib/i18n';
 import type { Component } from 'svelte';
 import DataTableGeneric from './DataTable.svelte';
@@ -116,4 +117,27 @@ test('the phone sort bar chooses column and direction; it is absent without sort
   unmount();
   const none = render(DataTable, { ...base, columns: [{ key: 'name', label: 'Name' }], defaultSort: { key: 'name', dir: 'asc' } });
   expect(none.container.querySelector('.sortbar')).toBeNull();
+});
+
+// A page may give its own card; it shows only while the table is narrow, the other tables keep the generic card.
+const card = createRawSnippet((row: () => Row) => ({ render: () => `<div class="mycard">Karte ${row().name}</div>` }));
+afterEach(() => vi.restoreAllMocks());
+
+test('a page card replaces the cells of a row while the table is narrow', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390);
+  render(DataTable, { ...base, defaultSort: { key: 'name', dir: 'asc' }, card });
+  const rows = screen.getAllByRole('row').slice(1);
+  expect(rows.map((r) => r.querySelector('.mycard')!.textContent)).toEqual(['Karte Bad', 'Karte Flur', 'Karte Küche']);
+  expect(rows[0].querySelectorAll('td')).toHaveLength(1);
+});
+
+test('wide, the card is not used; without a card prop a narrow table keeps the generic cells', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  const wide = render(DataTable, { ...base, defaultSort: { key: 'name', dir: 'asc' }, card });
+  expect(wide.container.querySelector('.mycard')).toBeNull();
+  expect(screen.getAllByRole('row')[1].querySelectorAll('td')).toHaveLength(2);
+  wide.unmount();
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390);
+  render(DataTable, { ...base, defaultSort: { key: 'name', dir: 'asc' } });
+  expect(screen.getAllByRole('row')[1].querySelectorAll('td')).toHaveLength(2);
 });

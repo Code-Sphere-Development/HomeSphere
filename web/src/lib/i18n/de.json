@@ -1184,6 +1184,8 @@
         "partial": "Teilweise erreichbar",
         "unknown": "Unbekannt"
       },
+      "capability_count_one": "1 Fähigkeit",
+      "capability_count": "{count} Fähigkeiten",
       "availability_hint": {
         "unknown": "Die Integration hat noch keinen Zustand gemeldet."
       },

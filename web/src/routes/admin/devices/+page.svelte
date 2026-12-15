@@ -94,6 +94,10 @@
   };
   // Why a state reads as it does, where it is not obvious: "unknown" is nothing reported yet.
   const availHint = (d: AdminDevice) => (d.availability === 'unknown' ? t('admin.devices.availability_hint.unknown') : undefined);
+  /** The most type chips a card shows; the rest is "+n". */
+  const MAX_CHIPS = 3;
+  /** The line under the name of a card: integration · room (the room only where there is one to show). */
+  const subline = (d: AdminDevice) => [pluginsOf(d).map(pluginName).join(', '), roomOf(d) || (isMobile(d) ? '' : t('devices.no_area'))].filter(Boolean).join(' · ');
   const availText = (d: AdminDevice) => t(`admin.devices.availability.${d.availability}`);
 
   // What the filters can offer: only values that occur, by their label.
@@ -211,8 +215,31 @@
   <label class="field inline"><input type="checkbox" bind:checked={withSuggestion} /> {t('admin.devices.filter_suggestion')}</label>
 </FilterBar>
 
+{#snippet card(d: AdminDevice)}
+  {@const types = typesOf(d).map(typeLabel)}
+  <div class="dcard">
+    <div class="dhead">
+      <span class="dmain">
+        <Icon path={iconPath(null, d.capabilities[0]?.display_type)} size="1.5rem" />
+        <a class="dname" href={href(d)}>{displayName(d.name)}</a>
+        {#if d.disabled}<Badge text={t('admin.devices.disabled_badge')} />{/if}
+      </span>
+      {#if !d.disabled}
+        <span class="state {d.availability}" title={availHint(d)}><span class="dot" aria-hidden="true"></span>{availText(d)}</span>
+      {/if}
+    </div>
+    {#if subline(d)}<div class="meta dsub">{subline(d)}</div>{/if}
+    {#if suggested.has(d.id)}<div class="meta dsub">{t('admin.devices.has_suggestion')}</div>{/if}
+    <div class="dtags">
+      {#each types.slice(0, MAX_CHIPS) as label (label)}<span class="chip">{label}</span>{/each}
+      {#if types.length > MAX_CHIPS}<span class="chip more" title={types.slice(MAX_CHIPS).join(', ')}>+{types.length - MAX_CHIPS}</span>{/if}
+      <span class="meta">{d.capabilities.length === 1 ? t('admin.devices.capability_count_one') : t('admin.devices.capability_count', { count: d.capabilities.length })}</span>
+    </div>
+  </div>
+{/snippet}
+
 {#if loaded}
-  <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.devices.title')} rowHref={href} filtered={devices.some((d) => !d.is_group)} onreset={() => { resetFilters(); query = ''; }}>
+  <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.devices.title')} rowHref={href} {card} filtered={devices.some((d) => !d.is_group)} onreset={() => { resetFilters(); query = ''; }}>
     {#snippet cell(d, col, text)}
       {#if col.key === 'name'}
         <span class="name">
@@ -251,6 +278,74 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
+  }
+  /* Phone card: icon + name and the state on top, integration · room below, type chips and the number of functions last. */
+  .dcard {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .dhead {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-3);
+  }
+  .dmain {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .dname {
+    font-size: var(--font-size-l);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .dsub {
+    margin: 0;
+  }
+  .state {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: 2px var(--space-2);
+    border-radius: 999px;
+    border: 1px solid var(--color-border);
+    font-size: var(--font-size-s);
+    white-space: nowrap;
+  }
+  .state .dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--color-text-muted);
+  }
+  .state.available .dot {
+    background: var(--color-ok);
+  }
+  .state.partial .dot {
+    background: var(--color-warn);
+  }
+  .state.unavailable {
+    color: var(--color-problem);
+  }
+  .state.unavailable .dot {
+    background: var(--color-problem);
+  }
+  .dtags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+  }
+  .chip {
+    padding: 1px var(--space-2);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--color-text) 7%, transparent);
+    font-size: var(--font-size-s);
   }
   .integs {
     display: inline-flex;

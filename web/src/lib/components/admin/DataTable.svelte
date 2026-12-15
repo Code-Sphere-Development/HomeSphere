@@ -8,6 +8,9 @@
 
   import type { Column, Sort } from '$lib/admin/table';
 
+  /** The width of the table (px) up to which its rows are cards; keep in sync with the container query below. */
+  const CARD_BELOW = 880;
+
   let {
     columns,
     rows,
@@ -18,6 +21,7 @@
     searchPlaceholder,
     filters,
     cell,
+    card,
     actions,
     hasMore = false,
     onmore,
@@ -42,6 +46,12 @@
     filters?: Snippet;
     /** Custom cell content; `text` is the plain value. */
     cell?: Snippet<[R, Column<R>, string]>;
+    /**
+     * A page's own card for a row, used instead of the generic "label: value"
+     * pairs while the table is narrow (CARD_BELOW). The wide table is unchanged;
+     * tables without this keep the generic card.
+     */
+    card?: Snippet<[R]>;
     actions?: Snippet<[R]>;
     /** Cursor pagination: more rows can be fetched with onmore. */
     hasMore?: boolean;
@@ -75,6 +85,9 @@
   let sort = $state<Sort>({ ...initial });
   let query = $state('');
   let dragFrom = $state<string | null>(null);
+  // The table's own width (not the window's): below CARD_BELOW the rows are cards (as the container query in the style).
+  let width = $state(0);
+  const ownCard = $derived(!!card && width > 0 && width <= CARD_BELOW);
 
   const valueOf = (row: R, col: Column<R>) =>
     col.value ? col.value(row) : ((row as Record<string, unknown>)[col.key] as string | number | boolean | null | undefined);
@@ -143,7 +156,7 @@
 {/if}
 
 <!-- Card layout is chosen by the table's own width (container query), not the viewport. -->
-<div class="dt">
+<div class="dt" bind:clientWidth={width}>
 {#if rows.length > 1 && columns.some((c) => c.sortable)}
   <!-- Phone (card layout): the column headers are hidden, so the sort order is chosen here. -->
   <div class="sortbar">
@@ -202,11 +215,15 @@
             drop(rowKey(row));
           }}
         >
-          {#each columns as col (col.key)}
-            <td data-label={col.label}>
-              {#if cell}{@render cell(row, col, text(valueOf(row, col)))}{:else}{text(valueOf(row, col))}{/if}
-            </td>
-          {/each}
+          {#if ownCard && card}
+            <td class="cardcell" colspan={columns.length}>{@render card(row)}</td>
+          {:else}
+            {#each columns as col (col.key)}
+              <td data-label={col.label}>
+                {#if cell}{@render cell(row, col, text(valueOf(row, col)))}{:else}{text(valueOf(row, col))}{/if}
+              </td>
+            {/each}
+          {/if}
           {#if actions}<td class="acts"><div class="acts-row">{@render actions(row)}</div></td>{/if}
         </tr>
       {/each}
@@ -390,6 +407,13 @@
     }
     td:empty {
       display: none;
+    }
+    td.cardcell {
+      display: block;
+      padding: var(--space-3) 0;
+    }
+    td.cardcell::before {
+      content: none;
     }
     td::before {
       content: attr(data-label);

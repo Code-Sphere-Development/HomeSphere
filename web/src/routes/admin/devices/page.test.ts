@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
 import { app } from '$lib/stores/app';
 import Page from './+page.svelte';
@@ -239,4 +239,46 @@ test('a device whose state is unknown carries a short explanation as tooltip', a
   await waitFor(() => expect(names()).toHaveLength(3));
   expect(screen.getByText('Unbekannt').closest('.avail')!.getAttribute('title')).toBe('Die Integration hat noch keinen Zustand gemeldet.');
   expect(screen.getByText('Nicht erreichbar').closest('.avail')!.hasAttribute('title')).toBe(false);
+});
+
+// The card form shows when the table itself is narrow (it measures its own width).
+const narrow = (px: number) => vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(px);
+
+test('narrow: one tidy card per device: icon + name, "Integration · Raum", state badge, up to 3 type chips then "+n", number of capabilities', async () => {
+  const base = vi.mocked(fetch).getMockImplementation() as unknown as (url: string) => Promise<Response>;
+  vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const res = await base(url);
+    if (url !== '/api/v1/admin/devices') return res;
+    const data = await res.json();
+    data.devices[0].capabilities = ['light', 'switch', 'temperature', 'battery', 'cover'].map((t, i) => cap(`x${i}`, t, 'available'));
+    return json(data);
+  });
+  narrow(390);
+  render(Page);
+  await waitFor(() => expect(screen.getAllByRole('link', { name: /Stehlampe|Markise|Abstellkammer-Sensor/ })).toHaveLength(3));
+  const row = screen.getByRole('link', { name: 'Stehlampe' }).closest('tr')!;
+  // one cell, no "Label: value" pairs
+  expect(row.querySelectorAll('td')).toHaveLength(1);
+  expect(row.textContent).not.toContain('Verfügbarkeit');
+  expect(within(row).getByText('Philips Hue · Küche (EG)')).toBeTruthy();
+  expect(within(row).getByText('Erreichbar').closest('.state')!.classList.contains('available')).toBe(true);
+  expect(row.querySelectorAll('.chip:not(.more)')).toHaveLength(3);
+  expect(row.querySelector('.chip.more')!.textContent).toBe('+2');
+  expect(within(row).getByText('5 Fähigkeiten')).toBeTruthy();
+  // the sorted list and the search stay what they were
+  expect(screen.getAllByRole('link').map((a) => a.textContent).filter((x) => ['Abstellkammer-Sensor', 'Markise', 'Stehlampe'].includes(x!))).toEqual(['Abstellkammer-Sensor', 'Markise', 'Stehlampe']);
+  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'markise' } });
+  expect(screen.queryByRole('link', { name: 'Stehlampe' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Markise' })).toBeTruthy();
+  vi.restoreAllMocks();
+});
+
+test('wide: the table stays a table with its columns', async () => {
+  narrow(1200);
+  render(Page);
+  await waitFor(() => expect(names()).toHaveLength(3));
+  expect(screen.getAllByRole('row')[1].querySelectorAll('td').length).toBeGreaterThan(1);
+  expect(document.querySelector('.dcard')).toBeNull();
+  vi.restoreAllMocks();
 });

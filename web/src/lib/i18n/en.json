@@ -1184,6 +1184,8 @@
         "partial": "Partly reachable",
         "unknown": "Unknown"
       },
+      "capability_count_one": "1 capability",
+      "capability_count": "{count} capabilities",
       "availability_hint": {
         "unknown": "The integration has not reported a state yet."
       },
