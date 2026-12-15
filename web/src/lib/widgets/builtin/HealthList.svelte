@@ -1,17 +1,19 @@
 <script lang="ts">
   import HealthWidget from '$lib/components/HealthWidget.svelte';
   import type { WidgetProps } from '../contract';
+  import { fitRows } from '../fit-rows';
   import { healthSource } from '../health-source';
 
   /**
    * `health_list`: status, count and the problems of the core in one tile
-   * (data from the health source, not from a capability).
+   * (data from the health source, not from a capability). Only whole
+   * problems are shown, the rest as "+N weitere" (fitRows), as in the other lists.
    */
   let { host }: WidgetProps = $props();
 </script>
 
 {#if $healthSource.report}
-  <div class="health">
+  <div class="health" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
     <HealthWidget kind="summary" report={$healthSource.report} devices={$healthSource.devices} />
     <HealthWidget kind="list" report={$healthSource.report} devices={$healthSource.devices} />
   </div>
