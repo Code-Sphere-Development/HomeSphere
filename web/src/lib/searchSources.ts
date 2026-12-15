@@ -41,11 +41,23 @@ export interface Sources {
 
 let cache: { user: string; parts: Sources } = { user: '', parts: {} };
 
-/** What an earlier opening loaded for this user. */
-export const cachedSources = (user: string): Sources => (cache.user === user ? { ...cache.parts } : {});
+/**
+ * What an earlier opening loaded for this user. Only for an administrator:
+ * without the right that justified loading them the lists are dropped, so
+ * they never outlive it.
+ */
+export function cachedSources(user: string, isAdmin: boolean): Sources {
+  if (!isAdmin || !user) {
+    clearSourceCache();
+    return {};
+  }
+  return cache.user === user ? { ...cache.parts } : {};
+}
 
-/** Forgets everything (tests; another user). */
-export const clearSourceCache = () => (cache = { user: '', parts: {} });
+/** Forgets everything (sign-out, lost admin rights, another user; tests). */
+export function clearSourceCache(): void {
+  cache = { user: '', parts: {} };
+}
 
 /**
  * Loads devices, rooms and automations (admins only), each on its own: a
@@ -54,7 +66,10 @@ export const clearSourceCache = () => (cache = { user: '', parts: {} });
  * it at once and refreshes in the background.
  */
 export function refreshSources(user: string, isAdmin: boolean, onPart: (p: Sources) => void): Promise<void> {
-  if (!isAdmin) return Promise.resolve();
+  if (!isAdmin || !user) {
+    clearSourceCache();
+    return Promise.resolve();
+  }
   if (cache.user !== user) cache = { user, parts: {} };
   const put = (p: Sources) => {
     if (cache.user !== user) return; // another user signed in meanwhile

@@ -163,3 +163,11 @@ test('Escape closes the search and focus returns to the opener', async () => {
   await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
   expect(document.activeElement).toBe(opener);
 });
+
+test('the loaded lists do not outlive the admin right: without it the cache is empty', async () => {
+  const { cachedSources, refreshSources } = await import('$lib/searchSources');
+  await refreshSources('u1', true, () => {});
+  expect(Object.keys(cachedSources('u1', true)).length).toBeGreaterThan(0);
+  expect(cachedSources('u1', false)).toEqual({});
+  expect(cachedSources('u1', true)).toEqual({});
+});

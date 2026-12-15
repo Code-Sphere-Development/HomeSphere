@@ -32,7 +32,7 @@
   let query = $state('');
   let active = $state(0);
   // svelte-ignore state_referenced_locally (the user is fixed while the dialog is open)
-  let loaded = $state<Sources>(cachedSources(user));
+  let loaded = $state<Sources>(cachedSources(user, isAdmin));
   let input = $state<HTMLInputElement>();
   let list = $state<HTMLElement>();
 

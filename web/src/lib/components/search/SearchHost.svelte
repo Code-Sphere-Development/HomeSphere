@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { locale } from '$lib/i18n';
   import { insideDialogField, isSearchShortcut } from '$lib/search';
-  import { staticItems } from '$lib/searchSources';
+  import { clearSourceCache, staticItems } from '$lib/searchSources';
   import { app } from '$lib/stores/app';
   import { searchOpen } from '$lib/stores/search';
   import SearchDialog from './SearchDialog.svelte';
@@ -16,6 +17,14 @@
     void $locale;
     return staticItems($app.navigation, $app.plugins, $locale, isAdmin);
   });
+
+  // The loaded lists (devices, rooms, automations) belong to one admin session:
+  // gone with the sign-out (the shell unmounts), a lost right or another user.
+  $effect(() => {
+    void $app.me?.id;
+    if (!isAdmin) clearSourceCache();
+  });
+  onDestroy(clearSourceCache);
 
   function onkeydown(e: KeyboardEvent) {
     if (!isSearchShortcut(e) || e.defaultPrevented) return;
