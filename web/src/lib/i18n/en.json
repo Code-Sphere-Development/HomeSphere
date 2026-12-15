@@ -426,8 +426,7 @@
       "marketplace": "Install, update and manage sources"
     },
     "not_found_title": "Page not found",
-    "no_integrations": "No integration with pages of its own is active. Enable plugins under Marketplace › Installed.",
-    "integrations_search": "Search integrations …"
+    "no_integrations": "No integration with pages of its own is active. Enable plugins under Marketplace › Installed."
   },
   "search": {
     "title": "Search",
@@ -925,6 +924,16 @@
     "presence_auto": "automatic"
   },
   "admin": {
+    "search": {
+      "generic": "Search entries",
+      "devices": "Search devices",
+      "entities": "Search entities",
+      "grants": "Search grants",
+      "users": "Search users",
+      "automations": "Search automations",
+      "integrations": "Search integrations",
+      "dashboards": "Search dashboards"
+    },
     "table": {
       "actions": "Actions",
       "more_actions": "More actions",

@@ -1,23 +1,28 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import ListToolbar from './ListToolbar.svelte';
   import { t } from '$lib/i18n';
   import type { FilterChip } from '$lib/admin/table';
 
   /**
-   * The filter bar above an admin table: the search (or what `search`
-   * renders) stays visible; the other filters sit behind a "Filter" button
+   * The filter bar above an admin table: the search (a ListToolbar, shown
+   * when `placeholder` is given) stays visible; the other filters sit behind a "Filter" button
    * with the number of active ones and open as a panel. Active filters show
    * as removable chips with "Filter zurücksetzen". The bar keeps the common
    * gap to the table (.filters).
    */
   let {
-    search,
+    query = $bindable(''),
+    placeholder,
     children,
     chips = [],
     onreset,
     id = 'filters'
   }: {
-    search?: Snippet;
+    /** The search query (bind it); the search field is shown when `placeholder` is set. */
+    query?: string;
+    /** "Geräte suchen": says what is searched. */
+    placeholder?: string;
     /** The filter fields of the panel. */
     children: Snippet;
     chips?: FilterChip[];
@@ -31,12 +36,13 @@
 </script>
 
 <div class="filters bar">
-  <div class="top">
-    {#if search}<div class="search">{@render search()}</div>{/if}
-    <button type="button" class="secondary toggle" aria-expanded={open} aria-controls={open ? `${id}-panel` : undefined} onclick={() => (open = !open)}>
-      {count > 0 ? t('admin.filter.button_count', { count }) : t('admin.filter.button')}
-    </button>
-  </div>
+  <ListToolbar bind:value={query} placeholder={placeholder ?? ''} search={placeholder !== undefined}>
+    {#snippet filters()}
+      <button type="button" class="secondary toggle" aria-expanded={open} aria-controls={open ? `${id}-panel` : undefined} onclick={() => (open = !open)}>
+        {count > 0 ? t('admin.filter.button_count', { count }) : t('admin.filter.button')}
+      </button>
+    {/snippet}
+  </ListToolbar>
   {#if open}
     <div class="panel" id={`${id}-panel`} role="group" aria-label={t('admin.filter.button')}>
       {@render children()}
@@ -59,20 +65,6 @@
   .bar {
     display: grid;
     gap: var(--space-3);
-  }
-  .top {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: var(--space-3);
-  }
-  .search {
-    flex: 1 1 16rem;
-    max-width: 28rem;
-  }
-  .search :global(input) {
-    width: 100%;
-    box-sizing: border-box;
   }
   .toggle {
     min-height: var(--control-height);

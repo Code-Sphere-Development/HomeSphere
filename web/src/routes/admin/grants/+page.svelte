@@ -118,10 +118,7 @@
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
 
-<FilterBar {chips} onreset={resetFilters} id="grant-filters">
-  {#snippet search()}
-    <label class="field"><span>{t('common.search')}</span><input type="search" bind:value={query} /></label>
-  {/snippet}
+<FilterBar bind:query placeholder={t('admin.search.grants')} {chips} onreset={resetFilters} id="grant-filters">
   <label class="field">
     <span>{t('admin.grants.filter_user')}</span>
     <select bind:value={fUser} onchange={loadGrants}>

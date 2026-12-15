@@ -97,3 +97,15 @@ test('a rule row keeps its switch as main action; edit and delete are in the men
   await fireEvent.click(within(row).getByRole('button', { name: 'Weitere Aktionen: Flurlicht' }));
   expect(screen.getAllByRole('menuitem').map((m) => m.textContent!.trim())).toEqual(['Bearbeiten', 'Löschen']);
 });
+
+test('the list bar holds the search ("Automationen suchen") and the filters of the page; the search narrows the rows', async () => {
+  automations = [rule('r1', { name: 'Flurlicht' }), rule('r2', { name: 'Heizung' })];
+  render(Page);
+  const table = await screen.findByRole('table', { name: 'Automationen' });
+  const search = screen.getByRole('searchbox', { name: 'Suche' }) as HTMLInputElement;
+  expect(search.placeholder).toBe('Automationen suchen');
+  expect(screen.getByRole('combobox', { name: 'Status' })).toBeTruthy();
+  await fireEvent.input(search, { target: { value: 'heiz' } });
+  expect(within(table).getAllByRole('row')).toHaveLength(2);
+  expect(within(table).getByText('Heizung')).toBeTruthy();
+});

@@ -5,6 +5,7 @@
   import { app } from '$lib/stores/app';
   import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
   import PluginLogo from '$lib/components/PluginLogo.svelte';
+  import ListToolbar from '$lib/components/admin/ListToolbar.svelte';
   import AddDeviceDialog from '$lib/components/admin/AddDeviceDialog.svelte';
   import { BUILTIN_INTEGRATIONS } from '$lib/builtin-integrations';
   import { tileColor } from '$lib/tile-color';
@@ -59,10 +60,7 @@
   </div>
 </div>
 {#if items.length}
-  <label class="field search">
-    <span>{t('common.search')}</span>
-    <input type="search" bind:value={query} placeholder={t('hub.integrations_search')} />
-  </label>
+  <div class="filters"><ListToolbar bind:value={query} placeholder={t('admin.search.integrations')} /></div>
   {#if shown.length}
     <ul class="grid" aria-label={t('hub.areas.integrations')}>
       {#each shown as it (it.id)}
@@ -84,10 +82,6 @@
 {#if adding}<AddDeviceDialog oncancel={() => (adding = false)} />{/if}
 
 <style>
-  .search {
-    max-width: 24rem;
-    margin-bottom: var(--space-4);
-  }
   /* Tiles in as many columns as fit: many integrations stay at a glance. */
   .grid {
     list-style: none;

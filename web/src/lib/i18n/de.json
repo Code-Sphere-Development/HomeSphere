@@ -426,8 +426,7 @@
       "marketplace": "Installieren, aktualisieren und Quellen verwalten"
     },
     "not_found_title": "Seite nicht gefunden",
-    "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Marktplatz › Installiert.",
-    "integrations_search": "Integration suchen …"
+    "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Marktplatz › Installiert."
   },
   "search": {
     "title": "Suchen",
@@ -925,6 +924,16 @@
     "presence_auto": "automatisch"
   },
   "admin": {
+    "search": {
+      "generic": "Einträge suchen",
+      "devices": "Geräte suchen",
+      "entities": "Entitäten suchen",
+      "grants": "Freigaben suchen",
+      "users": "Benutzer suchen",
+      "automations": "Automationen suchen",
+      "integrations": "Integrationen suchen",
+      "dashboards": "Dashboards suchen"
+    },
     "table": {
       "actions": "Aktionen",
       "more_actions": "Weitere Aktionen",

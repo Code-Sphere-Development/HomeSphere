@@ -91,7 +91,7 @@
     <a class="btn secondary" href={info.href}>{info.link}</a>
   </section>
 {:else}
-  <DataTable columns={dashColumns} rows={dashboards} rowKey={(d) => d.url_path || '(default)'} defaultSort={{ key: 'title', dir: 'asc' }} caption={t('haimport.dash.list')} searchable empty={t('haimport.dash.empty')}>
+  <DataTable columns={dashColumns} rows={dashboards} rowKey={(d) => d.url_path || '(default)'} defaultSort={{ key: 'title', dir: 'asc' }} caption={t('haimport.dash.list')} searchable searchPlaceholder={t('admin.search.dashboards')} empty={t('haimport.dash.empty')}>
     {#snippet cell(d, col, text)}
       {#if col.key === 'title'}
         <span class="name">{label(d)}</span>

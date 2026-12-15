@@ -54,6 +54,7 @@ test("an integration opens the list of its devices, not its settings", async () 
   const grid = () => screen.queryByRole("list", { name: "Integrationen" });
   const names = () => [...(grid()?.querySelectorAll("a") ?? [])].map((l) => l.textContent?.trim());
   expect(names()).toEqual(["HomeSphere App", "Tuya", "Wake on LAN"]);
+  expect((screen.getByRole("searchbox", { name: "Suche" }) as HTMLInputElement).placeholder).toBe("Integrationen suchen");
   await fireEvent.input(screen.getByRole("searchbox"), { target: { value: "wake" } });
   expect(names()).toEqual(["Wake on LAN"]);
   await fireEvent.input(screen.getByRole("searchbox"), { target: { value: "xyz" } });

@@ -158,9 +158,10 @@
   {#if haImportAvailable($app.plugins)}
     <a class="btn secondary" href="/admin/ha-import">{t('automations.import_from_ha')}</a>
   {/if}
-  <span class="grow"></span>
-  {#if liveCount > 0}
-  <label class="field inline">
+</div>
+
+{#snippet filters()}
+  <label class="field">
     <span>{t('automations.status.title')}</span>
     <select bind:value={status}>
       <option value="all">{t('admin.all')}</option>
@@ -170,7 +171,7 @@
       <option value="problems">{t('automations.status.problems')}</option>
     </select>
   </label>
-  <label class="field inline">
+  <label class="field">
     <span>{t('automations.fields.kind')}</span>
     <select bind:value={kind}>
       <option value="all">{t('admin.all')}</option>
@@ -178,11 +179,10 @@
       <option value="state">{t('automations.kinds.state')}</option>
     </select>
   </label>
-  {/if}
-</div>
+{/snippet}
 
 {#if loaded}
-  <DataTable {columns} rows={shown} rowKey={(a) => a.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.automations.title')} searchable filtered={liveCount > 0} onreset={resetFilters} emptyTitle={t('automations.empty_title')} empty={templates.length > 0 ? t('automations.empty_with_templates') : t('automations.empty_no_templates')}>
+  <DataTable {columns} rows={shown} rowKey={(a) => a.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.automations.title')} searchable searchPlaceholder={t('admin.search.automations')} {filters} filtered={liveCount > 0} onreset={resetFilters} emptyTitle={t('automations.empty_title')} empty={templates.length > 0 ? t('automations.empty_with_templates') : t('automations.empty_no_templates')}>
     {#snippet cell(a, col, text)}
       {#if col.key === 'name'}
         <a class="name" href="/admin/automations/{a.id}">{a.name}</a>
@@ -260,9 +260,6 @@
 <style>
   .bar {
     margin-block-start: var(--space-3);
-  }
-  .grow {
-    flex: 1 1 auto;
   }
   .btn {
     display: inline-block;

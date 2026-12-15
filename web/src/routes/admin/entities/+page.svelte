@@ -134,10 +134,7 @@
 {/if}
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 
-<FilterBar {chips} onreset={resetFilters} id="entity-filters">
-  {#snippet search()}
-    <label class="field"><span>{t('common.search')}</span><input type="search" bind:value={query} /></label>
-  {/snippet}
+<FilterBar bind:query placeholder={t('admin.search.entities')} {chips} onreset={resetFilters} id="entity-filters">
   <label class="field">
     <span>{t('admin.entities.part')}</span>
     <select bind:value={part}>

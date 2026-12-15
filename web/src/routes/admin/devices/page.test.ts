@@ -161,3 +161,13 @@ test('a disabled device carries a badge, has no availability and a status filter
   expect(screen.queryByRole('button', { name: /Aktivieren|Deaktivieren|Löschen/ })).toBeNull();
   expect(patches).toEqual([]);
 });
+
+test('the list bar is the shared one: a search field "Geräte suchen" (label "Suche") next to the Filter button', async () => {
+  render(Page);
+  await waitFor(() => expect(names()).toHaveLength(3));
+  const search = screen.getByRole('searchbox', { name: 'Suche' }) as HTMLInputElement;
+  expect(search.placeholder).toBe('Geräte suchen');
+  expect(screen.getByRole('button', { name: 'Filter' })).toBeTruthy();
+  await fireEvent.input(search, { target: { value: 'markise' } });
+  expect(names()).toEqual(['Markise']);
+});

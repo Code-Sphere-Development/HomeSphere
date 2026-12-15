@@ -104,7 +104,7 @@
   </section>
 {:else}
   <p class="meta">{t('haimport.legend')}</p>
-  <DataTable {columns} rows={items} rowKey={(i) => i.id || i.entity_id} defaultSort={{ key: 'alias', dir: 'asc' }} caption={t('admin.haimport.title')} searchable empty={t('haimport.empty.none')}>
+  <DataTable {columns} rows={items} rowKey={(i) => i.id || i.entity_id} defaultSort={{ key: 'alias', dir: 'asc' }} caption={t('admin.haimport.title')} searchable searchPlaceholder={t('admin.search.automations')} empty={t('haimport.empty.none')}>
     {#snippet cell(i, col, text)}
       {#if col.key === 'alias'}
         <span class="name">{i.alias}</span>

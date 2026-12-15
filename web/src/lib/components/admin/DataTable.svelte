@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import { mdiFilterOffOutline, mdiInboxOutline } from '@mdi/js';
   import EmptyState from '$lib/components/EmptyState.svelte';
+  import ListToolbar from './ListToolbar.svelte';
   import { locale, t } from '$lib/i18n';
 
   import type { Column, Sort } from '$lib/admin/table';
@@ -14,6 +15,8 @@
     defaultSort,
     caption,
     searchable = false,
+    searchPlaceholder,
+    filters,
     cell,
     actions,
     hasMore = false,
@@ -33,6 +36,10 @@
     defaultSort: Sort;
     caption: string;
     searchable?: boolean;
+    /** What the search field says ("Geräte suchen"); default: "Einträge suchen". */
+    searchPlaceholder?: string;
+    /** Filter controls shown right of the search field (the page keeps the filter logic). */
+    filters?: Snippet;
     /** Custom cell content; `text` is the plain value. */
     cell?: Snippet<[R, Column<R>, string]>;
     actions?: Snippet<[R]>;
@@ -129,11 +136,10 @@
   <!-- No entries at all: an explanation instead of an empty table head. -->
   <EmptyState level={null} icon={mdiInboxOutline} title={emptyTitle ?? t('admin.table.empty_title')} text={empty ?? ''} actions={emptyActions} />
 {:else}
-{#if searchable}
-  <label class="field search">
-    <span>{t('common.search')}</span>
-    <input type="search" bind:value={query} />
-  </label>
+{#if searchable || filters}
+  <div class="filters">
+    <ListToolbar bind:value={query} placeholder={searchPlaceholder ?? t('admin.search.generic')} search={searchable} {filters} />
+  </div>
 {/if}
 
 <!-- Card layout is chosen by the table's own width (container query), not the viewport. -->
@@ -308,22 +314,8 @@
   .linked:hover td {
     background: color-mix(in srgb, var(--color-text) 4%, transparent);
   }
-  .search {
-    max-width: 20rem;
-    margin-bottom: var(--space-4); /* as a filter bar (.filters) */
-  }
   .sortbar {
     display: none;
-  }
-  /*
-   * Phone: no sideways scrolling table (its actions column would sit out of
-   * sight) but one card per row with "label: value" pairs; the actions
-   * follow below. The sort order is chosen in the sort bar above.
-   */
-  @media (max-width: 600px) {
-    .search {
-      max-width: none;
-    }
   }
   /* Between card and wide table: the actions column stays at the right edge while the rest scrolls. */
   td.acts {

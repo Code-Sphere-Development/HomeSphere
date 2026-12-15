@@ -168,10 +168,7 @@
 {/if}
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
 
-<FilterBar {chips} onreset={resetFilters} id="device-filters">
-  {#snippet search()}
-    <label class="field"><span>{t('common.search')}</span><input type="search" bind:value={query} /></label>
-  {/snippet}
+<FilterBar bind:query placeholder={t('admin.search.devices')} {chips} onreset={resetFilters} id="device-filters">
   <label class="field">
     <span>{t('admin.devices.area')}</span>
     <select bind:value={area}>

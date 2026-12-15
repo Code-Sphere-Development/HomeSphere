@@ -207,6 +207,7 @@
     defaultSort={{ key: 'display_name', dir: 'asc' }}
     caption={t('admin.users.title')}
     searchable
+    searchPlaceholder={t('admin.search.users')}
   >
     {#snippet actions(u)}
       <button type="button" class="secondary" onclick={() => openEdit(u)}>{t('admin.edit')}</button>
