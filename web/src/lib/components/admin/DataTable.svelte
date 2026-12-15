@@ -1,6 +1,8 @@
 <script lang="ts" generics="R">
   import type { Snippet } from 'svelte';
   import { goto } from '$app/navigation';
+  import { mdiFilterOffOutline, mdiInboxOutline } from '@mdi/js';
+  import EmptyState from '$lib/components/EmptyState.svelte';
   import { locale, t } from '$lib/i18n';
 
   import type { Column, Sort } from '$lib/admin/table';
@@ -18,7 +20,11 @@
     onmore,
     onreorder,
     rowHref,
-    empty
+    empty,
+    emptyTitle,
+    emptyActions,
+    filtered = false,
+    onreset
   }: {
     columns: Column<R>[];
     rows: R[];
@@ -40,7 +46,16 @@
      * users take the real link a cell renders to the same page.
      */
     rowHref?: (row: R) => string;
+    /** The sentence of the empty state (no rows at all). */
     empty?: string;
+    /** Its title (default: "Keine Einträge"). */
+    emptyTitle?: string;
+    /** Next steps shown in the empty state (buttons, links). */
+    emptyActions?: Snippet;
+    /** The caller already filtered rows: no rows then means "Keine Treffer", not "no entries". */
+    filtered?: boolean;
+    /** Resets the caller's filters (the search box is reset here). */
+    onreset?: () => void;
   } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -110,6 +125,10 @@
   }
 </script>
 
+{#if rows.length === 0 && !filtered}
+  <!-- No entries at all: an explanation instead of an empty table head. -->
+  <EmptyState level={null} icon={mdiInboxOutline} title={emptyTitle ?? t('admin.table.empty_title')} text={empty ?? ''} actions={emptyActions} />
+{:else}
 {#if searchable}
   <label class="field search">
     <span>{t('common.search')}</span>
@@ -190,7 +209,22 @@
 </div>
 </div>
 {#if shown.length === 0}
-  <p class="meta">{empty ?? t('admin.table.empty')}</p>
+  <!-- Rows exist (or the caller filtered them away) but nothing matches the search or filter. -->
+  <EmptyState level={null} icon={mdiFilterOffOutline} title={t('admin.table.no_matches')}>
+    {#snippet actions()}
+      {#if query.trim() || onreset}
+        <button
+          type="button"
+          class="secondary"
+          onclick={() => {
+            query = '';
+            onreset?.();
+          }}>{t('admin.table.reset_filters')}</button
+        >
+      {/if}
+    {/snippet}
+  </EmptyState>
+{/if}
 {/if}
 {#if hasMore}
   <div class="actions"><button type="button" class="secondary" onclick={() => onmore?.()}>{t('admin.table.more')}</button></div>

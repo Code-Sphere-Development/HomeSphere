@@ -285,7 +285,7 @@
     </label>
     <p class="meta">{t('admin.tasks.assign_hint')}</p>
   {/if}
-  <DataTable columns={taskColumns} rows={shownTasks} rowKey={(x) => x.id} defaultSort={{ key: 'due', dir: 'asc' }} caption={t('admin.tasks.tasks')} empty={t('admin.tasks.no_tasks')} />
+  <DataTable columns={taskColumns} rows={shownTasks} filtered={onlyNeeds} onreset={() => (onlyNeeds = false)} rowKey={(x) => x.id} defaultSort={{ key: 'due', dir: 'asc' }} caption={t('admin.tasks.tasks')} empty={t('admin.tasks.no_tasks')} />
 {/if}
 
 {#if editing}

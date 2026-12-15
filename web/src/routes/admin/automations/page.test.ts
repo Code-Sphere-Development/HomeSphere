@@ -1,0 +1,72 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { render, screen } from '@testing-library/svelte';
+import { locale } from '$lib/i18n';
+import { app } from '$lib/stores/app';
+import Page from './+page.svelte';
+
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn() }));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://x/admin/automations'), params: {} } }));
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const rule = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  name: `Regel ${id}`,
+  description: '',
+  kind: 'event',
+  enabled: true,
+  owner_user_id: 'u1',
+  run_mode: 'single',
+  queue_limit: 0,
+  allow_security: false,
+  override: {},
+  definition: {},
+  origin: '',
+  origin_ref: '',
+  created_at: '',
+  updated_at: '',
+  revision: 1,
+  paused_reason: '',
+  paused_capability_id: '',
+  default_id: '',
+  last_run_at: null,
+  last_result: '',
+  locked: false,
+  ...extra
+});
+let automations: unknown[] = [];
+
+beforeEach(() => {
+  locale.set('de');
+  app.set({ me: null, navigation: null, plugins: [], apps: [] });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/automations')) return json({ automations });
+      if (url.endsWith('/health')) return json({ status: 'ok', checked_at: null, problems: [] });
+      return json({}, 404);
+    })
+  );
+});
+afterEach(() => {
+  automations = [];
+  vi.unstubAllGlobals();
+});
+
+test('without any rule there is an empty state that points to the templates and the "Neu" buttons, not an empty table head', async () => {
+  automations = [rule('t1', { default_id: 'water_leak', enabled: false })];
+  render(Page);
+  expect(await screen.findByText('Noch keine Automationen')).toBeTruthy();
+  expect(screen.getByText(/Übernimm unten eine Vorlage/)).toBeTruthy();
+  expect(screen.getByRole('link', { name: '+ Neue Ereignisregel' })).toBeTruthy();
+  // The templates section below has its own table; the rules list has none.
+  expect(screen.queryByRole('table', { name: 'Automationen' })).toBeNull();
+  expect(screen.getByRole('table', { name: 'Vorlagen' })).toBeTruthy();
+});
+
+test('with rules the list is a table', async () => {
+  automations = [rule('r1')];
+  render(Page);
+  expect(await screen.findByRole('table', { name: 'Automationen' })).toBeTruthy();
+  expect(screen.queryByText('Noch keine Automationen')).toBeNull();
+});

@@ -242,6 +242,8 @@
     rowKey={(d) => d.id}
     defaultSort={{ key: 'title', dir: 'asc' }}
     caption={t('admin.dashboards.title')}
+    emptyTitle={t('admin.dashboards.empty_title')}
+    empty={t('admin.dashboards.empty')}
     onreorder={phone || act.busy ? undefined : reorder}
   >
     {#snippet cell(d, col, text)}

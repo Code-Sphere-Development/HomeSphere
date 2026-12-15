@@ -147,7 +147,7 @@
 </FilterBar>
 
 {#if loaded}
-  <DataTable {columns} rows={shownGrants} rowKey={(g) => g.id} defaultSort={{ key: 'subject', dir: 'asc' }} caption={t('admin.grants.title')}>
+  <DataTable {columns} rows={shownGrants} filtered={chips.length > 0} onreset={resetFilters} rowKey={(g) => g.id} defaultSort={{ key: 'subject', dir: 'asc' }} caption={t('admin.grants.title')}>
     {#snippet actions(g)}
       <button type="button" class="secondary" onclick={() => openEdit(g)}>{t('admin.edit')}</button>
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.grants.confirm_delete', { subject: subject(g), target: targetName(g) }), () => remove(g), t('admin.delete'))}>

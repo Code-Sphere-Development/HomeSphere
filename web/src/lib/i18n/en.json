@@ -848,6 +848,9 @@
     "table": {
       "actions": "Actions",
       "empty": "No entries.",
+      "empty_title": "No entries yet",
+      "no_matches": "No matches",
+      "reset_filters": "Reset filters",
       "more": "Load more",
       "sort_by": "Sort by",
       "sort_asc": "Ascending",
@@ -1120,6 +1123,8 @@
       }
     },
     "groups": {
+      "empty_title": "No groups yet",
+      "empty": "A group combines several lamps or outlets so you can switch them together. Create the first one with “Create group” above.",
       "title": "Groups",
       "create": "Create group",
       "edit": "Edit group",
@@ -1161,6 +1166,8 @@
       "suffix_switch": "switches"
     },
     "dashboards": {
+      "empty_title": "No dashboards",
+      "empty": "There are no dashboards yet. Create new ones with the buttons above.",
       "title": "Dashboards",
       "create": "Create dashboard",
       "edit": "Edit dashboard",
@@ -1312,6 +1319,8 @@
       }
     },
     "tokens": {
+      "empty_title": "No access tokens",
+      "empty": "There are no tokens yet. A token gives an application access to the API; create one above.",
       "title": "API tokens",
       "create": "Create token",
       "create_submit": "Generate token",
@@ -1334,6 +1343,8 @@
       "confirm_delete": "The token \"{name}\" will be deleted; applications using it lose access immediately."
     },
     "invites": {
+      "empty_title": "No invitations",
+      "empty": "There are no open invitations. Create new ones above.",
       "title": "Invitations",
       "create": "Create invitation",
       "create_submit": "Generate link",
@@ -3681,6 +3692,9 @@
     "remove_else": "Remove else target",
     "add_else_target": "Add else target",
     "list_intro": "Rules react to triggers or hold a state. Every rule runs with the rights of its owner.",
+    "empty_title": "No automations yet",
+    "empty_with_templates": "You have no rules of your own yet. Adopt a template below or create a rule with “New event rule” or “New state rule” above.",
+    "empty_no_templates": "You have no rules yet. Create one with “New event rule” or “New state rule” above.",
     "new_event": "New event rule",
     "new_state": "New state rule",
     "none": "No automations.",

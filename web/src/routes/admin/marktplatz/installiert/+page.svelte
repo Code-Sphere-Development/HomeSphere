@@ -511,7 +511,7 @@
 </div>
 
 {#if loaded}
-  <DataTable columns={columns} rows={shown} rowKey={(r) => r.key} defaultSort={{ key: 'status', dir: 'asc' }} caption={t('market.installed.list')} empty={t('market.installed.empty')}>
+  <DataTable columns={columns} rows={shown} filtered={filter !== ''} onreset={() => (filter = '')} rowKey={(r) => r.key} defaultSort={{ key: 'status', dir: 'asc' }} caption={t('market.installed.list')} empty={t('market.installed.empty')}>
     {#snippet cell(r, col, text)}
       {#if col.key === 'name'}
         <span class="name">

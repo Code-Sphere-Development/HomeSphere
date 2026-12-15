@@ -129,7 +129,7 @@
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
 
 {#if loaded}
-  <DataTable {columns} rows={tokens} rowKey={(x) => x.id} defaultSort={{ key: 'created', dir: 'desc' }} caption={t('admin.tokens.title')}>
+  <DataTable {columns} rows={tokens} rowKey={(x) => x.id} defaultSort={{ key: 'created', dir: 'desc' }} caption={t('admin.tokens.title')} emptyTitle={t('admin.tokens.empty_title')} empty={t('admin.tokens.empty')}>
     {#snippet actions(x)}
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.tokens.confirm_delete', { name: x.name }), () => remove(x), t('admin.delete'))}>{t('admin.delete')}</button>
     {/snippet}

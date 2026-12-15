@@ -160,6 +160,8 @@
   <DataTable
     {columns}
     rows={shown}
+    filtered={chips.length > 0}
+    onreset={resetFilters}
     rowKey={(r) => r.cap.id}
     defaultSort={{ key: 'area', dir: 'asc' }}
     caption={t('admin.entities.title')}

@@ -104,7 +104,7 @@
 {#if act.error && !form}<p class="error" role="alert">{act.error}</p>{/if}
 
 {#if loaded}
-  <DataTable {columns} rows={groups} rowKey={(g) => g.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.groups.title')}>
+  <DataTable {columns} rows={groups} rowKey={(g) => g.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.groups.title')} emptyTitle={t('admin.groups.empty_title')} empty={t('admin.groups.empty')}>
     {#snippet actions(g)}
       <button type="button" class="secondary" onclick={() => openEdit(g)}>{t('admin.edit')}</button>
       <button type="button" class="danger" onclick={() => confirm.ask(t('admin.groups.confirm_delete', { name: g.name }), () => remove(g), t('admin.delete'))}>{t('admin.delete')}</button>

@@ -207,7 +207,7 @@
 </FilterBar>
 
 {#if loaded}
-  <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.devices.title')} rowHref={href}>
+  <DataTable {columns} {rows} rowKey={(d) => d.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.devices.title')} rowHref={href} filtered={devices.some((d) => !d.is_group)} onreset={() => { resetFilters(); query = ''; }}>
     {#snippet cell(d, col, text)}
       {#if col.key === 'name'}
         <span class="name">

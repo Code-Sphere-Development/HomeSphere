@@ -848,6 +848,9 @@
     "table": {
       "actions": "Aktionen",
       "empty": "Keine Einträge.",
+      "empty_title": "Noch keine Einträge",
+      "no_matches": "Keine Treffer",
+      "reset_filters": "Filter zurücksetzen",
       "more": "Mehr laden",
       "sort_by": "Sortieren nach",
       "sort_asc": "Aufsteigend",
@@ -1120,6 +1123,8 @@
       }
     },
     "groups": {
+      "empty_title": "Noch keine Gruppen",
+      "empty": "Eine Gruppe fasst mehrere Lampen oder Steckdosen zusammen, damit du sie gemeinsam schaltest. Lege oben mit „Gruppe anlegen“ die erste an.",
       "title": "Gruppen",
       "create": "Gruppe anlegen",
       "edit": "Gruppe bearbeiten",
@@ -1161,6 +1166,8 @@
       "suffix_switch": "Schalter"
     },
     "dashboards": {
+      "empty_title": "Keine Dashboards",
+      "empty": "Es gibt noch keine Dashboards. Neue legst du über die Schaltflächen oben an.",
       "title": "Dashboards",
       "create": "Dashboard anlegen",
       "edit": "Dashboard bearbeiten",
@@ -1312,6 +1319,8 @@
       }
     },
     "tokens": {
+      "empty_title": "Keine Zugriffstokens",
+      "empty": "Es gibt noch keine Tokens. Ein Token gibt einer Anwendung Zugriff auf die API; lege oben eines an.",
       "title": "API-Tokens",
       "create": "Token anlegen",
       "create_submit": "Token erzeugen",
@@ -1334,6 +1343,8 @@
       "confirm_delete": "Das Token „{name}“ wird gelöscht; Anwendungen damit verlieren sofort den Zugang."
     },
     "invites": {
+      "empty_title": "Keine Einladungen",
+      "empty": "Es gibt keine offenen Einladungen. Neue Einladungen legst du oben an.",
       "title": "Einladungen",
       "create": "Einladung anlegen",
       "create_submit": "Link erzeugen",
@@ -3681,6 +3692,9 @@
     "remove_else": "Sonst-Ziel entfernen",
     "add_else_target": "Sonst-Ziel hinzufügen",
     "list_intro": "Regeln reagieren auf Auslöser oder halten einen Zustand. Jede Regel läuft mit den Rechten ihres Besitzers.",
+    "empty_title": "Noch keine Automationen",
+    "empty_with_templates": "Du hast noch keine eigenen Regeln. Übernimm unten eine Vorlage oder lege oben mit „Neue Ereignisregel“ oder „Neue Zustandsregel“ eine Regel an.",
+    "empty_no_templates": "Du hast noch keine Regeln. Lege oben mit „Neue Ereignisregel“ oder „Neue Zustandsregel“ eine Regel an.",
     "new_event": "Neue Ereignisregel",
     "new_state": "Neue Zustandsregel",
     "none": "Keine Automationen.",
