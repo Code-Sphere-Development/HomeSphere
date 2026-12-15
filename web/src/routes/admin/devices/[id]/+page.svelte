@@ -5,7 +5,7 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { DEVICE_CATEGORIES, isMobile,listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
+  import { DEVICE_CATEGORIES, isMobile, listAreasWithFloors, listDevices, listUsers, type AdminArea, type AdminDevice, type AdminUser, type ReducedAccess } from '$lib/admin/types';
   import AreaOptions from '$lib/components/AreaOptions.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import Badge from '$lib/components/market/Badge.svelte';
