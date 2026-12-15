@@ -429,6 +429,28 @@
     "no_integrations": "No integration with pages of its own is active. Enable plugins under Marketplace › Installed.",
     "integrations_search": "Search integrations …"
   },
+  "search": {
+    "title": "Search",
+    "button": "Search",
+    "open": "Open search",
+    "placeholder": "Dashboards, devices, rooms, pages …",
+    "results": "Search results",
+    "empty": "Type to search.",
+    "none": "Nothing found for “{q}”.",
+    "room": "Room",
+    "group_one": "Group",
+    "rule_event": "Event rule",
+    "rule_state": "State rule",
+    "active": "active",
+    "paused": "paused",
+    "group": {
+      "dashboards": "Dashboards",
+      "devices": "Devices",
+      "rooms": "Rooms",
+      "automations": "Automations",
+      "pages": "Pages"
+    }
+  },
   "nav": {
     "label": "Main navigation",
     "devices": "Devices",

@@ -25,6 +25,8 @@
   import NavDrawer from '$lib/components/nav/NavDrawer.svelte';
   import { appIcons } from '$lib/icons';
   import Bell from '$lib/components/notify/Bell.svelte';
+  import SearchButton from '$lib/components/search/SearchButton.svelte';
+  import SearchHost from '$lib/components/search/SearchHost.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import { mdiChevronLeft } from '@mdi/js';
   import { buildAdminTree, isAdminPath, parentOf, type HubNode } from '$lib/admin-nav';
@@ -224,7 +226,13 @@
       <aside><Sidebar model={nav} path={page.url.pathname} compact={$formFactor === 'tablet'} /></aside>
     {/if}
     <main class="content">
-      {#if !kiosk}<div class="shell-actions"><Bell /></div>{/if}
+      {#if !kiosk}
+        <div class="shell-actions">
+          {#if $formFactor === 'phone'}<SearchButton />{/if}
+          <Bell />
+        </div>
+        <SearchHost />
+      {/if}
       {#if $formFactor === 'phone' && !kiosk}
         <div class="menu-row">
           <button

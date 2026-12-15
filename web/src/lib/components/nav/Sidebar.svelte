@@ -3,6 +3,7 @@
   import { appIcons } from '$lib/icons';
   import { entryActive, type NavEntry, type NavModel } from '$lib/nav';
   import Icon from '../Icon.svelte';
+  import SearchButton from '../search/SearchButton.svelte';
   import StatusDot from './StatusDot.svelte';
 
   /**
@@ -120,6 +121,7 @@
       </button>
     {/if}
   </div>
+  {#if !drawer}<div class="search"><SearchButton variant="field" /></div>{/if}
   <ul>
     {#each model.main as e (e.href)}{@render entry(e)}{/each}
   </ul>
@@ -156,6 +158,9 @@
     height: 100%;
     padding: var(--space-3);
     overscroll-behavior: contain;
+  }
+  .search {
+    margin-bottom: var(--space-2);
   }
   .toggle.close {
     margin-inline-start: auto;

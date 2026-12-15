@@ -429,6 +429,28 @@
     "no_integrations": "Keine Integration mit eigenen Seiten aktiv. Plugins aktivierst du unter Marktplatz › Installiert.",
     "integrations_search": "Integration suchen …"
   },
+  "search": {
+    "title": "Suchen",
+    "button": "Suchen",
+    "open": "Suche öffnen",
+    "placeholder": "Dashboards, Geräte, Räume, Seiten …",
+    "results": "Suchergebnisse",
+    "empty": "Tippe, um zu suchen.",
+    "none": "Nichts gefunden für „{q}“.",
+    "room": "Raum",
+    "group_one": "Gruppe",
+    "rule_event": "Ereignisregel",
+    "rule_state": "Zustandsregel",
+    "active": "aktiv",
+    "paused": "pausiert",
+    "group": {
+      "dashboards": "Dashboards",
+      "devices": "Geräte",
+      "rooms": "Räume",
+      "automations": "Automationen",
+      "pages": "Seiten"
+    }
+  },
   "nav": {
     "label": "Hauptnavigation",
     "devices": "Geräte",
