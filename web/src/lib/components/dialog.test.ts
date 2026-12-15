@@ -13,6 +13,14 @@ test('ohne titleContent bleibt der Titel reiner Text und benennt den Dialog', ()
   expect(screen.getByRole('heading').textContent).toBe('Titel');
 });
 
+test('sheet: nur auf Wunsch als Blatt von unten, sonst unverändert', () => {
+  const a = render(Dialog, { title: 'Titel', oncancel: () => {}, children: body });
+  expect(screen.getByRole('dialog').classList.contains('sheet')).toBe(false);
+  a.unmount();
+  render(Dialog, { title: 'Titel', oncancel: () => {}, children: body, sheet: true });
+  expect(screen.getByRole('dialog').classList.contains('sheet')).toBe(true);
+});
+
 test('mit titleContent ersetzt es den Überschrifttext, der Dialogname kommt aus aria-label', () => {
   const tc = createRawSnippet(() => ({ render: () => '<a href="/x">Titel</a>' }));
   render(Dialog, { title: 'Titel', titleContent: tc, oncancel: () => {}, children: body });

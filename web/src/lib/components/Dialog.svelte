@@ -10,7 +10,9 @@
    * The content always sits in a padded body whose fields fill its width.
    * footer: buttons in a bar that stays visible while the body scrolls; such
    * a dialog fills a phone screen as a sheet. backdropCancel: a click beside
-   * the dialog cancels, too.
+   * the dialog cancels, too. sheet: on a phone the dialog is a sheet from the
+   * bottom, only as high as its content (at most 90 % of the screen, the body
+   * scrolls inside) instead of a full-screen page; wide screens are unchanged.
    */
   let {
     title,
@@ -21,7 +23,8 @@
     wide = false,
     xwide = false,
     closable = false,
-    backdropCancel = false
+    backdropCancel = false,
+    sheet = false
   }: {
     title: string;
     /** Optional rich heading (e.g. with a link); title stays the accessible name. */
@@ -34,6 +37,7 @@
     xwide?: boolean;
     closable?: boolean;
     backdropCancel?: boolean;
+    sheet?: boolean;
   } = $props();
 
   const id = `dlg-${Math.random().toString(36).slice(2)}`;
@@ -92,7 +96,7 @@
     downOnBackdrop = false;
   }}
 >
-  <div class="dialog" class:wide class:xwide class:framed={!!footer} role="dialog" aria-modal="true" aria-labelledby={titleContent ? undefined : id} aria-label={titleContent ? title : undefined} bind:this={box} {onkeydown} tabindex="-1">
+  <div class="dialog" class:wide class:xwide class:framed={!!footer} class:sheet role="dialog" aria-modal="true" aria-labelledby={titleContent ? undefined : id} aria-label={titleContent ? title : undefined} bind:this={box} {onkeydown} tabindex="-1">
     <div class="head">
       <h2 {id} bind:this={heading}>{#if titleContent}{@render titleContent()}{:else}{title}{/if}</h2>
       {#if closable}
@@ -211,6 +215,31 @@
       padding: var(--space-3) 1rem max(var(--space-3), env(safe-area-inset-bottom));
       border-top: 1px solid var(--color-border-subtle);
       background: var(--color-surface-raised);
+    }
+  }
+  /* Phone, sheet: from the bottom edge, as high as the content (the dialog scrolls itself beyond 90 %). */
+  @media (max-width: 600px) {
+    .backdrop:has(.sheet) {
+      align-items: flex-end;
+    }
+    .dialog.sheet:not(.framed) {
+      height: auto;
+      max-height: 90dvh;
+      border-radius: var(--radius-l) var(--radius-l) 0 0;
+      padding: 1rem 1rem max(1.25rem, env(safe-area-inset-bottom));
+      overscroll-behavior: contain;
+      animation: sheet-up 0.2s ease-out;
+    }
+  }
+  @keyframes sheet-up {
+    from {
+      transform: translateY(2rem);
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dialog.sheet {
+      animation: none;
     }
   }
   .dialog.wide {

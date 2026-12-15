@@ -41,8 +41,21 @@
     isGroup = false,
     compact = false,
     part,
-    showStatus = true
-  }: { cap: Capability; readOnly?: boolean; isGroup?: boolean; compact?: boolean; part?: CapPart; showStatus?: boolean } = $props();
+    showStatus = true,
+    detail = false,
+    history = false,
+    deviceName
+  }: {
+    cap: Capability;
+    readOnly?: boolean;
+    isGroup?: boolean;
+    compact?: boolean;
+    part?: CapPart;
+    showStatus?: boolean;
+    detail?: boolean;
+    history?: boolean;
+    deviceName?: string;
+  } = $props();
 
   const controls: Record<string, Component<ControlProps>> = {
     switch: SwitchControl,
@@ -117,7 +130,7 @@
 
   <!-- Compact and unavailable: only the badge above ("nicht verfügbar") stands for the control; the flow's errors and dialogs below stay. -->
   {#if !(compact && unavailable && showStatus)}
-    <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} {part} />
+    <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} {part} {detail} {history} {deviceName} />
   {/if}
 
   {#if flow.error}<p class="error" role="alert">{flow.error}</p>{/if}

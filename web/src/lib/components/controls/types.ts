@@ -30,4 +30,13 @@ export interface ControlProps {
    * The light and the media player know parts. Unset, the whole control as ever.
    */
   part?: CapPart;
+  /**
+   * The roomy form of the details dialog (large touch targets, quick choices): climate, light and media
+   * player. Off, every control looks as on the device page and in the cards.
+   */
+  detail?: boolean;
+  /** In the details dialog: a numeric sensor also shows its last 24 hours (widget option detail_history). */
+  history?: boolean;
+  /** The name of the device (the details dialog's media head: "<device> · <source>"). */
+  deviceName?: string;
 }

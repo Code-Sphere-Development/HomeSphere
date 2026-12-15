@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
   import type { Capability, Device } from '$lib/devices';
-  import { currentState } from '$lib/devices';
+  import { currentState, str } from '$lib/devices';
   import { t } from '$lib/i18n';
   import { unavailableReason } from '$lib/widgets/builtin/describe';
   import { goto } from '$app/navigation';
   import { session } from '$lib/stores/session';
+  import { DETAIL_HISTORY_CONTEXT, type DetailHistoryLookup } from '$lib/widgets/detail-history';
   import { states } from '$lib/ws';
   import CapabilityControl from '../controls/CapabilityControl.svelte';
   import Dialog from '../Dialog.svelte';
@@ -14,7 +16,9 @@
    * All functions of one capability in an overlay above the dashboard (no
    * page navigation): the full control with confirmation, PIN and pending,
    * and why it is unavailable. Escape or the close button close it; focus
-   * stays inside while it is open.
+   * stays inside while it is open. On a phone it is a sheet from the bottom.
+   * A numeric sensor shows its last 24 hours unless the dashboard page says
+   * (by the widget option detail_history) that the widget showing it does not.
    */
   let {
     cap,
@@ -42,6 +46,16 @@
     void goto(target);
   }
   const current = $derived(currentState(cap, $states.get(cap.id)));
+  const historyLookup = getContext<DetailHistoryLookup | undefined>(DETAIL_HISTORY_CONTEXT);
+  const history = $derived(historyLookup?.(cap.id) ?? true);
+  // What a thermostat is doing right now ("heizt gerade"), when the plugin reports it.
+  const action = $derived.by(() => {
+    if (cap.type !== 'climate') return '';
+    const a = str(current.reported, 'action');
+    const key = a ? `controls.action_${a}` : '';
+    return key && t(key) !== key ? t(key) : '';
+  });
+  const subtitle = $derived([device.area?.name, action].filter(Boolean).join(' · '));
   const reason = $derived(current.availability === 'unavailable' ? unavailableReason(current, t) : '');
 </script>
 
@@ -49,10 +63,10 @@
   <a class="device-link" {href} title={linkLabel} aria-label={linkLabel} onclick={open}>{devName}</a>{suffix}
 {/snippet}
 
-<Dialog {title} titleContent={isAdmin ? titleContent : undefined} oncancel={onclose} wide closable>
-  {#if device.area}<p class="meta area">{device.area.name}</p>{/if}
+<Dialog {title} titleContent={isAdmin ? titleContent : undefined} oncancel={onclose} wide closable sheet>
+  {#if subtitle}<p class="meta area">{subtitle}</p>{/if}
   {#if reason}<p class="reason" role="status">{t('tile.unavailable')}: {reason}</p>{/if}
-  <CapabilityControl {cap} {readOnly} isGroup={device.is_group} />
+  <CapabilityControl {cap} {readOnly} isGroup={device.is_group} detail {history} deviceName={device.name} />
 </Dialog>
 
 <style>

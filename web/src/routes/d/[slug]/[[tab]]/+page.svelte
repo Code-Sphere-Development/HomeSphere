@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { setContext } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { ApiError } from '$lib/api';
@@ -17,6 +18,7 @@
   import EmptyState from '$lib/components/EmptyState.svelte';
   import LightSuggestions from '$lib/components/dashboard/LightSuggestions.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
+  import { DETAIL_HISTORY_CONTEXT, historyOffIds, type DetailHistoryLookup } from '$lib/widgets/detail-history';
   import { mdiDevices, mdiLightbulbOutline, mdiSofaOutline } from '@mdi/js';
 
   let dashboard = $state<Dashboard | null>(null);
@@ -43,6 +45,11 @@
     if (!layout || !activeTab) return undefined;
     return layout.tabs.find((x) => x.id === activeTab.id) ?? { id: activeTab.id, subheader: [], sections: [] };
   });
+  // The details dialog of a sensor shows its history unless a widget showing it has the option off.
+  const historyOff = $derived(
+    content ? historyOffIds([...content.subheader, ...content.sections.flatMap((x) => x.widgets)], devices) : new Set<string>()
+  );
+  setContext<DetailHistoryLookup>(DETAIL_HISTORY_CONTEXT, (capId) => !historyOff.has(capId));
   // Editing is for admins only (the core refuses the layout routes to anyone else, too).
   const kiosk = $derived($app.me?.client?.kiosk === true);
   const isAdmin = $derived($app.me?.is_admin === true && !kiosk); // no edit button in kiosk mode

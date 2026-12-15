@@ -110,3 +110,32 @@ test('Der Link ist per Tab erreichbar', async () => {
   await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Tab' });
   expect(document.activeElement).toBe(screen.getByRole('link'));
 });
+
+test('Handy-Blatt: der Dialog ist ein Blatt (sheet), Esc und Schließen-Taste bleiben', async () => {
+  const d = dev();
+  const onclose = vi.fn();
+  render(DetailsOverlay, { cap: d.capabilities[0], device: d, onclose });
+  expect(screen.getByRole('dialog').classList.contains('sheet')).toBe(true);
+  await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  expect(onclose).toHaveBeenCalledTimes(1);
+  await fireEvent.click(screen.getByRole('button', { name: 'Schließen' }));
+  expect(onclose).toHaveBeenCalledTimes(2);
+});
+
+test('Untertitel: Raum und, bei einem Thermostat, die aktuelle Aktion', () => {
+  const c = cap('c1');
+  c.type = 'climate';
+  c.state.reported = { action: 'heating' };
+  const d = dev({ area: { id: 'a', name: 'Wohnzimmer', position: 0 }, capabilities: [c] });
+  const { container } = render(DetailsOverlay, { cap: c, device: d, onclose: () => {} });
+  expect(container.querySelector('.area')?.textContent).toBe('Wohnzimmer · heizt gerade');
+});
+
+test('Untertitel: ohne bekannte Aktion nur der Raum', () => {
+  const c = cap('c1');
+  c.type = 'climate';
+  c.state.reported = { action: 'something-new' };
+  const d = dev({ area: { id: 'a', name: 'Wohnzimmer', position: 0 }, capabilities: [c] });
+  const { container } = render(DetailsOverlay, { cap: c, device: d, onclose: () => {} });
+  expect(container.querySelector('.area')?.textContent).toBe('Wohnzimmer');
+});
