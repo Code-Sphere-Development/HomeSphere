@@ -4,10 +4,12 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import type { Capability, CapabilityState, Device } from '$lib/devices';
 import { locale, t } from '$lib/i18n';
 import Climate from './builtin/Climate.svelte';
+import Group from './builtin/Group.svelte';
 import Light from './builtin/Light.svelte';
 import Tile from './builtin/Tile.svelte';
 import type { BoundCapability, WidgetHost, WidgetProps } from './contract';
 import { climateHeating, tileStyle } from './ha-widgets';
+import specs from './builtin-specs.json';
 
 vi.mock('$lib/ws', () => ({
   states: { subscribe: (run: (m: Map<string, unknown>) => void) => (run(new Map()), () => {}) },
@@ -107,15 +109,15 @@ test('a dimmable light in the default style shows the brightness as a fill in on
   expect(two.container.querySelector('input[type=range]')).toBeTruthy();
 });
 
-test('climate in one row (default style): row layout with − and +, the tight two-cell case shows the target as state line', () => {
+test('climate in one row (default style): row layout with − and +, the tight two-cell case stacks name over − target +', () => {
   const wide = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 20.5, target_temperature: 22 }), {}, { size: { w: 4, h: 1 } }).props);
   expect(wide.container.querySelector('.tile.pill:not(.nosym)')).toBeTruthy();
   expect(wide.container.querySelectorAll('.adjust button')).toHaveLength(2);
   expect(wide.container.textContent).toContain('20,5');
   cleanup();
   const tight = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 20.5, target_temperature: 22 }), {}, { size: { w: 2, h: 1 } }).props);
-  expect(tight.container.querySelector('.tile.nosym')).toBeTruthy();
-  expect(tight.container.querySelector('[data-testid=tile-state]')?.textContent).toContain('22');
+  expect(tight.container.querySelector('.tile.nosym.stack')).toBeTruthy();
+  expect(tight.container.querySelector('.adjust.tight .target')?.textContent).toContain('22');
   cleanup();
   const tall = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 4, h: 2 } }).props);
   expect(tall.container.querySelector('.tile.pill')).toBeNull();
@@ -300,12 +302,14 @@ test('climate: tinted only with active_color AND while heating, in every size al
   }
 });
 
-test('climate in one row: normal card look (bold state line, "Soll" label, "…" kept), the frame decides the corners', () => {
+test('climate in one row: normal card look (one small state line, spoken "Soll" label), the frame decides the corners', () => {
   const { container } = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 19, target_temperature: 22 }), {}, { size: { w: 4, h: 1 } }).props);
-  expect(container.querySelector('.tile')?.getAttribute('data-scale')).toBe('l');
+  expect(container.querySelector('.tile')?.getAttribute('data-scale')).toBe('m');
   expect(container.querySelector('.tile.row')).toBeTruthy();
-  expect(container.querySelector('.target .label')?.textContent).toBe('Soll');
-  expect(container.querySelector('button.more')).toBeTruthy();
+  expect(container.querySelector('.target .label.sr')?.textContent).toBe('Soll');
+  expect(container.querySelector('[data-testid=tile-state]')?.textContent).toContain('19');
+  // the "…" is not needed (a tap on the tile opens the details) but stays reachable and named
+  expect(container.querySelector('.tile.nomore button.more')?.getAttribute('aria-label')).toBe('Details zu Wohnzimmer');
 });
 
 test('climate pill: one row with − and + inline, target changes by a step', async () => {
@@ -325,7 +329,7 @@ test('climate vertical in one row stays the plain tile (as before)', () => {
   expect(container.querySelector('.adjust')).toBeNull();
 });
 
-test('climate one row: + raises the target; the hidden "..." is marked nomore only for two cells', async () => {
+test('climate one row: + raises the target; the "..." gives way (nomore) in every one-row size', async () => {
   const { props, command } = setup(thermostat({ mode: 'heat', current_temperature: 20, target_temperature: 22 }), {}, { size: { w: 2, h: 1 } });
   const { container } = render(Climate, props);
   expect(container.querySelector('.tile.nomore')).toBeTruthy();
@@ -333,16 +337,72 @@ test('climate one row: + raises the target; the hidden "..." is marked nomore on
   expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'set_target_temperature', { value: 22.5 });
   cleanup();
   const wide = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 4, h: 1 } }).props);
-  expect(wide.container.querySelector('.tile.nomore')).toBeNull();
+  expect(wide.container.querySelector('.tile.nomore:not(.stack)')).toBeTruthy();
   cleanup();
   const three = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 3, h: 1 } }).props);
-  expect(three.container.querySelector('.tile.nomore')).toBeNull();
+  expect(three.container.querySelector('.tile.nomore:not(.stack)')).toBeTruthy();
+  cleanup();
+  const tall = render(Climate, setup(thermostat({ mode: 'heat', target_temperature: 22 }), {}, { size: { w: 4, h: 2 } }).props);
+  expect(tall.container.querySelector('.tile.nomore')).toBeNull();
 });
 
-test('climate one row: the target number stays in the DOM (visually hidden when narrow) and the "…" keeps its place', () => {
+test('climate one row: the target number stays in the DOM (with show_state off too)', () => {
   const { container } = render(Climate, setup(thermostat({ mode: 'heat', current_temperature: 20, target_temperature: 22 }), { show_state: false }, { size: { w: 3, h: 1 } }).props);
   expect(container.querySelector('.adjust .target')?.textContent).toContain('22');
-  expect(container.querySelector('.tile.row:not(.nomore) button.more')).toBeTruthy();
+  expect(container.querySelector('button.more')).toBeTruthy();
+});
+
+/** A pill of the given width whose symbol sits at the left (rects are all happy-dom lacks). */
+function layout(container: HTMLElement, width: number) {
+  const rect = (l: number, w: number) => ({ left: l, right: l + w, width: w, height: 48, top: 0, bottom: 48, x: l, y: 0, toJSON() {} }) as DOMRect;
+  (container.querySelector('.tile') as HTMLElement).getBoundingClientRect = () => rect(0, width);
+  (container.querySelector('.sym') as HTMLElement).getBoundingClientRect = () => rect(8, 32);
+}
+
+test('a narrow pill: a tap on the text opens the details, a tap on the symbol still switches, keys act', async () => {
+  const { props, command, host } = setup(lamp({ on: true, brightness: 60 }), { style: 'pill' });
+  const { container } = render(Light, props);
+  layout(container, 170);
+  const face = container.querySelector('.face') as HTMLElement;
+  await fireEvent.click(face, { detail: 1, clientX: 100 });
+  expect(host.openDetails).toHaveBeenCalledWith(props.bound[0].cap.id);
+  expect(command).not.toHaveBeenCalled();
+  await fireEvent.click(face, { detail: 1, clientX: 20 });
+  expect(command).toHaveBeenCalledTimes(1);
+  // keyboard / assistive technology (a click without pointer detail) keeps the primary action
+  await fireEvent.click(face, { detail: 0, clientX: 100 });
+  expect(command).toHaveBeenCalledTimes(2);
+  // the details stay reachable: a named button in the tab order (CSS hides it visually on a narrow pill)
+  expect(screen.getByRole('button', { name: 'Details zu Wohnzimmer' })).toBeTruthy();
+});
+
+test('a wide pill keeps the whole face as the switch', async () => {
+  const { props, command, host } = setup(lamp({ on: true, brightness: 60 }), { style: 'pill' });
+  const { container } = render(Light, props);
+  layout(container, 400);
+  await fireEvent.click(container.querySelector('.face') as HTMLElement, { detail: 1, clientX: 200 });
+  expect(command).toHaveBeenCalledTimes(1);
+  expect(host.openDetails).not.toHaveBeenCalled();
+});
+
+test('a narrow pill still dims by dragging over the text', async () => {
+  const { props, command } = setup(lamp({ on: true, brightness: 60 }), { style: 'pill' });
+  const { container } = render(Light, props);
+  layout(container, 170);
+  await drag(container.querySelector('.face') as HTMLElement, 100, 140);
+  expect(command).toHaveBeenCalledWith(props.bound[0].cap.id, 'set_brightness', { value: 80 });
+});
+
+test('group: the style option makes it a pill like the tiles next to it', () => {
+  const g = cap('light', 'light', { on: true }, ['turn_on', 'turn_off', 'toggle']);
+  const { props } = setup(g, { style: 'pill' });
+  props.bound[0].device.is_group = true;
+  const { container } = render(Group, props);
+  expect(container.querySelector('.tile.pill')).toBeTruthy();
+  cleanup();
+  const plain = setup(g, {});
+  plain.props.bound[0].device.is_group = true;
+  expect(render(Group, plain.props).container.querySelector('.tile.pill')).toBeNull();
 });
 
 test('default-style light: the shown level is clamped; the tile is adjustable (drag, arrow keys)', () => {
@@ -359,4 +419,9 @@ test('a heating climate with active_color uses the accent instead of orange', ()
   const tile = container.querySelector('.tile') as HTMLElement;
   expect(tile.classList.contains('warm')).toBe(true);
   expect(tile.getAttribute('data-accent')).toBe('blue');
+});
+
+test('the group spec offers the pill style like tile and light', () => {
+  const props = (type: string) => (specs as unknown as { type: string; config_schema: { properties: Record<string, { enum?: string[] }> } }[]).find((x) => x.type === type)!.config_schema.properties;
+  expect(props('group').style.enum).toEqual(props('tile').style.enum);
 });

@@ -38,6 +38,7 @@
     warm = false,
     accent = 'amber',
     row = false,
+    stack = false,
     nosym = false,
     nomore = false,
     wide = false,
@@ -76,6 +77,8 @@
     accent?: string;
     /** One-row layout (symbol, name, trailing controls) in the normal tile look: the frame keeps its corners, the "…" sits top right with room reserved for it. */
     row?: boolean;
+    /** With `row` and two cells: name above, the controls (children) in a line below instead of beside it; the state line is only spoken. */
+    stack?: boolean;
     /** Hide the symbol circle (a very narrow row needs the room). */
     nosym?: boolean;
     /** Hide the "…" button (details stay reachable by long press / context menu and keyboard focus). */
@@ -98,12 +101,33 @@
   const glue = (v: string) => v.replace(/(\d) (?=[°%a-zA-Zµ])/g, '$1 ');
   const stateText = $derived(unavailable ? [host.t('tile.unavailable'), reason].filter(Boolean).join(' · ') : glue(text));
 
-  function tap() {
+  /** A pill narrower than this (tile width, rem) hides its "…" button: the text opens the details, the symbol switches (CSS: `@container tile (max-width: 14.25rem)`). */
+  const COMPACT_REM = 14.25;
+  let tileEl: HTMLElement | undefined = $state();
+  let symEl: HTMLElement | undefined = $state();
+
+  /**
+   * Whether this tap lands on the text of a compact pill (not on the symbol side): the details open instead of the primary action.
+   * Only a real pointer click counts (detail > 0): Enter/Space on the focused face still acts, the details stay reachable by the "…"
+   * button (focusable, shown on focus), long press and context menu. Unknown widths (0, e.g. no layout) keep the old behaviour.
+   */
+  function onText(e: MouseEvent): boolean {
+    if (!acts || !pill || vertical || row || nomore || !tileEl || !symEl || e.detail === 0) return false;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const width = tileEl.getBoundingClientRect().width;
+    const sym = symEl.getBoundingClientRect();
+    if (width <= 0 || width >= COMPACT_REM * rem || sym.width === 0) return false;
+    // the symbol side: from the pill's edge to a little beyond the symbol circle
+    const rtl = getComputedStyle(tileEl).direction === 'rtl';
+    return rtl ? e.clientX < sym.left - 8 : e.clientX > sym.right + 8;
+  }
+
+  function tap(e: MouseEvent) {
     if (suppressTap) {
       suppressTap = false;
       return;
     }
-    if (acts) onprimary?.();
+    if (acts && !onText(e)) onprimary?.();
     else host.openDetails(capId);
   }
 
@@ -200,10 +224,12 @@
   class="tile"
   class:pill={pill || row}
   class:row
+  class:stack
   class:vertical
   class:nosym
   class:nomore
   class:wide
+  bind:this={tileEl}
   class:stateless={!(showState || unavailable || pending)}
   class:warm={warm && !unavailable}
   class:active={active === true && !unavailable}
@@ -231,7 +257,7 @@
     {#if canLevel || (showLevel && level !== undefined && !unavailable)}<span class="fill" class:live={held !== undefined} style:width="{shown}%" aria-hidden="true"></span>{/if}
     {#if canLevel && held !== undefined}<span class="sr" role="status">{levelLabel} {levelText}</span>{/if}
     <span class="inner">
-      <span class="sym"><Icon path={icon} size="1.25rem" /></span>
+      <span class="sym" bind:this={symEl}><Icon path={icon} size="1.25rem" /></span>
       <span class="body">
         <span class="head">
           <span class="name" title={whole} aria-hidden={whole !== name ? 'true' : undefined}>{name}</span>
@@ -410,6 +436,8 @@
     /* Breaks between words; a single word that does not fit the line is hyphenated properly (the document language decides the
        syllables: "Bewegungs-melder"), and only as a last resort cut anywhere. */
     hyphens: auto;
+    /* ...but a word of up to 10 letters ("Stehlampe") moves to the next line whole instead of being split. */
+    hyphenate-limit-chars: 11 4 4;
     overflow-wrap: anywhere;
   }
   .flag {
@@ -622,9 +650,15 @@
   .pill .head {
     padding-right: 0;
   }
+  /* Up to two lines (breaks at word boundaries, hyphenation only as a last resort: the rule of .name): two pills like
+     "Wohnzimmer Stehlampe links / rechts" stay apart. A vertical pill keeps one line. */
   .pill .name {
     -webkit-line-clamp: 1;
     line-clamp: 1;
+  }
+  .pill:not(.vertical) .name {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   /* A tile of about two cells on a phone: a little less padding and a smaller symbol, so a name like "Klimasensor" fits on its line. */
   @container (max-width: 12rem) and (max-height: 7.99rem) {
@@ -658,6 +692,25 @@
   }
   .nosym .sym {
     display: none !important;
+  }
+  /* A narrow pill (about two cells): the "…" gives way to the name. The text opens the details (see onText), the symbol switches;
+     the button stays in the tab order, appears on keyboard focus and keeps its accessible name ("Details zu …"). */
+  @container tile (max-width: 14.25rem) {
+    .pill:not(.vertical):not(.row) .more {
+      position: absolute;
+      top: 0;
+      right: 0;
+      margin: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .pill:not(.vertical):not(.row) .more:focus-visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .pill:not(.vertical):not(.row) .inner {
+      padding-right: var(--space-2);
+    }
   }
   /* A tight row (two cells): the "…" gives way to the controls (keyboard focus and long press still reach it). */
   .tile.nomore .more {
@@ -732,6 +785,49 @@
   }
   .pill.row:not(.nomore) .extra.trail {
     padding-right: 2rem;
+  }
+  /* ---- row: one line of name (the room is the width), one small line of state ---- */
+  .pill.row:not(.vertical) .name {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+  .pill.row .state {
+    font-size: var(--font-size-s);
+  }
+  .pill.row .state .text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* A row of less than 26rem (a phone, or four cells on a small desktop): the symbol gives way, the name takes the room. */
+  @container tile (max-width: 26rem) {
+    .pill.row:not(.vertical) .sym {
+      display: none;
+    }
+  }
+  /* ---- stack (two cells): name on top, the controls in a line below ---- */
+  .tile.pill.stack {
+    flex-direction: column;
+  }
+  .stack .face {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .stack .inner,
+  .nosym.stack .inner {
+    padding: 0.375rem var(--space-2) 0;
+    align-items: center;
+  }
+  .stack .state {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .tile.pill.stack .extra.trail {
+    padding: 0 var(--space-1) var(--space-1);
   }
   /* A pill tall enough and without a state line: the name may take two lines (smaller when narrow). */
   @container (min-height: 3.25rem) {

@@ -97,9 +97,16 @@ test('info chips with a button (info_value) and counts take the option too', () 
   expect(pairOf(k2.container).classList.contains('below')).toBe(true);
 });
 
-test('climate: "Soll" above the target by default, below with label_position, in every size but the pill', () => {
+test('climate: "Soll" above the target by default, below with label_position, from two rows (not in the pill, not in one row)', () => {
   const th = () => cap('climate', 'climate', { mode: 'heat', current_temperature: 19, target_temperature: 22 }, { commands: ['set_target_temperature'] });
-  for (const size of [{ w: 4, h: 1 }, { w: 4, h: 2 }]) {
+  // one row: the big target between − and +; "Soll" is only the spoken label
+  const row = render(Climate, setup([th()], {}, { size: { w: 4, h: 1 } }).props);
+  const rowTarget = row.container.querySelector('.target') as HTMLElement;
+  expect(rowTarget.classList.contains('stacked')).toBe(false);
+  expect(rowTarget.querySelector('.label')?.classList.contains('sr')).toBe(true);
+  expect(rowTarget.textContent?.replace(/\s+/g, ' ').trim()).toBe('Soll 22 °C');
+  cleanup();
+  for (const size of [{ w: 4, h: 2 }]) {
     const above = render(Climate, setup([th()], {}, { size }).props);
     let target = above.container.querySelector('.target') as HTMLElement;
     expect(target.classList.contains('stacked')).toBe(true);
