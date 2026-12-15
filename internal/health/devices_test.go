@@ -259,8 +259,16 @@ func TestUnresponsiveFromNoConfirm(t *testing.T) {
 
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
+	subs := f.bus.Subscribers()
 	go func() { f.svc.Run(runCtx); close(done) }()
 	t.Cleanup(func() { stop(); <-done })
+	// Run subscribes in its goroutine: the unconfirmed command below must not
+	// be published before (with one CPU the goroutine may not have run yet).
+	for wait := time.Now().Add(5 * time.Second); f.bus.Subscribers() == subs; time.Sleep(time.Millisecond) {
+		if time.Now().After(wait) {
+			t.Fatal("health service did not subscribe")
+		}
+	}
 
 	// A confirmed command first (the device reports the new state).
 	if _, err := f.reg.Execute(ctx, actor, c, devices.Command{Name: "turn_on"}, devices.ExecOptions{}); err != nil {

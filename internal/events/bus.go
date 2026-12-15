@@ -152,6 +152,14 @@ func (b *Bus) Dropped(subscriberID uint64) uint64 {
 	return 0
 }
 
+// Subscribers returns the number of active subscribers (for tests that must
+// wait until a service has subscribed).
+func (b *Bus) Subscribers() int {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return len(b.subs)
+}
+
 // DroppedTotal returns the total number of dropped deliveries across all
 // subscribers, including ones that have since unsubscribed.
 func (b *Bus) DroppedTotal() uint64 { return b.droppedTotal.Load() }
