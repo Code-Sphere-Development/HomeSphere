@@ -115,6 +115,17 @@ func (s *Service) Navigation(ctx context.Context, sub policy.Subject, clientID s
 		d    Dashboard
 		item NavItem
 	}
+	// A dashboard that came later (a new standard dashboard) has no entry in
+	// the order the user or client arranged: it goes behind
+	// everything they positioned instead of in among it.
+	maxPos, anyPos := 0, false
+	for _, p := range []map[string]navValue{userPrefs, clientPrefs} {
+		for _, v := range p {
+			if v.position != nil && (!anyPos || *v.position > maxPos) {
+				maxPos, anyPos = *v.position, true
+			}
+		}
+	}
 	var entries []entry
 	for _, d := range all { // standard order, so the stable sort below only needs the position
 		if !open[d.ID] {
@@ -125,8 +136,10 @@ func (s *Service) Navigation(ctx context.Context, sub policy.Subject, clientID s
 		if it.NavIcon == "" {
 			it.NavIcon = d.Icon
 		}
+		placed := false
 		for _, p := range []map[string]navValue{userPrefs, clientPrefs} { // later (client) wins
 			if v, ok := p[d.ID]; ok {
+				placed = true
 				if v.visible != nil {
 					it.Visible = *v.visible
 				}
@@ -134,6 +147,9 @@ func (s *Service) Navigation(ctx context.Context, sub policy.Subject, clientID s
 					it.Position = *v.position
 				}
 			}
+		}
+		if anyPos && !placed && it.Position <= maxPos {
+			it.Position = maxPos + 1
 		}
 		entries = append(entries, entry{d, it})
 	}

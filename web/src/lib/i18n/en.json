@@ -598,6 +598,7 @@
       "lighting": { "title": "No lights yet", "text": "This dashboard shows every device of the type “Lamp / light”." },
       "media": { "title": "No media devices yet", "text": "This dashboard shows every device of the type “Media player”, such as speakers and TVs." },
       "security": { "title": "No security devices yet", "text": "This dashboard shows locks, alarm panels, cameras and door, window, motion and smoke sensors." },
+      "covers": { "title": "No blinds yet", "text": "This dashboard shows shutters, blinds, curtains, awnings and motorized windows." },
       "climate": { "title": "No room climate yet", "text": "This dashboard shows heaters, air conditioners, fans and temperature, humidity and air quality sensors." },
       "calendar": { "title": "No calendars yet", "text": "This dashboard shows the calendars you may see." },
       "energy": { "title": "No energy data yet" }
@@ -2768,6 +2769,7 @@
         "water": "Water detected",
         "lock": "Locks unlocked",
         "media_player": "Media active",
+        "cover": "Blinds open",
         "presence": "at home"
       },
       "average": {

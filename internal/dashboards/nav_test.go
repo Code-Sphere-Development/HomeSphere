@@ -41,7 +41,7 @@ func TestNavigationResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"beleuchtung", "energie", "aufgaben", "kalender", "medien", "sicherheit", "raumklima", "wartung-health", "alpha", "zeta"}
+	want := []string{"beleuchtung", "energie", "aufgaben", "kalender", "medien", "sicherheit", "raumklima", "rolllaeden", "wartung-health", "alpha", "zeta"}
 	if !reflect.DeepEqual(navIDs(n), want) {
 		t.Fatalf("default order %v", navIDs(n))
 	}
@@ -196,5 +196,31 @@ func TestStartDashboardWithoutAccessIgnored(t *testing.T) {
 	// null clears.
 	if err := f.svc.SetStart(ctx, policyAdmin(), "", ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A dashboard that came later (no entry in the saved order) goes behind the
+// dashboards the user arranged, not in among them.
+func TestNavigationNewDashboardGoesLast(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	a, b := f.dash("Alpha"), f.dash("Beta")
+	u := f.user("anna")
+	openAll(t, f, u.ID, a, b)
+	s := sub(u)
+	// The user saved Beta before Alpha (positions are the indexes, as the web saves them).
+	if err := f.svc.SetNavPrefs(ctx, s, "", []NavPref{
+		{DashboardID: b.ID, Visible: ptr(true), Position: ptr(0)},
+		{DashboardID: a.ID, Visible: ptr(true), Position: ptr(1)}}); err != nil {
+		t.Fatal(err)
+	}
+	c := f.dash("Aaa new") // sorts first alphabetically and has the default position 0
+	openAll(t, f, u.ID, c)
+	n, err := f.svc.Navigation(ctx, s, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := navIDs(n), []string{"beta", "alpha", "aaa-new"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("order %v, want %v", got, want)
 	}
 }

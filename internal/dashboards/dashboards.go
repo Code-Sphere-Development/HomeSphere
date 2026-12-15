@@ -549,7 +549,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 }
 
 // EnsureDefaults creates the standard dashboards (Beleuchtung, Energie, Aufgaben,
-// Kalender, Medien, Sicherheit, Raumklima, Wartung/Health) on the very first
+// Kalender, Medien, Sicherheit, Raumklima, Rollläden, Wartung/Health) on the very first
 // start. They are open to every signed-in user (New); Aufgaben only to
 // whoever sees a task list, Kalender to whoever sees a calendar (see
 // SetTemplateAudience). An explicit deny in the access list (user or role)
@@ -577,7 +577,7 @@ func (s *Service) EnsureDefaults(ctx context.Context) error {
 // each is created once on those too (a fresh installation has it from the
 // first start and only records the flag). A deleted one is not created
 // again.
-var lateDefaults = []string{TemplateEnergy}
+var lateDefaults = []string{TemplateEnergy, TemplateCovers}
 
 func (s *Service) ensureLateDefaults(ctx context.Context) error {
 	for _, id := range lateDefaults {

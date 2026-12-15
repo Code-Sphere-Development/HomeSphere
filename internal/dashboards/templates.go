@@ -16,6 +16,7 @@ const (
 	TemplateMedia    = "media"
 	TemplateSecurity = "security"
 	TemplateClimate  = "climate"
+	TemplateCovers   = "covers"
 	TemplateHealth   = "health"
 )
 
@@ -47,14 +48,16 @@ var templates = []Template{
 		shows: set("lock", "alarm", "camera", "door", "window", "motion", "water", "smoke", "co", "garage", "gate")},
 	{ID: TemplateClimate, Title: "Raumklima", Icon: "mdi:thermostat", Available: true,
 		shows: set("climate", "fan", "temperature", "humidity", "air_quality", "heating")},
+	{ID: TemplateCovers, Title: "Rollläden", Icon: "mdi:window-shutter", Available: true,
+		shows: set("cover", "shade", "blind", "curtain", "awning", "window_cover")},
 	{ID: TemplateHealth, Title: "Wartung/Health", Icon: "mdi:heart-pulse", Available: true},
 }
 
 // defaultTemplates are created on the first start. Installations that
 // started before a template was added get Aufgaben and Kalender from the
-// template picker; templates in lateDefaults (Energie) are created on them
-// once.
-var defaultTemplates = []string{TemplateLighting, TemplateEnergy, TemplateTodo, TemplateCalendar, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateHealth}
+// template picker; templates in lateDefaults (Energie, Rollläden) are created
+// on them once.
+var defaultTemplates = []string{TemplateLighting, TemplateEnergy, TemplateTodo, TemplateCalendar, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateCovers, TemplateHealth}
 
 // followsViewer tells the templates whose dashboards follow each viewer's
 // rights on something besides devices (task lists, calendars) and are open

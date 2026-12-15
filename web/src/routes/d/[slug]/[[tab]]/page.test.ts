@@ -373,6 +373,14 @@ test('an empty Beleuchtung dashboard explains itself; a user sees no administrat
   expect(calls.some((c) => c.url.includes('/admin/'))).toBe(false);
 });
 
+test('an empty Rollläden dashboard says what it would show', async () => {
+  template = 'covers';
+  app.set({ me: me(false), navigation: null, plugins: [], apps: [] });
+  render(Page);
+  expect(await screen.findByRole('heading', { level: 2, name: 'Noch keine Rollläden' })).toBeTruthy();
+  expect(screen.getByText('Dieses Dashboard zeigt Rollläden, Jalousien, Vorhänge, Markisen und motorisierte Fenster.')).toBeTruthy();
+});
+
 test('an admin gets the next steps and the lamp suggestions (switches and outlets without a category, five at most, by name)', async () => {
   template = 'lighting';
   adminDevices = [

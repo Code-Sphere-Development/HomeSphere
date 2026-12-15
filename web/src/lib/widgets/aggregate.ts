@@ -1,4 +1,5 @@
 import { bool, num, type CapabilityState, type Device } from '$lib/devices';
+import { coverMotion } from '$lib/coverKinds';
 import { powerCapabilities } from '$lib/energy';
 import type { BoundCapability } from './contract';
 
@@ -18,6 +19,8 @@ const ACTIVE: Record<string, (s: CapabilityState) => boolean> = {
   presence: (s) => bool(s.reported, 'on') === true,
   water: (s) => bool(s.reported, 'on') === true,
   lock: (s) => bool(s.reported, 'locked') === false,
+  // Open: any opening (position above 0, or on the way). The chip of the Rollläden dashboard counts every window covering.
+  cover: (s) => (num(s.reported, 'position') ?? 0) > 0 || coverMotion(s.reported) !== undefined,
   // As its tile shows it (describe.ts): "playing" only while the player is on; a stale playing flag of a switched-off player does not count.
   media_player: (s) => bool(s.reported, 'on') === true && bool(s.reported, 'playing') === true
 };
@@ -25,7 +28,7 @@ const ACTIVE: Record<string, (s: CapabilityState) => boolean> = {
 /**
  * Whether a capability of `displayType` in `state` is active: light/switch
  * on, door/window open, motion detected, presence at home, water wet, lock unlocked,
- * media_player playing. An unavailable capability and any other display
+ * cover open or moving, media_player playing. An unavailable capability and any other display
  * type are never active.
  */
 export function isActive(displayType: string, state: CapabilityState): boolean {
@@ -59,6 +62,9 @@ export function infoDisplayType(w: Pick<InfoRef, 'config'>): string {
   return typeof dt === 'string' ? dt : '';
 }
 
+/** The display types the "cover" chip stands for: everything that covers a window (garage doors and gates belong to security, desks to nothing). */
+const COVER_LIKE = new Set(['cover', 'shade', 'blind', 'curtain', 'awning', 'window_cover']);
+
 /**
  * The capabilities a count, average or power chip aggregates: those of `devices`
  * (only what the viewer gets) with the configured display type, in the
@@ -80,7 +86,7 @@ export function aggregated(w: InfoRef, devices: Device[]): BoundCapability[] {
       if (dt === 'presence' && cap.key === 'anyone') continue;
       // Persons count, not their phones: devices only while there is no person.
       if (dt === 'presence' && hasPersons && !cap.key.startsWith('person:')) continue;
-      if (cap.level !== 'none' && cap.display_type === dt) out.push({ cap, device });
+      if (cap.level !== 'none' && (cap.display_type === dt || (dt === 'cover' && COVER_LIKE.has(cap.display_type)))) out.push({ cap, device });
     }
   }
   return out;

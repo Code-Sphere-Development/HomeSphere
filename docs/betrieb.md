@@ -880,13 +880,15 @@ beides (ältere Version) importiert Räume ohne Bereich.
 
 ## Dashboards und Editor
 
-Beim ersten Start legt der Kern acht Standard-Dashboards an (Beleuchtung, Energie, Aufgaben, Kalender, Medien,
-Sicherheit, Raumklima, Wartung/Health). Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für
+Beim ersten Start legt der Kern neun Standard-Dashboards an (Beleuchtung, Energie, Aufgaben, Kalender, Medien,
+Sicherheit, Raumklima, Rollläden, Wartung/Health). Sie werden aus den Geräten erzeugt, die der jeweilige Betrachter sehen darf, und sind zunächst nur für
 Admins offen; wer sie noch sehen darf, legt die Verwaltung fest (Rollen und Freigaben). Dazu kommen eigene Dashboards.
 Das Dashboard „Aufgaben“ entsteht aus den Aufgabenlisten des Betrachters und ist für alle offen, die mindestens eine
 Liste sehen (eine ausdrückliche Sperre für den Benutzer gilt trotzdem; API-Tokens nur über die Freigabe). Es lässt sich
 nicht in ein eigenes Dashboard umwandeln. Installationen, die vor den Aufgaben eingerichtet wurden, legen es unter
-Verwaltung › Dashboards aus der Vorlage an.
+Verwaltung › Dashboards aus der Vorlage an. Energie und Rollläden (Rollläden, Jalousien, Vorhänge, Markisen,
+motorisierte Fenster) kamen später dazu: Bestandsinstallationen bekommen sie beim nächsten Start einmal angelegt
+(sichtbar in der Seitenleiste, in der Reihenfolge hinten angefügt); ein gelöschtes kommt nicht wieder.
 
 Das Dashboard „Energie“ (Vorlage `energy`) zeigt, was der Betrachter an Strom sehen darf: den Verbrauch je Stunde, Tag
 oder Monat, den Verbrauch je Gerät (die acht größten, der Rest als „Sonstige“) und die aktuelle Leistung je Gerät, dazu

@@ -27,7 +27,7 @@ func TestDefaultDashboardsCreatedOnce(t *testing.T) {
 		}
 	}
 	want := []string{"lighting/Beleuchtung/beleuchtung", "energy/Energie/energie", "todo/Aufgaben/aufgaben", "calendar/Kalender/kalender", "media/Medien/medien",
-		"security/Sicherheit/sicherheit", "climate/Raumklima/raumklima", "health/Wartung/Health/wartung-health"}
+		"security/Sicherheit/sicherheit", "climate/Raumklima/raumklima", "covers/Rollläden/rolllaeden", "health/Wartung/Health/wartung-health"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
 	}
@@ -47,7 +47,7 @@ func TestDefaultDashboardsCreatedOnce(t *testing.T) {
 	if err := f.svc.EnsureDefaults(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ = f.svc.List(ctx); len(list) != 7 {
+	if list, _ = f.svc.List(ctx); len(list) != 8 {
 		t.Fatalf("deleted default came back: %d", len(list))
 	}
 }
@@ -115,7 +115,7 @@ func TestDeletedTemplateStillOffered(t *testing.T) {
 		ids = append(ids, tp.ID)
 		byID[tp.ID] = tp
 	}
-	wantIDs := []string{"lighting", "energy", "todo", "calendar", "media", "security", "climate", "health"}
+	wantIDs := []string{"lighting", "energy", "todo", "calendar", "media", "security", "climate", "covers", "health"}
 	if len(ids) != len(wantIDs) {
 		t.Fatalf("templates %v", ids)
 	}
@@ -286,3 +286,33 @@ func TestDeviceMergedReportsUnreadableLayout(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// An installation from before the Rollläden dashboard gets it once; deleted,
+// it stays deleted. Existing dashboards stay untouched.
+func TestCoversDashboardAddedOnceOnExistingInstall(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.svc.db.ExecContext(ctx, `INSERT INTO dashboard_flags(name) VALUES (?), (?)`, flagDefaultsRun, "default_added:"+TemplateEnergy); err != nil {
+		t.Fatal(err)
+	}
+	own := f.dash("Mein")
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.svc.GetBySlug(ctx, "rolllaeden")
+	if err != nil || d.Template != TemplateCovers || !d.ShowInSidebar || d.Icon != "mdi:window-shutter" {
+		t.Fatalf("covers dashboard %+v, %v", d, err)
+	}
+	if list, _ := f.svc.List(ctx); len(list) != 2 || list[0].ID != d.ID || list[1].ID != own.ID {
+		t.Fatalf("list %+v", list)
+	}
+	if err := f.svc.Delete(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.EnsureDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.GetBySlug(ctx, "rolllaeden"); err != ErrNotFound {
+		t.Fatalf("deleted covers dashboard came back: %v", err)
+	}
+}

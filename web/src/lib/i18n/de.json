@@ -598,6 +598,7 @@
       "lighting": { "title": "Noch keine Lichter", "text": "Dieses Dashboard zeigt alle Geräte vom Typ „Lampe / Licht“." },
       "media": { "title": "Noch keine Mediengeräte", "text": "Dieses Dashboard zeigt alle Geräte vom Typ „Mediaplayer“, etwa Lautsprecher und Fernseher." },
       "security": { "title": "Noch keine Sicherheitsgeräte", "text": "Dieses Dashboard zeigt Schlösser, Alarmanlagen, Kameras sowie Tür-, Fenster-, Bewegungs- und Rauchmelder." },
+      "covers": { "title": "Noch keine Rollläden", "text": "Dieses Dashboard zeigt Rollläden, Jalousien, Vorhänge, Markisen und motorisierte Fenster." },
       "climate": { "title": "Noch kein Raumklima", "text": "Dieses Dashboard zeigt Heizungen, Klimageräte, Ventilatoren sowie Temperatur-, Luftfeuchte- und Luftqualitätssensoren." },
       "calendar": { "title": "Noch keine Kalender", "text": "Dieses Dashboard zeigt die Kalender, die du sehen darfst." },
       "energy": { "title": "Noch keine Energiedaten" }
@@ -2768,6 +2769,7 @@
         "water": "Wasser erkannt",
         "lock": "Schlösser entriegelt",
         "media_player": "Medien aktiv",
+        "cover": "Rollläden offen",
         "presence": "zu Hause"
       },
       "average": {

@@ -147,7 +147,7 @@ func TestDashboardTemplatesEndpointOffersDeleted(t *testing.T) {
 	}
 	r := admin.do("GET", dashPath+"/templates", nil)
 	tpls := listOf(r, "templates")
-	if r.status != 200 || len(tpls) != 8 || tpls[0]["id"] != "lighting" || tpls[0]["exists"] != true || tpls[1]["available"] != true {
+	if r.status != 200 || len(tpls) != 9 || tpls[0]["id"] != "lighting" || tpls[0]["exists"] != true || tpls[1]["available"] != true {
 		t.Fatalf("%d %s", r.status, r.raw)
 	}
 	var id string
@@ -158,7 +158,7 @@ func TestDashboardTemplatesEndpointOffersDeleted(t *testing.T) {
 	}
 	admin.do("DELETE", "/api/v1/admin/dashboards/"+id, nil)
 	tpls = listOf(admin.do("GET", dashPath+"/templates", nil), "templates")
-	if len(tpls) != 8 || tpls[0]["exists"] != false {
+	if len(tpls) != 9 || tpls[0]["exists"] != false {
 		t.Fatalf("deleted template must stay offered: %v", tpls[0])
 	}
 	r = admin.do("POST", "/api/v1/admin/dashboards", map[string]any{"template": "lighting"})

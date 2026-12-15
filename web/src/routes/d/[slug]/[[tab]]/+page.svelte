@@ -19,7 +19,7 @@
   import LightSuggestions from '$lib/components/dashboard/LightSuggestions.svelte';
   import LinkButton from '$lib/components/LinkButton.svelte';
   import { DETAIL_HISTORY_CONTEXT, historyOffIds, type DetailHistoryLookup } from '$lib/widgets/detail-history';
-  import { mdiDevices, mdiLightbulbOutline, mdiSofaOutline } from '@mdi/js';
+  import { mdiDevices, mdiLightbulbOutline, mdiSofaOutline, mdiWindowShutter } from '@mdi/js';
 
   let dashboard = $state<Dashboard | null>(null);
   let layout = $state<Layout | null>(null);
@@ -218,9 +218,9 @@
 <!-- Any other dashboard without visible content: what it would show; administrators get the next steps (never in kiosk mode). -->
 {#snippet genericEmpty()}
   {@const key = dashboard?.template ?? ''}
-  {@const known = ['lighting', 'media', 'security', 'climate', 'calendar'].includes(key)}
+  {@const known = ['lighting', 'media', 'security', 'climate', 'covers', 'calendar'].includes(key)}
   <EmptyState
-    icon={key === 'lighting' ? mdiLightbulbOutline : mdiSofaOutline}
+    icon={key === 'lighting' ? mdiLightbulbOutline : key === 'covers' ? mdiWindowShutter : mdiSofaOutline}
     title={known ? t(`dashboard.empty_by.${key}.title`) : t('dashboard.empty_title')}
     text={known ? t(`dashboard.empty_by.${key}.text`) : t('dashboard.empty')}
   >

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { CapabilityState } from '$lib/devices';
-import { average, isActive } from './aggregate';
+import type { Device } from '$lib/devices';
+import { aggregated, average, isActive } from './aggregate';
 
 const st = (reported: unknown, availability = 'available'): CapabilityState => ({
   availability,
@@ -22,6 +23,7 @@ describe('isActive: the fixed "active" table', () => {
     ['motion', { on: true }, { on: false }],
     ['water', { on: true }, { on: false }],
     ['lock', { locked: false }, { locked: true }],
+    ['cover', { position: 40 }, { position: 0 }],
     ['media_player', { on: true, playing: true }, { on: true, playing: false }]
   ];
   for (const [dt, on, off] of table) {
@@ -39,7 +41,28 @@ describe('isActive: the fixed "active" table', () => {
 
   test('a display type outside the table is never active', () => {
     expect(isActive('temperature', st({ on: true, value: 21 }))).toBe(false);
-    expect(isActive('cover', st({ position: 100 }))).toBe(false);
+    expect(isActive('desk', st({ position: 100 }))).toBe(false);
+  });
+});
+
+describe('the cover chip ("x offen")', () => {
+  test('a cover on its way counts as open; one without a position is closed', () => {
+    expect(isActive('cover', st({ state: 'opening' }))).toBe(true);
+    expect(isActive('cover', st({ state: 'closing', position: 0 }))).toBe(true);
+    expect(isActive('cover', st({}))).toBe(false);
+  });
+
+  const cap = (id: string, display_type: string) => ({ id, key: id, display_type, level: 'control' }) as unknown as Device['capabilities'][number];
+  const device = (id: string, ...caps: Device['capabilities']) => ({ id, is_group: false, area: null, capabilities: caps }) as unknown as Device;
+
+  test('counts every window covering, not garage doors, gates, desks or lights', () => {
+    const devs = [
+      device('a', cap('c1', 'shade'), cap('c2', 'blind'), cap('c3', 'cover')),
+      device('b', cap('c4', 'curtain'), cap('c5', 'awning'), cap('c6', 'window_cover')),
+      device('c', cap('c7', 'garage'), cap('c8', 'gate'), cap('c9', 'desk'), cap('c10', 'light'))
+    ];
+    const got = aggregated({ type: 'info_count', config: { display_type: 'cover' } }, devs).map((b) => b.cap.id);
+    expect(got).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
   });
 });
 

@@ -113,6 +113,8 @@ var (
 	genLock   = generated{"lock", wideOnDesktop}
 	genCamera = generated{"camera", tileSize{Size{4, 2}, Size{4, 3}, Size{6, 3}}}
 	genMedia  = generated{"media", same(4, 2)}
+	// Covers: two rows high, so the tile carries the open / stop / close buttons.
+	genCover = generated{"cover", tileSize{Size{2, 2}, Size{2, 2}, Size{3, 2}}}
 )
 
 // generatedFor chooses the widget of a capability in a template dashboard.
@@ -136,6 +138,8 @@ func generatedFor(template string, d devices.DeviceView, c devices.CapabilityVie
 		return genCamera
 	case "media_player":
 		return genMedia
+	case "cover", "shade", "blind", "curtain", "awning", "window_cover":
+		return genCover
 	}
 	return genTile // alarm, door, window, motion, water, smoke, co, fan, heating
 }
@@ -427,6 +431,11 @@ func subheaderFor(template string, visible []devices.DeviceView, lists []TaskLis
 		chip("info_count", "light")
 	case TemplateMedia:
 		chip("info_count", "media_player")
+	case TemplateCovers:
+		// "x open" counts every kind of cover of the dashboard (see aggregated in the web).
+		if has["cover"] || has["shade"] || has["blind"] || has["curtain"] || has["awning"] || has["window_cover"] {
+			add("info_count", SubWidget{}, map[string]string{"display_type": "cover"})
+		}
 	case TemplateTodo:
 		if len(lists) > 0 {
 			add("info_tasks", SubWidget{}, nil)
