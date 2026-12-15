@@ -104,10 +104,7 @@
 <h1 class="page-title">{t('admin.audit.title')}</h1>
 {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-<FilterBar {chips} onreset={resetFilters} id="audit-filters">
-  {#snippet search()}
-    <label class="field"><span>{t('admin.audit.target_id')}</span><input type="search" bind:value={target} autocomplete="off" onchange={() => load()} /></label>
-  {/snippet}
+<FilterBar bind:query={target} placeholder={t('admin.search.audit')} searchLabel={t('admin.audit.target_id')} onsearch={() => load()} {chips} onreset={resetFilters} id="audit-filters">
   <label class="field">
     <span>{t('admin.audit.actor')}</span>
     <select bind:value={actor} onchange={() => load()}>

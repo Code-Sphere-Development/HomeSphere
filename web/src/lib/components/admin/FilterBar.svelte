@@ -14,6 +14,8 @@
   let {
     query = $bindable(''),
     placeholder,
+    searchLabel,
+    onsearch,
     children,
     chips = [],
     onreset,
@@ -23,6 +25,10 @@
     query?: string;
     /** "Geräte suchen": says what is searched. */
     placeholder?: string;
+    /** The accessible name of the search field (default: "Suche"). */
+    searchLabel?: string;
+    /** The query was committed: for pages that search on the server. */
+    onsearch?: () => void;
     /** The filter fields of the panel. */
     children: Snippet;
     chips?: FilterChip[];
@@ -36,7 +42,7 @@
 </script>
 
 <div class="filters bar">
-  <ListToolbar bind:value={query} placeholder={placeholder ?? ''} search={placeholder !== undefined}>
+  <ListToolbar bind:value={query} placeholder={placeholder ?? ''} label={searchLabel} onchange={onsearch} search={placeholder !== undefined}>
     {#snippet filters()}
       <button type="button" class="secondary toggle" aria-expanded={open} aria-controls={open ? `${id}-panel` : undefined} onclick={() => (open = !open)}>
         {count > 0 ? t('admin.filter.button_count', { count }) : t('admin.filter.button')}

@@ -925,6 +925,7 @@
   },
   "admin": {
     "search": {
+      "audit": "Ziel-ID suchen",
       "generic": "Einträge suchen",
       "devices": "Geräte suchen",
       "entities": "Entitäten suchen",

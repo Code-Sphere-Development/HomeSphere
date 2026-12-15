@@ -16,6 +16,7 @@
     value = $bindable(''),
     placeholder,
     label = t('common.search'),
+    onchange,
     filters,
     sort,
     search = true
@@ -26,6 +27,8 @@
     placeholder: string;
     /** The accessible name of the field (default: "Suche"). */
     label?: string;
+    /** The query was committed (Enter or leaving the field): for pages that search on the server. */
+    onchange?: () => void;
     /** Filter controls (selects, a filter button …). */
     filters?: Snippet;
     /** The sort control. */
@@ -40,7 +43,7 @@
     <label class="search">
       <span class="sr">{label}</span>
       <span class="glyph" aria-hidden="true"><Icon path={mdiMagnify} size="1.25rem" /></span>
-      <input type="search" bind:value {placeholder} autocomplete="off" />
+      <input type="search" bind:value {placeholder} autocomplete="off" {onchange} />
     </label>
   {/if}
   {#if filters || sort}
