@@ -19,7 +19,7 @@
   const act = new Act();
 
   // The backup plan lives on the backup page, the location has a card of its own.
-  const groups = ['general', 'access', 'security', 'retention', 'plugins', 'tasks', 'energy', 'apps'] as const;
+  const groups = ['general', 'access', 'security', 'retention', 'plugins', 'tasks', 'energy', 'apps', 'map'] as const;
   const defs = SETTINGS.filter((d) => d.group !== 'backup' && d.group !== 'location');
 
   function adopt(settings: Record<string, unknown>) {

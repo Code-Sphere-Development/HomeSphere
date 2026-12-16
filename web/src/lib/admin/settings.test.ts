@@ -94,3 +94,13 @@ test('the task settings: days as whole numbers, the reminder time as HH:MM', () 
   expect(bad.errors['tasks.default_reminder_time']).toContain('HH:MM');
   expect(settingError(new ApiError('invalid_input', 400, 'invalid value: must be a time of day HH:MM'))).not.toContain('leer');
 });
+
+test('the map settings: switch, tile address and credit in a group of their own', () => {
+  expect(SETTINGS.filter((d) => d.group === 'map').map((d) => [d.key, d.kind])).toEqual([
+    ['map.enabled', 'bool'],
+    ['map.tile_url', 'text'],
+    ['map.attribution', 'text']
+  ]);
+  expect(settingError(new ApiError('invalid_input', 400, 'invalid value: must start with https://'))).toContain('https://');
+  expect(settingError(new ApiError('invalid_input', 400, 'invalid value: must contain {y}'))).toContain('{y}');
+});

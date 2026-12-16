@@ -2088,7 +2088,8 @@
         "location": "Standort und Zeit",
         "apps": "Apps",
         "tasks": "Aufgaben",
-        "energy": "Energie"
+        "energy": "Energie",
+        "map": "Karte"
       },
       "keys": {
         "trusted_proxies": "Vertrauenswürdige Proxys",
@@ -2129,6 +2130,11 @@
         "energy": {
           "price_ct_per_kwh": "Strompreis (ct pro kWh, leer = keine Kosten)"
         },
+        "map": {
+          "enabled": "Karte anzeigen",
+          "tile_url": "Kartenkacheln: Adresse mit {z}, {x} und {y}",
+          "attribution": "Quellenangabe auf der Karte"
+        },
         "tasks": {
           "done_visible_days": "Erledigte einmalige Aufgaben sichtbar (Tage)",
           "history_days": "Erledigungsverlauf aufbewahren (Tage)",
@@ -2138,6 +2144,11 @@
       "key_hints": {
         "energy": {
           "price_ct_per_kwh": "Das Energie-Dashboard rechnet damit Kosten aus (Verbrauch × aktueller Preis, ohne Preisverlauf). Ohne Preis entfallen Kosten und Euro-Angaben."
+        },
+        "map": {
+          "enabled": "Aus: das Karten-Dashboard und das Karten-Widget zeigen keine Kacheln mehr; Personen und Zonen bleiben in der Liste.",
+          "tile_url": "Nur https. Die Kacheln holt die Plattform selbst und speichert sie 7 Tage; die Oberfläche lädt nie von fremden Servern. Standard: tile.openstreetmap.org (Nutzungsregeln beachten, keine Massenabrufe).",
+          "attribution": "Muss zum gewählten Kartenanbieter passen."
         },
         "plugin_locale": "Sprache für Gerätenamen und Meldungen der Plugins. Beim Wechsel starten die Plugins neu; Namen, die du selbst vergeben hast, bleiben.",
         "security": {
@@ -2171,6 +2182,8 @@
       "err_min": "Der Wert muss mindestens {min} betragen.",
       "err_schedule": "Uhrzeit im Format HH:MM oder leer.",
       "err_abs_path": "Ein absoluter Pfad oder leer.",
+      "err_tile_https": "Nur Adressen mit https://.",
+      "err_tile_template": "Die Adresse braucht {z}, {x} und {y}, aber nicht im Servernamen.",
       "err_dir": "Das Verzeichnis ist nicht beschreibbar.",
       "err_locale": "Nur Deutsch oder Englisch.",
       "err_unknown": "Unbekannte Einstellung {key}.",

@@ -7,7 +7,7 @@ export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'js
 export interface SettingDef {
   key: string;
   kind: SettingKind;
-  group: 'general' | 'access' | 'security' | 'retention' | 'plugins' | 'backup' | 'location' | 'tasks' | 'apps' | 'energy';
+  group: 'general' | 'access' | 'security' | 'retention' | 'plugins' | 'backup' | 'location' | 'tasks' | 'apps' | 'energy' | 'map';
   /** It has a hint of its own (admin.settings.key_hints.<key>), shown with that of its kind. */
   hint?: boolean;
 }
@@ -44,7 +44,10 @@ export const SETTINGS: SettingDef[] = [
   { key: 'tasks.history_days', kind: 'int', group: 'tasks', hint: true },
   { key: 'tasks.default_reminder_time', kind: 'time', group: 'tasks', hint: true },
   { key: 'apps.platform_url', kind: 'url', group: 'apps' },
-  { key: 'energy.price_ct_per_kwh', kind: 'price', group: 'energy', hint: true }
+  { key: 'energy.price_ct_per_kwh', kind: 'price', group: 'energy', hint: true },
+  { key: 'map.enabled', kind: 'bool', group: 'map' },
+  { key: 'map.tile_url', kind: 'text', group: 'map', hint: true },
+  { key: 'map.attribution', kind: 'text', group: 'map', hint: true }
 ];
 
 /** Editable text of a setting's JSON value. */
@@ -126,6 +129,8 @@ export function settingError(e: unknown): string {
   if (/time zone/.test(m)) return t('admin.settings.err_timezone');
   if (/time of day HH:MM/.test(m)) return t('admin.settings.err_time');
   if (/HH:MM/.test(m)) return t('admin.settings.err_schedule');
+  if (/must start with https/.test(m)) return t('admin.settings.err_tile_https');
+  if (/must contain \{[zxy]\}|placeholders|valid address/.test(m)) return t('admin.settings.err_tile_template');
   if (/absolute path/.test(m)) return t('admin.settings.err_abs_path');
   if (/directory|writable|permission/i.test(m)) return t('admin.settings.err_dir');
   if (/de or en/.test(m)) return t('admin.settings.err_locale');

@@ -2088,7 +2088,8 @@
         "location": "Location and time",
         "apps": "Apps",
         "tasks": "Tasks",
-        "energy": "Energy"
+        "energy": "Energy",
+        "map": "Map"
       },
       "keys": {
         "trusted_proxies": "Trusted proxies",
@@ -2129,6 +2130,11 @@
         "energy": {
           "price_ct_per_kwh": "Electricity price (ct per kWh, empty = no costs)"
         },
+        "map": {
+          "enabled": "Show the map",
+          "tile_url": "Map tiles: address with {z}, {x} and {y}",
+          "attribution": "Credit shown on the map"
+        },
         "tasks": {
           "done_visible_days": "Completed one-off tasks visible (days)",
           "history_days": "Keep completion history (days)",
@@ -2138,6 +2144,11 @@
       "key_hints": {
         "energy": {
           "price_ct_per_kwh": "The Energy dashboard works out costs with it (consumption × current price, no price history). Without a price, costs and euro amounts are left out."
+        },
+        "map": {
+          "enabled": "Off: the Map dashboard and widget show no tiles any more; people and zones stay in the list.",
+          "tile_url": "https only. The platform fetches the tiles itself and keeps them for 7 days; the interface never loads from other servers. Default: tile.openstreetmap.org (observe its usage policy, no bulk downloads).",
+          "attribution": "Must match the chosen map provider."
         },
         "plugin_locale": "Language for device names and messages of the plugins. Changing it restarts the plugins; names you set yourself are kept.",
         "security": {
@@ -2171,6 +2182,8 @@
       "err_min": "The value must be at least {min}.",
       "err_schedule": "A time as HH:MM or empty.",
       "err_abs_path": "An absolute path or empty.",
+      "err_tile_https": "Addresses with https:// only.",
+      "err_tile_template": "The address needs {z}, {x} and {y}, but not in the host name.",
       "err_dir": "The directory is not writable.",
       "err_locale": "German or English only.",
       "err_unknown": "Unknown setting {key}.",
