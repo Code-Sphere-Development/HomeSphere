@@ -5,6 +5,7 @@
   import Icon from '../Icon.svelte';
   import { PAD_KEYS, clock, mediaList, nowPlaying, stringAttr } from '$lib/media';
   import OnOffSwitch from './OnOffSwitch.svelte';
+  import RemotePad from './RemotePad.svelte';
   import type { ControlProps } from './types';
 
   let { cap, current, disabled, run, commands, compact = false, part, detail = false, deviceName }: ControlProps = $props();
@@ -261,14 +262,6 @@
     {/if}
   </div>
 {/if}
-<div class="row">
-  <OnOffSwitch
-    {on}
-    disabled={disabled || !commands.includes('turn_on') || !commands.includes('turn_off')}
-    label={cap.name}
-    onchange={(v) => run(v ? 'turn_on' : 'turn_off')}
-  />
-</div>
 {:else}
 <div class="row">
   <OnOffSwitch
@@ -368,7 +361,13 @@
 </label>
 {/if}
 
-{#if hasKey}
+{#if hasKey && detail}
+<!-- The details dialog: a remote like a real one (RemotePad); the power switch is in the dialog's header. -->
+<div class="remote-block" data-testid="detail-remote">
+  <span class="lab">{t('controls.remote')}</span>
+  <RemotePad keys={keys} {disabled} press={(k) => run('send_key', { key: k })} {t} />
+</div>
+{:else if hasKey}
 <div class="remote" role="group" aria-label={t('controls.remote')}>
   {#each padKeys as k (k)}
     <button type="button" class="secondary key" data-key={k} {disabled} onclick={() => run('send_key', { key: k })}>{keyLabel(k)}</button>
@@ -533,6 +532,17 @@
     .m-keys {
       gap: var(--space-2);
     }
+  }
+  .remote-block {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .lab {
+    font-size: var(--font-size-s);
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+    font-weight: 600;
   }
   .now {
     display: flex;

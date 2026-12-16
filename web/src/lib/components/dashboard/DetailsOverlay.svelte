@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getContext } from 'svelte';
   import type { Capability, Device } from '$lib/devices';
-  import { currentState, str } from '$lib/devices';
+  import { bool, currentState, str } from '$lib/devices';
   import { t } from '$lib/i18n';
   import { unavailableReason } from '$lib/widgets/builtin/describe';
   import { goto } from '$app/navigation';
@@ -9,6 +9,8 @@
   import { DETAIL_HISTORY_CONTEXT, type DetailHistoryLookup } from '$lib/widgets/detail-history';
   import { states } from '$lib/ws';
   import CapabilityControl from '../controls/CapabilityControl.svelte';
+  import { CommandFlow } from '../controls/command-flow.svelte';
+  import OnOffSwitch from '../controls/OnOffSwitch.svelte';
   import Dialog from '../Dialog.svelte';
   import { displayName } from '$lib/text';
 
@@ -19,6 +21,9 @@
    * stays inside while it is open. On a phone it is a sheet from the bottom.
    * A numeric sensor shows its last 24 hours unless the dashboard page says
    * (by the widget option detail_history) that the widget showing it does not.
+   * A media player has its on/off switch in the header, next to the close
+   * button (it shares the command flow with the control below); the room line
+   * is left out when the title already names the room.
    */
   let {
     cap,
@@ -56,7 +61,19 @@
     const key = a ? `controls.action_${a}` : '';
     return key && t(key) !== key ? t(key) : '';
   });
-  const subtitle = $derived([device.area?.name, action].filter(Boolean).join(' · '));
+  const isMedia = $derived(cap.type === 'media_player');
+  const roomInTitle = $derived(isMedia && !!device.area && title.toLowerCase().includes(device.area.name.toLowerCase()));
+  const subtitle = $derived([roomInTitle ? '' : device.area?.name, action].filter(Boolean).join(' · '));
+  const locked = $derived(readOnly || cap.level !== 'control');
+  const unavailable = $derived(current.availability === 'unavailable');
+  // The media player's flow is made here, so the header's switch and the control share confirmation, PIN and errors.
+  const flow = new CommandFlow(
+    () => cap,
+    () => $states.get(cap.id),
+    () => locked || unavailable
+  );
+  const commands = $derived(cap.commands ?? []);
+  const canPower = $derived(isMedia && commands.includes('turn_on') && commands.includes('turn_off') && !locked);
   const reason = $derived(current.availability === 'unavailable' ? unavailableReason(current, t) : '');
 </script>
 
@@ -64,7 +81,17 @@
   <a class="device-link" {href} title={linkLabel} aria-label={linkLabel} onclick={open}>{devName}</a>{suffix}
 {/snippet}
 
-<Dialog {title} titleContent={isAdmin ? titleContent : undefined} oncancel={onclose} wide closable sheet>
+{#snippet powerSwitch()}
+  <OnOffSwitch
+    compact
+    on={bool(current.reported, 'on')}
+    disabled={unavailable || flow.busy}
+    label={t('controls.power')}
+    onchange={(v) => flow.run(v ? 'turn_on' : 'turn_off')}
+  />
+{/snippet}
+
+<Dialog {title} titleContent={isAdmin ? titleContent : undefined} headActions={canPower ? powerSwitch : undefined} oncancel={onclose} wide closable sheet>
   {#if subtitle}<p class="meta area">{subtitle}</p>{/if}
   {#if reason}<p class="reason" role="status">{t('tile.unavailable')}: {reason}</p>{/if}
   <CapabilityControl
@@ -76,6 +103,7 @@
     deviceName={device.name}
     siblings={device.capabilities}
     {widgetConfig}
+    flow={isMedia ? flow : undefined}
   />
 </Dialog>
 
@@ -92,6 +120,13 @@
   .device-link:focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
+  }
+  /* The switch in the header gets a full touch target. */
+  :global(.head-actions .switch.compact) {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    justify-content: center;
+    margin-block: -0.5rem;
   }
   .area {
     margin: calc(-1 * var(--space-2)) 0 var(--space-3);

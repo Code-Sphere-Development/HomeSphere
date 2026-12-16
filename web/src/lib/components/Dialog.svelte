@@ -19,6 +19,7 @@
   let {
     title,
     titleContent,
+    headActions,
     oncancel,
     children,
     footer,
@@ -32,6 +33,8 @@
     title: string;
     /** Optional rich heading (e.g. with a link); title stays the accessible name. */
     titleContent?: Snippet;
+    /** Optional controls in the header, left of the close button (the media player's on/off switch). */
+    headActions?: Snippet;
     oncancel: () => void;
     children: Snippet;
     footer?: Snippet;
@@ -103,6 +106,7 @@
   <div class="dialog" class:wide class:xwide class:framed={!!footer} class:sheet class:fill={fill && !!footer} role="dialog" aria-modal="true" aria-labelledby={titleContent ? undefined : id} aria-label={titleContent ? title : undefined} bind:this={box} {onkeydown} tabindex="-1">
     <div class="head">
       <h2 {id} bind:this={heading}>{#if titleContent}{@render titleContent()}{:else}{title}{/if}</h2>
+      {#if headActions}<div class="head-actions">{@render headActions()}</div>{/if}
       {#if closable}
         <button type="button" class="close secondary" aria-label={t('common.close')} onclick={oncancel}>
           <span aria-hidden="true">×</span>
@@ -290,6 +294,13 @@
   h2 {
     margin: 0;
     font-size: 1.15rem;
+  }
+  .head-actions {
+    flex: none;
+    margin-inline-start: auto;
+    display: flex;
+    align-items: center;
+    min-height: 1.75rem;
   }
   .close {
     flex: none;

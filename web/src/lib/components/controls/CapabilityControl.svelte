@@ -46,7 +46,8 @@
     history = false,
     deviceName,
     siblings,
-    widgetConfig
+    widgetConfig,
+    flow: given
   }: {
     cap: Capability;
     readOnly?: boolean;
@@ -59,6 +60,8 @@
     deviceName?: string;
     siblings?: Capability[];
     widgetConfig?: Record<string, unknown>;
+    /** The command flow to use (the details dialog shares it with the controls in its header); default: its own. */
+    flow?: CommandFlow;
   } = $props();
 
   const controls: Record<string, Component<ControlProps>> = {
@@ -86,11 +89,12 @@
   const current = $derived(currentState(cap, live));
   const locked = $derived(readOnly || cap.level !== 'control');
   const unavailable = $derived(current.availability === 'unavailable');
-  const flow = new CommandFlow(
+  const own = new CommandFlow(
     () => cap,
     () => live,
     () => locked || unavailable
   );
+  const flow = $derived(given ?? own);
 
   // The flat, right-aligned layout is for the simple controls (and vacuum/alarm in the main bar); a media
   // player is a stack of blocks and keeps the dashboard's grid (except as one part's row), compact only drops its repeated state text.
