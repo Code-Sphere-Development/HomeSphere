@@ -47,9 +47,30 @@
     gripUp: (e: PointerEvent) => void;
     gripCancel: (e: PointerEvent) => void;
   } = $props();
+
+  let bar = $state<HTMLDivElement>();
+  let shift = 0;
+  // Centred on its element, the toolbar can reach past the screen's edge (a narrow chip at the
+  // side of a phone): whenever it shows (its size changes from nothing), it is pushed back in.
+  $effect(() => {
+    const el = bar;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (el.offsetWidth === 0) return;
+      const r = el.getBoundingClientRect();
+      const left = r.left - shift;
+      const right = r.right - shift;
+      const room = document.documentElement.clientWidth;
+      const margin = 8;
+      shift = left < margin ? margin - left : right > room - margin ? room - margin - right : 0;
+      el.style.setProperty('--shift', `${shift}px`);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 </script>
 
-<div class="tools" class:low class:below role="toolbar" aria-label={t('editor.tile_tools', { title })}>
+<div bind:this={bar} class="tools" class:low class:below role="toolbar" aria-label={t('editor.tile_tools', { title })}>
   <button
     type="button"
     class="tool grip"
@@ -118,7 +139,7 @@
     position: absolute;
     left: 50%;
     bottom: calc(100% + 6px);
-    transform: translateX(-50%);
+    transform: translateX(calc(-50% + var(--shift, 0px)));
     display: none;
     gap: 2px;
     padding: 3px;

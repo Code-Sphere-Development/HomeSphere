@@ -169,7 +169,8 @@
   /* Edit mode: a conditional chip is marked like a conditional tile. */
   .cond-badge {
     position: absolute;
-    bottom: calc(-1 * var(--space-1));
+    top: -0.55rem;
+    z-index: 1;
     inset-inline-start: var(--space-2);
     padding: 0 var(--space-2);
     border-radius: 999px;
