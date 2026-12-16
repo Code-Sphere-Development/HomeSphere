@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"smarthome/internal/policy"
 	"smarthome/internal/provider"
 	"smarthome/internal/provider/providertest"
+
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // pluginEnv: plugin "ts" provides the calendars c1 ("Termine") and c2
@@ -432,5 +435,34 @@ func TestConvertOccurrences(t *testing.T) {
 		if rows[i].start.Before(rows[i-1].start) {
 			t.Fatalf("not sorted: %+v", rows)
 		}
+	}
+}
+
+// A plugin that reports an expired or refused sign-in (auth_failed) gets
+// its own error class, in sync and in discovery; any other code stays
+// plugin_error.
+func TestPluginAuthFailedClass(t *testing.T) {
+	e := newPluginEnv(t)
+	src, _ := e.source()
+	for code, want := range map[string]string{
+		pluginsdk.CodeAuthFailed: ClassPluginAuth,
+		"rate_limited":           ClassPluginError,
+		"boom":                   ClassPluginError,
+	} {
+		e.fake.Do("ts", func(p *providertest.Plugin) { p.Fail["occurrences"] = code; p.Fail["calendars"] = code })
+		var re *RemoteError
+		if err := e.svc.SyncNow(e.ctx, src.ID); !errors.As(err, &re) || re.Class != want {
+			t.Errorf("sync with %q: %v, want class %s", code, err, want)
+		}
+		if got, _ := e.st.GetSource(e.ctx, src.ID); got.LastError != want {
+			t.Errorf("stored class with %q: %q, want %s", code, got.LastError, want)
+		}
+		if _, err := e.svc.DiscoverPlugin(e.ctx, "ts"); !errors.As(err, &re) || re.Class != want {
+			t.Errorf("discover with %q: %v, want class %s", code, err, want)
+		}
+	}
+	// Wrapped errors are found, too.
+	if got := pluginClass(fmt.Errorf("x: %w", &provider.Error{PluginID: "ts", Code: pluginsdk.CodeAuthFailed})); got != ClassPluginAuth {
+		t.Errorf("wrapped: %s", got)
 	}
 }

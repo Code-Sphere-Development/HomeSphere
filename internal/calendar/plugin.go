@@ -15,6 +15,8 @@ import (
 	"smarthome/internal/events"
 	"smarthome/internal/provider"
 	"smarthome/internal/store"
+
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // Calendars of plugins. A plugin that declares provides: [calendar]
@@ -33,6 +35,7 @@ import (
 const (
 	ClassPluginUnavailable = "plugin_unavailable" // not running, not reachable
 	ClassPluginError       = "plugin_error"       // the plugin failed or answered nonsense
+	ClassPluginAuth        = "plugin_auth"        // the plugin reports its sign-in at the service as expired or refused (pluginsdk.CodeAuthFailed)
 )
 
 // DefaultPluginIntervalMin is the sync interval of a new plugin source.
@@ -138,6 +141,10 @@ func (s *Service) DiscoveredPluginCalendars(ctx context.Context, pluginID string
 func pluginClass(err error) string {
 	if errors.Is(err, provider.ErrUnavailable) {
 		return ClassPluginUnavailable
+	}
+	var pe *provider.Error
+	if errors.As(err, &pe) && pe.Code == pluginsdk.CodeAuthFailed {
+		return ClassPluginAuth
 	}
 	return ClassPluginError
 }

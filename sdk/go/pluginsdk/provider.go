@@ -49,6 +49,14 @@ const (
 	CodeEventRecurring = "recurring" // a recurring event cannot be changed
 )
 
+// CodeAuthFailed is the code any provider operation (calendars,
+// occurrences, writes) answers with when the sign-in at the service behind
+// the plugin is gone, expired or refused (for example a revoked or expired
+// refresh token): the administrator has to connect the account again in the
+// plugin. The core shows the source as "sign-in expired" (error class
+// plugin_auth) instead of a generic plugin error.
+const CodeAuthFailed = "auth_failed"
+
 // TaskList is a list of a task source. HasDueDates is false for plain
 // checklists (items without due dates).
 type TaskList struct {

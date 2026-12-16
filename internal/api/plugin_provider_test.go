@@ -340,6 +340,24 @@ func TestAdminAddsPluginCalendarSource(t *testing.T) {
 	if r := admin.do("PATCH", adminCalPath+"/sources/"+srcID+"/calendars", map[string]any{"calendars": []map[string]any{{"url": "zz"}}}); r.status != 400 {
 		t.Fatalf("patch calendars: %d %s", r.status, r.raw)
 	}
+	// Name and interval are all a plugin source has to edit: no address needed.
+	if r := admin.do("PATCH", adminCalPath+"/sources/"+srcID, map[string]any{"name": "Google", "interval_min": 10}); r.status != 200 {
+		t.Fatalf("patch plugin source: %d %s", r.status, r.raw)
+	}
+	src = listOf(admin.do("GET", adminCalPath+"/sources", nil), "sources")[0]
+	if src["name"] != "Google" || src["interval_min"] != float64(10) || src["url"] != "" {
+		t.Fatalf("source after patch %v", src)
+	}
+	// A plugin that reports an expired sign-in shows as class plugin_auth.
+	e.prov.Do("tsrc", func(p *providertest.Plugin) { p.Fail["occurrences"] = "auth_failed" })
+	r = admin.do("POST", adminCalPath+"/sources/"+srcID+"/sync", nil)
+	if r.status != 502 || !strings.Contains(string(r.raw), "plugin_auth") {
+		t.Fatalf("sync with an expired sign-in: %d %s", r.status, r.raw)
+	}
+	src = listOf(admin.do("GET", adminCalPath+"/sources", nil), "sources")[0]
+	if src["last_error"] != "plugin_auth" {
+		t.Fatalf("source %v", src)
+	}
 }
 
 func TestPluginCalendarHiddenAndReadOnly(t *testing.T) {
