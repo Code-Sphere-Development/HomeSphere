@@ -476,7 +476,7 @@ test('the device type is a selection; "Lampe" is saved as category "lamp"', asyn
   render(Page);
   const edit = await openEdit();
   const sel = edit.getByLabelText(/^Gerätetyp/) as HTMLSelectElement;
-  expect(Array.from(sel.options).map((o) => o.value)).toEqual(['', 'lamp', 'outlet', 'heating', 'window', 'door', 'phone', 'watch', 'tablet']);
+  expect(Array.from(sel.options).map((o) => o.value)).toEqual(['', 'lamp', 'outlet', 'heating', 'window', 'door', 'desk', 'phone', 'watch', 'tablet']);
   expect(sel.options[0].textContent).toContain('Automatisch');
   expect(edit.getByText(/zeigt sie als Licht/)).toBeTruthy();
   await choose(sel, 'lamp');
