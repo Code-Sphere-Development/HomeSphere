@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mdiPause, mdiPlay, mdiRepeat, mdiRepeatOff, mdiRepeatOnce, mdiShuffle, mdiSkipNext, mdiSkipPrevious, mdiVolumeHigh, mdiVolumeOff } from '@mdi/js';
   import Icon from '$lib/components/Icon.svelte';
+  import { appIcons } from '$lib/icons';
   import OnOffSwitch from '$lib/components/controls/OnOffSwitch.svelte';
   import RemotePad from '$lib/components/controls/RemotePad.svelte';
   import { bool, num, str } from '$lib/devices';
@@ -114,12 +115,16 @@
     </header>
 
     <div class="now" data-testid="now-playing">
-      {#if media.image}<img class="cover" src={media.image} alt={host.t('controls.cover')} referrerpolicy="no-referrer" />{/if}
+      {#if media.image}
+        <img class="cover" src={media.image} alt={host.t('controls.cover')} referrerpolicy="no-referrer" />
+      {:else}
+        <span class="cover placeholder" aria-hidden="true"><Icon path={appIcons.music} size="2rem" /></span>
+      {/if}
       <div class="text">
         {#if media.title || media.artist || media.album}
-          {#if media.title}<strong class="title">{media.title}</strong>{/if}
-          {#if media.artist}<span class="meta">{media.artist}</span>{/if}
-          {#if media.album}<span class="meta">{media.album}</span>{/if}
+          {#if media.title}<strong class="title" title={media.title}>{media.title}</strong>{/if}
+          {#if media.artist}<span class="meta line" title={media.artist}>{media.artist}</span>{/if}
+          {#if media.album}<span class="meta line" title={media.album}>{media.album}</span>{/if}
         {:else}
           <span class="meta">{host.t('widgets.media.nothing')}</span>
         {/if}
@@ -149,11 +154,18 @@
       {/if}
     {/if}
 
+    <!-- always there, dimmed while nothing reports a position: the card keeps its height whatever the player does -->
     {#if position !== undefined && media.duration}
       <div class="progress">
         <span class="meta" data-testid="position">{clock(position)}</span>
         <progress max={media.duration} value={position} aria-label={host.t('controls.position')}></progress>
         <span class="meta">{clock(media.duration)}</span>
+      </div>
+    {:else}
+      <div class="progress idle" aria-hidden="true">
+        <span class="meta">0:00</span>
+        <progress max="1" value="0"></progress>
+        <span class="meta">0:00</span>
       </div>
     {/if}
 
@@ -270,8 +282,7 @@
   }
   .remote-block {
     display: grid;
-    gap: var(--space-2);
-    margin-top: var(--space-2);
+    gap: var(--space-1);
   }
   .label {
     text-transform: uppercase;
@@ -284,6 +295,7 @@
     gap: var(--space-3);
     align-items: center;
     min-width: 0;
+    height: 5rem; /* fixed: cover slot beside up to three text lines */
   }
   .cover {
     width: 5rem;
@@ -292,13 +304,30 @@
     object-fit: cover;
     flex: none;
   }
+  .cover.placeholder {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    color: var(--color-text-muted);
+  }
   .text {
     display: grid;
     gap: 0.15rem;
     min-width: 0;
+    flex: 1;
   }
-  .title {
-    overflow-wrap: anywhere;
+  .title,
+  .line {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .progress.idle {
+    opacity: 0.35;
   }
   .progress {
     display: grid;

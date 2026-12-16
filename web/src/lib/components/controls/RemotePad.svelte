@@ -151,7 +151,7 @@
   .remote {
     display: grid;
     justify-items: center;
-    gap: var(--space-3);
+    gap: 0.625rem;
     min-width: 0;
   }
   button {

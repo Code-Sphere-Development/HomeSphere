@@ -376,7 +376,7 @@ func TestGenerateSizesPerFormFactor(t *testing.T) {
 		{"security", "lock", map[FormFactor][2]int{FFPhone: {2, 1}, FFTablet: {2, 1}, FFDesktop: {3, 1}}},
 		{"security", "camera", map[FormFactor][2]int{FFPhone: {4, 2}, FFTablet: {4, 3}, FFDesktop: {6, 3}}},
 		{"security", "tile", map[FormFactor][2]int{FFPhone: {2, 1}, FFTablet: {2, 1}, FFDesktop: {3, 1}}},
-		{"media", "media", map[FormFactor][2]int{FFPhone: {4, 3}, FFTablet: {8, 3}, FFDesktop: {4, 3}}}, // a player without keys: now playing, transport, volume
+		{"media", "media", map[FormFactor][2]int{FFPhone: {4, 4}, FFTablet: {8, 4}, FFDesktop: {4, 4}}}, // a player without keys: now playing, transport, volume
 		{"health", "health_list", map[FormFactor][2]int{FFPhone: {4, 4}, FFTablet: {8, 4}, FFDesktop: {6, 4}}},
 		{"health", "battery_list", map[FormFactor][2]int{FFPhone: {4, 4}, FFTablet: {8, 4}, FFDesktop: {6, 4}}},
 	}

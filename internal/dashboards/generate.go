@@ -823,20 +823,17 @@ const (
 	mediaPad       = 24  // padding of the card
 	mediaGap       = 4   // least gap between two blocks; the card spreads the rest of the frame over the gaps
 	mediaHeader    = 41  // name and state (two lines)
-	mediaNowCover  = 80  // cover beside title and artist
-	mediaNowIdle   = 19  // "Nichts wird abgespielt"
-	mediaNowText   = 43  // title and artist
-	mediaNowAlbum  = 62  // title, artist and album
+	mediaNow       = 80  // fixed now-playing block: cover slot (5 rem) beside the text
 	mediaProgress  = 19  // progress bar with times
 	mediaRow       = 44  // transport row, toggles row, volume row with a mute key
 	mediaVolume    = 22  // volume slider alone
 	mediaField     = 61  // a labelled select
 	mediaLabel     = 19  // "Fernbedienung"
-	mediaDpad      = 192 // round d-pad (12 rem)
-	mediaKeyRow    = 56  // back/home/menu, extra keys
-	mediaRocker    = 110 // a rocker with both keys (two keys and the caption); with one key 66
+	mediaDpad      = 194 // round d-pad (12 rem and its border)
+	mediaKeyRow    = 52  // back/home/menu, extra keys
+	mediaRocker    = 114 // a rocker with both keys (two keys and the caption); with one key 70
 	mediaRound     = 64  // play/pause alone
-	mediaRemoteGap = 12
+	mediaRemoteGap = 10
 	mediaSlack     = 4
 	mediaCols      = 4 // the full phone, a third of a desktop
 	// A tablet column is only about 60 px wide: four columns (240 px) would wrap the
@@ -866,30 +863,14 @@ func mediaSize(c devices.CapabilityView) Size {
 		return false
 	}
 	count := func(key string) int { arr, _ := a[key].([]any); return len(arr) }
-	// What the card draws: header, now playing (a cover only when the device reports
-	// one now, text lines only for what it reports), the progress bar when
-	// position and duration are reported, the transport row, shuffle/repeat in a
-	// row of their own, the volume row (with a mute key when offered).
-	var rep map[string]any
-	if len(c.State.Reported) > 0 {
-		_ = json.Unmarshal(c.State.Reported, &rep)
-	}
-	has := func(key string) bool { v, ok := rep[key]; s, isStr := v.(string); return ok && (!isStr || s != "") }
-	now := mediaNowIdle
-	switch {
-	case has("media_image_url"):
-		now = mediaNowCover
-	case has("media_album"):
-		now = mediaNowAlbum
-	case has("media_title") || has("media_artist"):
-		now = mediaNowText
-	}
-	px, blocks := mediaPad+mediaHeader+now+mediaRow+mediaVolume, 4
+	// What the card draws, from what the device CAN do, never from what it reports
+	// now (the card must keep its height whether the device is off, on or playing):
+	// header, the fixed now-playing block (cover slot beside the text), the
+	// reserved progress row, the transport row, shuffle/repeat in a row of their own
+	// and the volume row (with a mute key when offered).
+	px, blocks := mediaPad+mediaHeader+mediaNow+mediaProgress+mediaRow+mediaVolume, 5
 	if listed("supported_commands", "mute") {
 		px += mediaRow - mediaVolume
-	}
-	if has("position") && has("duration") {
-		px, blocks = px+mediaProgress, blocks+1
 	}
 	if listed("supported_commands", "shuffle") || listed("supported_commands", "repeat") {
 		px, blocks = px+mediaRow, blocks+1
@@ -949,7 +930,7 @@ func mediaRemote(a map[string]any) int {
 	if rocker > 0 {
 		bottom = mediaRocker
 		if rocker == 1 {
-			bottom = 66
+			bottom = 70
 		}
 	}
 	px, parts := 0, 0

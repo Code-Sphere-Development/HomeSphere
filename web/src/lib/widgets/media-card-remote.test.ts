@@ -97,3 +97,21 @@ test('saved media_remote widgets keep working: same keys through the shared pad'
   await fireEvent.click(container.querySelector('[data-key="home"]')!);
   expect(run.mock.calls[0].slice(0, 3)).toEqual(['c-player', 'send_key', { key: 'home' }]);
 });
+
+test('now-playing block has a fixed form: cover slot, reserved progress row, one-line title with title attribute', () => {
+  // off / idle: placeholder cover, text, dimmed progress row
+  const idle = render(Media, setup(player({}, { on: false, playing: false, media_title: undefined })).props);
+  expect(idle.container.querySelector('.cover.placeholder')).not.toBeNull();
+  expect(screen.getByText('Keine Wiedergabe')).toBeTruthy();
+  expect(idle.container.querySelector('.progress.idle')).not.toBeNull();
+  idle.unmount();
+  // playing with cover, long title and position
+  const long = 'Ein sehr langer Titel '.repeat(8).trim();
+  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+  const on = render(Media, setup(player({}, { media_title: long, media_artist: 'Band', media_image_url: PNG, position: 5, duration: 100 })).props);
+  expect(on.container.querySelector('.cover.placeholder')).toBeNull();
+  expect(on.container.querySelector('img.cover')).not.toBeNull();
+  expect(on.container.querySelector('.title')!.getAttribute('title')).toBe(long);
+  expect(on.container.querySelector('.progress.idle')).toBeNull();
+  expect(screen.getByTestId('position').textContent).toBe('0:05');
+});

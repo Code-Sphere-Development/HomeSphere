@@ -24,15 +24,15 @@ func TestMediaSizeFollowsTheDevice(t *testing.T) {
 		attrs string
 		wantH int
 	}{
-		{"basic player: now playing, transport, volume", ``, 3},
-		{"shuffle and repeat get a row of their own", `{"supported_commands":["shuffle","repeat"]}`, 3},
-		{"with source and app pickers", `{"supported_commands":["select_source","play_media"],"source_list":["TV"],"media_list":[{"id":"a","name":"A"}]}`, 4},
-		{"pickers without entries add nothing", `{"supported_commands":["select_source","play_media"]}`, 3},
-		{"remote with all common keys", `{"supported_commands":["send_key"]}`, 8},
-		{"Apple TV: apps, d-pad, back/home/menu, volume/play", `{"supported_commands":["play_media","send_key"],"media_list":[{"id":"a"}],"keys":["up","down","left","right","select","back","home","menu","play_pause","volume_up","volume_down"]}`, 9},
-		{"only a d-pad", `{"supported_commands":["send_key"],"keys":["up","down","select"]}`, 5},
-		{"further keys wrap in rows of four", `{"supported_commands":["send_key"],"keys":["up","netflix","red","green","blue","yellow"]}`, 7},
-		{"keys declared but send_key not offered: no remote", `{"keys":["up","down"]}`, 3},
+		{"basic player: now playing, transport, volume", ``, 4},
+		{"shuffle and repeat get a row of their own", `{"supported_commands":["shuffle","repeat"]}`, 4},
+		{"with source and app pickers", `{"supported_commands":["select_source","play_media"],"source_list":["TV"],"media_list":[{"id":"a","name":"A"}]}`, 5},
+		{"pickers without entries add nothing", `{"supported_commands":["select_source","play_media"]}`, 4},
+		{"remote with all common keys", `{"supported_commands":["send_key"]}`, 9},
+		{"Apple TV: apps, d-pad, back/home/menu, volume/play", `{"supported_commands":["play_media","send_key"],"media_list":[{"id":"a"}],"keys":["up","down","left","right","select","back","home","menu","play_pause","volume_up","volume_down"]}`, 10},
+		{"only a d-pad", `{"supported_commands":["send_key"],"keys":["up","down","select"]}`, 6},
+		{"further keys wrap in rows of four", `{"supported_commands":["send_key"],"keys":["up","netflix","red","green","blue","yellow"]}`, 8},
+		{"keys declared but send_key not offered: no remote", `{"keys":["up","down"]}`, 4},
 	}
 	for _, c := range cases {
 		for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
@@ -62,22 +62,19 @@ func TestMediaSizeIsCapped(t *testing.T) {
 	}
 }
 
-// The card is as high as what it draws now: a cover, the progress bar and the
-// toggles row need rows an idle card does not.
-func TestMediaSizeFollowsTheReportedState(t *testing.T) {
-	size := func(attrs, reported string) int {
-		c := mediaCap(attrs)
-		c.State.Reported = json.RawMessage(reported)
-		return mediaSize(c).H
-	}
-	if got := size(``, ``); got != 3 {
-		t.Errorf("idle: %d", got)
-	}
-	if got := size(`{"supported_commands":["shuffle"]}`, `{"media_title":"T","media_image_url":"https://x/y.jpg"}`); got != 4 {
-		t.Errorf("with cover: %d", got)
-	}
-	if got := size(`{"supported_commands":["shuffle","mute"]}`, `{"media_image_url":"https://x/y.jpg","position":1,"duration":9}`); got != 5 {
-		t.Errorf("cover, progress, toggles, mute: %d", got)
+// The height comes from what the device can do, never from what it reports now:
+// off, on and playing (cover, title, position) give the same card.
+func TestMediaSizeIgnoresTheReportedState(t *testing.T) {
+	for _, attrs := range []string{``, `{"supported_commands":["shuffle","mute","send_key"]}`} {
+		want := mediaSize(mediaCap(attrs))
+		for _, reported := range []string{``, `{"on":false}`, `{"on":true}`,
+			`{"on":true,"playing":true,"media_title":"T","media_artist":"A","media_album":"L","media_image_url":"https://x/y.jpg","position":1,"duration":9}`} {
+			c := mediaCap(attrs)
+			c.State.Reported = json.RawMessage(reported)
+			if got := mediaSize(c); got != want {
+				t.Errorf("%s with state %s: %v, want %v", attrs, reported, got, want)
+			}
+		}
 	}
 }
 
