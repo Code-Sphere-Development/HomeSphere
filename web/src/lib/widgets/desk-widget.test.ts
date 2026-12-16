@@ -241,7 +241,7 @@ test('Tisch ohne jeden Wertebefehl: der Balken ist nur Anzeige', () => {
 // ---------------------------------------------------------------- small
 
 test('klein: Name, "72 cm · Sitzen" und ein Knopf zur anderen Position', async () => {
-  const { command, caps } = mount(userDesk(), { size: { w: 2, h: 1 } });
+  const { command, caps } = mount(userDesk(), { size: { w: 3, h: 1 } });
   expect(norm(screen.getByTestId('tile-state'))).toBe('72 cm · Sitzen');
   expect(screen.queryByRole('slider')).toBeNull();
   await fireEvent.click(screen.getByRole('button', { name: 'Zu „Stehen“ fahren' }));
@@ -251,7 +251,7 @@ test('klein: Name, "72 cm · Sitzen" und ein Knopf zur anderen Position', async 
 test('klein: auf der oberen Position führt der Knopf nach unten; Tipp auf die Kachel öffnet die Details', async () => {
   const caps = userDesk();
   caps[1].state.reported = { value: 121.5 };
-  const { command, host } = mount(caps, { size: { w: 2, h: 1 } });
+  const { command, host } = mount(caps, { size: { w: 3, h: 1 } });
   expect(norm(screen.getByTestId('tile-state'))).toBe('121,5 cm · Stehen');
   await fireEvent.click(screen.getByRole('button', { name: 'Zu „Sitzen“ fahren' }));
   expect(command).toHaveBeenCalledWith(byKey(caps, 'tisch_zielposition').id, 'set_value', { value: 72 });
@@ -259,16 +259,24 @@ test('klein: auf der oberen Position führt der Knopf nach unten; Tipp auf die K
   expect(host.openDetails).toHaveBeenCalledWith(caps[0].id);
 });
 
+test('klein, zwei Zellen breit: Name oben, "72 cm · Sitzen" und der Knopf in einer Zeile darunter', async () => {
+  const { command, caps } = mount(userDesk(), { size: { w: 2, h: 1 } });
+  expect(screen.queryByTestId('tile-state')).toBeNull();
+  expect(norm(document.querySelector('.readout') as HTMLElement)).toBe('72 cm · Sitzen');
+  await fireEvent.click(screen.getByRole('button', { name: 'Zu „Stehen“ fahren' }));
+  expect(command).toHaveBeenCalledWith(byKey(caps, 'tisch_zielposition').id, 'set_value', { value: 121.5 });
+});
+
 test('klein: ohne zwei Positionen kein Knopf, nur lesen ebenfalls nicht', () => {
   const caps = userDesk().filter((c) => c.key !== 'preset_2_position');
-  mount(caps, { size: { w: 2, h: 1 } });
+  mount(caps, { size: { w: 3, h: 1 } });
   expect(screen.queryByRole('button', { name: /fahren/ })).toBeNull();
   cleanup();
-  mount(userDesk(), { size: { w: 2, h: 1 }, readOnly: true });
+  mount(userDesk(), { size: { w: 3, h: 1 }, readOnly: true });
   expect(screen.queryByRole('button', { name: /fahren/ })).toBeNull();
 });
 
 test('klein im Pill-Stil bleibt eine Kachel mit Knopf', () => {
-  mount(userDesk(), { size: { w: 2, h: 1 } }, { style: 'pill' });
+  mount(userDesk(), { size: { w: 3, h: 1 } }, { style: 'pill' });
   expect(screen.getByRole('button', { name: 'Zu „Stehen“ fahren' })).toBeTruthy();
 });

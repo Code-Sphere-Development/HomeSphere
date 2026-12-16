@@ -92,22 +92,24 @@
       oncommit={operable ? commit : undefined}
     />
   </div>
-  <div class="main">
+  <div class="head">
     {@render head?.()}
-    <div class="height" data-testid="desk-height">
-      {#if split}{split[1]}<span class="unit">{split[2]}</span>{:else}{view.heightText}{/if}
-    </div>
-    {#if sub}<div class="sub" data-testid="desk-sub">{sub}</div>{/if}
-    {#if buttons.length > 0}
-      <div class="moves">
-        {#each buttons as c (c.name)}
-          <button type="button" class="secondary round" disabled={unavailable} onclick={() => void send(cover.id, c.name)}>
-            <Icon path={c.icon} size="1.25rem" label={coverCommandLabel(t, cover.display_type, c.name)} />
-          </button>
-        {/each}
+    <div class="readout">
+      <div class="height" data-testid="desk-height">
+        {#if split}{split[1]}<span class="unit">{split[2]}</span>{:else}{view.heightText}{/if}
       </div>
-    {/if}
+      {#if sub}<div class="sub" data-testid="desk-sub">{sub}</div>{/if}
+    </div>
   </div>
+  {#if buttons.length > 0}
+    <div class="moves">
+      {#each buttons as c (c.name)}
+        <button type="button" class="secondary round" disabled={unavailable} onclick={() => void send(cover.id, c.name)}>
+          <Icon path={c.icon} size="1.25rem" label={coverCommandLabel(t, cover.display_type, c.name)} />
+        </button>
+      {/each}
+    </div>
+  {/if}
   {#if showPositions}
     <div class="positions">
       {#each view.positions as p (p.cap.id)}
@@ -116,8 +118,11 @@
           class="pos"
           class:reached={p.reached}
           aria-pressed={p.reached}
+          title={p.text}
+          aria-label={p.text}
           disabled={unavailable || p.value === undefined}
-          onclick={() => goTo(p.value)}>{p.text}</button
+          onclick={() => goTo(p.value)}
+          ><span class="n">{p.name}</span>{#if p.value !== undefined}<span class="v">{` · ${formatLength(p.value)}`}</span>{/if}</button
         >
       {/each}
     </div>
@@ -125,24 +130,33 @@
 </div>
 
 <style>
+  /* Three rows: the head with the bar beside it, the movement keys, the positions across. */
   .desk {
     height: 100%;
     min-height: 0;
+    container-type: inline-size;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-rows: minmax(min-content, 1fr) auto auto;
     gap: var(--space-3) var(--space-4);
   }
   .bar {
-    grid-row: 1;
-    min-height: 4.5rem;
+    grid-column: 1;
+    grid-row: 1 / 3;
+    min-height: 8rem;
   }
-  .main {
+  .head {
+    grid-column: 2 / 4;
     grid-row: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
     justify-content: center;
+    gap: var(--space-1);
+  }
+  .readout {
+    display: flex;
+    flex-direction: column;
     gap: var(--space-1);
   }
   .height {
@@ -165,9 +179,10 @@
     color: var(--color-text-muted);
   }
   .moves {
+    grid-column: 2 / 4;
+    grid-row: 2;
     display: flex;
     gap: var(--space-2);
-    margin-top: var(--space-2);
   }
   .round {
     flex: 0 1 3.5rem;
@@ -180,6 +195,7 @@
   }
   .positions {
     grid-column: 1 / -1;
+    grid-row: 3;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
     gap: var(--space-2);
@@ -213,14 +229,57 @@
   .roomy .height {
     font-size: 3.25rem;
   }
-  /* Two rows high: a smaller head and the keys tight under it. */
+
+  /* Two rows high: name, then the height with its state beside it, then the movement keys and the positions in one line. */
+  .dense {
+    gap: var(--space-2) var(--space-3);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .dense .bar {
+    grid-row: 1 / 3;
+    min-height: 0;
+  }
+  .dense .head {
+    justify-content: flex-start;
+  }
+  .dense .readout {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-3);
+  }
   .dense .height {
     font-size: 1.75rem;
   }
   .dense .moves {
-    margin-top: 0;
+    grid-column: 2;
+    grid-row: 2;
   }
-  .dense {
-    gap: var(--space-2) var(--space-3);
+  .dense .round {
+    flex: 0 0 2.75rem;
+  }
+  .dense .positions {
+    grid-column: 3;
+    grid-row: 2;
+    grid-template-columns: repeat(auto-fit, minmax(3.5rem, 1fr));
+  }
+  .dense .pos {
+    padding: 0 var(--space-1);
+    font-size: var(--font-size-m);
+    white-space: nowrap;
+  }
+  /* No room for the heights beside the names: they stay in the title and the accessible name. */
+  @container (max-width: 24rem) {
+    .dense .pos .v {
+      display: none;
+    }
+  }
+  @container (max-width: 17rem) {
+    .pos .v {
+      display: none;
+    }
+    .positions {
+      grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr));
+    }
   }
 </style>
