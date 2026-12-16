@@ -484,7 +484,7 @@
       </Field>
     </div>
     {#if str(node, 'action') === 'start'}
-      <DurationInput bind:seconds={() => num(node, 'seconds'), (v) => (v > 0 ? (node.seconds = v) : delete node.seconds)} label={t('automations.fields.timer_duration')} hint={t('automations.timer_duration_hint')} issues={at('seconds')} />
+      <DurationInput bind:seconds={() => num(node, 'seconds'), (v) => (v > 0 ? (node.seconds = v) : delete node.seconds)} label={t('automations.fields.timer_duration')} parts hint={t('automations.timer_duration_hint')} issues={at('seconds')} />
     {/if}
     <label class="field inline"><input type="checkbox" checked={node.continue_on_error === true} onchange={(e) => flag('continue_on_error', e.currentTarget.checked)} /> {t('automations.continue_on_error')}</label>
     <p class="meta">{t('automations.timer_action_hint')}</p>

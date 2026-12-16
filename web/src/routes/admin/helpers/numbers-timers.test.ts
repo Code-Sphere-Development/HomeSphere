@@ -108,17 +108,33 @@ test('timers are listed sorted by name with duration and state; control buttons 
   await waitFor(() => expect(calls.some((c) => c.url === '/api/v1/admin/timers/t1/pause')).toBe(true));
 });
 
-test('a timer is created with a duration', async () => {
+test('a timer is created with hours, minutes and seconds at once', async () => {
   render(Page);
   await screen.findByText('Waschmaschine');
   await fireEvent.click(screen.getByRole('button', { name: 'Timer anlegen' }));
   const dialog = await screen.findByRole('dialog');
   await fireEvent.input(within(dialog).getByLabelText('Name'), { target: { value: 'Tee' } });
-  await fireEvent.input(within(dialog).getByLabelText('Dauer'), { target: { value: '3' } });
+  // the form starts with the default of 5 minutes
+  expect((within(dialog).getByLabelText('Dauer: Minuten') as HTMLInputElement).value).toBe('5');
+  await fireEvent.input(within(dialog).getByLabelText('Dauer: Stunden'), { target: { value: '1' } });
+  await fireEvent.input(within(dialog).getByLabelText('Dauer: Minuten'), { target: { value: '30' } });
+  await fireEvent.input(within(dialog).getByLabelText('Dauer: Sekunden'), { target: { value: '15' } });
   await fireEvent.submit(dialog.querySelector('form')!);
   await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
-  // The default unit is the largest that divides 300 s: 5 minutes, so 3 minutes are 180 s.
-  expect(calls.find((c) => c.method === 'POST')).toEqual({ method: 'POST', url: '/api/v1/admin/timers', body: { name: 'Tee', duration_seconds: 180 } });
+  expect(calls.find((c) => c.method === 'POST')).toEqual({ method: 'POST', url: '/api/v1/admin/timers', body: { name: 'Tee', duration_seconds: 5415 } });
+});
+
+test('90 minutes stay while typing and carry over to 1 h 30 min when the field is left', async () => {
+  render(Page);
+  await screen.findByText('Waschmaschine');
+  await fireEvent.click(screen.getByRole('button', { name: 'Timer anlegen' }));
+  const dialog = await screen.findByRole('dialog');
+  const minutes = within(dialog).getByLabelText('Dauer: Minuten') as HTMLInputElement;
+  await fireEvent.input(minutes, { target: { value: '90' } });
+  expect(minutes.value).toBe('90');
+  await fireEvent.blur(minutes);
+  await waitFor(() => expect(minutes.value).toBe('30'));
+  expect((within(dialog).getByLabelText('Dauer: Stunden') as HTMLInputElement).value).toBe('1');
 });
 
 test('deleting a timer asks first', async () => {

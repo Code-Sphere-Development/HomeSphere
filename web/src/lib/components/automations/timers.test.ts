@@ -30,12 +30,13 @@ describe('timer editors', () => {
 
   test('the action starts with an optional duration; only start takes one', async () => {
     render(Harness, { kind: 'action', initial: { type: 'timer', timer_id: 't1', action: 'start' }, timers: TIMERS });
-    await fireEvent.input(screen.getByLabelText('Dauer'), { target: { value: '90' } });
-    await fireEvent.change(screen.getByLabelText('Dauer: Einheit'), { target: { value: 'minutes' } });
+    // hours, minutes and seconds at once
+    await fireEvent.input(screen.getByLabelText('Dauer: Stunden'), { target: { value: '1' } });
+    await fireEvent.input(screen.getByLabelText('Dauer: Minuten'), { target: { value: '30' } });
     expect(json()).toEqual({ type: 'timer', timer_id: 't1', action: 'start', seconds: 5400 });
     await fireEvent.change(screen.getByLabelText('Aktion'), { target: { value: 'pause' } });
     expect(json()).toEqual({ type: 'timer', timer_id: 't1', action: 'pause' }); // the duration is dropped
-    expect(screen.queryByLabelText('Dauer')).toBeNull();
+    expect(screen.queryByLabelText('Dauer: Minuten')).toBeNull();
     await fireEvent.change(screen.getByLabelText('Aktion'), { target: { value: 'finish' } });
     expect(json().action).toBe('finish');
   });

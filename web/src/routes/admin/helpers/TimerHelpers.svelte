@@ -124,7 +124,7 @@
   <Dialog title={form.id ? t('admin.helpers.timer_edit') : t('admin.helpers.timer_create')} oncancel={() => (form = null)}>
     <form onsubmit={save}>
       <label class="field"><span>{t('admin.helpers.name')}</span><input bind:value={form.name} required maxlength="80" autocomplete="off" /></label>
-      <DurationInput bind:seconds={form.duration} label={t('admin.helpers.duration')} units={['seconds', 'minutes', 'hours', 'days']} />
+      <DurationInput bind:seconds={form.duration} label={t('admin.helpers.duration')} parts />
       <p class="meta">{t('admin.helpers.timer_hint')}</p>
       {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
       <div class="actions">

@@ -3443,7 +3443,10 @@
       "unit_seconds": "seconds",
       "unit_minutes": "minutes",
       "unit_hours": "hours",
-      "unit_days": "days"
+      "unit_days": "days",
+      "part_hours": "h",
+      "part_minutes": "min",
+      "part_seconds": "s"
     },
     "sum": {
       "unknown_cap": "(unknown device)",
