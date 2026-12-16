@@ -105,7 +105,7 @@
               aria-label={`${t('controls.target_label')} ${fmtTarget(v)} °C`}
               aria-pressed={target === v}
               disabled={disabled || target === undefined}
-              onclick={() => dial?.set(v)}>{fmtTarget(v)}°</button
+              onclick={() => dial?.set(v)}>{v}°</button
             >
           {/each}
         </div>
