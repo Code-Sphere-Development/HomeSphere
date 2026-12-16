@@ -166,7 +166,7 @@ const BAR = 12;
 const GAP_ITEM = 4;
 const GAP_ROOM = 24;
 const PAD_Y = 6;
-const TOP = 6;
+const TOP = 20;
 
 const f = (n: number) => Math.round(n * 100) / 100;
 

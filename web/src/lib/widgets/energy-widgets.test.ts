@@ -109,26 +109,49 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-test('the per-device table lists devices highest first, the top ones and the rest as Sonstige, with shares', async () => {
-  // TOP is 8: eight devices plus two more fold into one row.
+test('the ranking lists devices highest first, four in view, the rest folds into "n weitere" that opens it', async () => {
   const many = Array.from({ length: 10 }, (_, i) => ({ device_id: `x${i}`, name: `Gerät ${i}`, kwh: 10 - i }));
   energyAnswer = () => data({ devices: many, kwh: 55 });
   render(EnergyByDevice, { props: props() });
   const table = await screen.findByRole('table');
-  const rows = within(table).getAllByRole('row').slice(1);
-  expect(rows).toHaveLength(9);
-  expect(within(rows[0]).getByRole('rowheader').textContent).toBe('Gerät 0');
-  expect(rows[0].textContent).toContain('10 kWh');
-  expect(rows[0].textContent).toContain('18 %'); // 10 of 55
-  const last = rows[8];
-  expect(within(last).getByRole('rowheader').textContent).toBe('Sonstige');
-  expect(last.textContent).toContain('3 kWh'); // 2 + 1
+  const rows = () => within(table).getAllByRole('row').slice(1);
+  expect(rows()).toHaveLength(5); // four devices and the fold row
+  expect(within(rows()[0]).getByRole('rowheader').textContent).toContain('Gerät 0');
+  expect(rows()[0].textContent).toContain('10 kWh');
+  expect(rows()[0].textContent).toContain('18 %'); // 10 of 55
+  expect(rows()[4].textContent).toContain('6 weitere');
+  expect(rows()[4].textContent).toContain('21 kWh'); // 6 + 5 + 4 + 3 + 2 + 1
+  await fireEvent.click(screen.getByRole('button', { name: /6 weitere/ }));
+  expect(rows()).toHaveLength(10);
+  await fireEvent.click(screen.getByRole('button', { name: 'Weniger anzeigen' }));
+  expect(rows()).toHaveLength(5);
+});
+
+test('the ranking: one device beyond the limit is shown itself; the bar names every device; no price, no cost column', async () => {
+  const five = Array.from({ length: 5 }, (_, i) => ({ device_id: `x${i}`, name: `Gerät ${i}`, kwh: 5 - i }));
+  energyAnswer = () => data({ devices: five, kwh: 15 });
+  render(EnergyByDevice, { props: props() });
+  const table = await screen.findByRole('table');
+  expect(within(table).getAllByRole('row').slice(1)).toHaveLength(5);
+  expect(screen.queryByText(/weitere/)).toBeNull();
+  expect(screen.getByRole('img', { name: /Gerät 0 33 %/ })).toBeTruthy();
+  expect(table.textContent).not.toContain('€');
+});
+
+test('the ranking shows the cost per device when a price is set', async () => {
+  energyAnswer = () => data({ price_ct_per_kwh: 30 });
+  render(EnergyByDevice, { props: props() });
+  const table = await screen.findByRole('table');
+  const first = within(table).getAllByRole('row')[1];
+  expect(first.textContent).toContain('Trockner');
+  expect(first.textContent).toContain('1,80'); // 6 kWh at 30 ct
+  expect(screen.getAllByText(/bei 30 ct\/kWh/).length).toBeGreaterThan(0);
 });
 
 test('the range switch is shared: choosing a period reloads both consumption widgets', async () => {
   render(EnergyByDevice, { props: props() });
   render(EnergyUsage, { props: props() });
-  await screen.findByRole('table');
+  await screen.findAllByRole('table');
   expect(api.request).toHaveBeenCalledTimes(1); // one request for both
   const today = screen.getAllByRole('button', { name: 'Heute' });
   expect(today).toHaveLength(2);
@@ -168,7 +191,7 @@ test('the power list sorts highest first with units W/kW and subscribes exactly 
   expect(items.map((li) => li.querySelector('.name')?.textContent)).toEqual(['Herd', 'Lampe', 'Router']);
   expect(items[0].textContent).toContain('1,5 kW');
   expect(items[1].textContent).toContain('40 W');
-  expect(screen.getByRole('group', { name: 'Aktuelle Leistung' }).textContent).toContain('1,55 kW'); // total
+  expect(screen.getByRole('group', { name: 'Gerade an' }).textContent).toContain('3 Geräte · 1,55 kW'); // count and total
   await waitFor(() => expect(ws.subscribe).toHaveBeenCalledWith(expect.arrayContaining(['p1', 'p2', 'p3'])));
   expect(ws.subscribe.mock.calls.flat(2)).not.toContain('e1');
 });

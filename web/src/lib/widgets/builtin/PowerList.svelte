@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { formatPower, powerCapabilities, powerRows, totalWatts } from '$lib/energy';
+  import { nowRows } from '$lib/energy-model';
   import { createCapabilityWatcher } from '$lib/live';
   import { states } from '$lib/ws';
   import type { WidgetProps } from '../contract';
@@ -9,8 +10,9 @@
   import { fitRows } from '../fit-rows';
 
   /**
-   * `power_list`: the devices with their current power, highest first, each
-   * with its share of the total as a bar. Data: the viewer's own device list
+   * `power_list` ("Gerade an"): the devices with their current power,
+   * highest first, each with a bar relative to the biggest; below 5 W a
+   * device only idles ("Standby"); devices without a value are left out. Data: the viewer's own device list
    * (no capability is bound to the widget), live states subscribed for
    * exactly the power sensors listed here. Display: `show_bar`, `labels` per
    * device (see ../display).
@@ -24,36 +26,36 @@
 
   const rows = $derived(powerRows($energySource.devices, (id) => $states.get(id)));
   const total = $derived(totalWatts(rows));
+  const list = $derived(nowRows(rows));
   const showBar = $derived(shows(config, 'show_bar'));
 </script>
 
-<div class="power" use:fitRows={(n) => host.t('widgets.more_rows', { n })} role="group" aria-label={host.t('widgets.energy.power_title')}>
+<div class="power" use:fitRows={(n) => host.t('widgets.more_rows', { n })} role="group" aria-label={host.t('widgets.energy.now_title')}>
   <div class="summary">
     {#if total !== null}
       <strong class="big">{formatPower(total)}</strong>
-      <span class="meta">{host.t('widgets.energy.power_title')}</span>
+      <span class="meta">{host.t('widgets.energy.now_title')}</span>
     {:else}
       <span class="meta">{$energySource.loaded ? host.t('widgets.energy.power_empty') : host.t('widgets.graph.loading')}</span>
     {/if}
   </div>
   <div class="full">
   <p class="head">
-    <strong>{host.t('widgets.energy.power_title')}</strong>
-    {#if total !== null}<span class="total">{formatPower(total)}</span>{/if}
+    <strong>{host.t('widgets.energy.now_title')}</strong>
+    {#if total !== null}<span class="total">{rows.length === 1 ? host.t('widgets.energy.now_count_one', { total: formatPower(total) }) : host.t('widgets.energy.now_count', { count: rows.length, total: formatPower(total) })}</span>{/if}
   </p>
   {#if rows.length === 0}
     <p class="meta" role="status">{$energySource.loaded ? host.t('widgets.energy.power_empty') : host.t('widgets.graph.loading')}</p>
   {:else}
     <ul>
-      {#each rows as r (r.deviceId)}
-        <li class:no-bar={!showBar}>
-          <span class="name">{entryName(config, r.deviceId, r.name)}</span>
-          {#if showBar}<span class="bar" aria-hidden="true"><span style:width="{Math.round(r.share * 100)}%"></span></span>{/if}
+      {#each list as r (r.deviceId)}
+        <li class:no-bar={!showBar} class:standby={r.standby}>
+          <span class="name">{entryName(config, r.deviceId, r.name)}{#if r.standby}<span class="tag">{' · '}{host.t('widgets.energy.standby')}</span>{/if}</span>
+          {#if showBar}<span class="bar" aria-hidden="true"><span style:width="{Math.max(r.watts > 0 ? 2 : 0, Math.round(r.rel * 100))}%"></span></span>{/if}
           <span class="value">{formatPower(r.watts)}</span>
         </li>
       {/each}
     </ul>
-    <p class="meta note">{host.t('widgets.energy.power_note')}</p>
   {/if}
   </div>
 </div>
@@ -113,13 +115,17 @@
     height: 100%;
     background: var(--color-accent);
   }
+  .tag {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-s);
+  }
+  li.standby .bar span {
+    background: var(--color-text-muted);
+  }
   .value {
     text-align: right;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-  }
-  .note {
-    margin: var(--space-2) 0 0;
   }
   .head strong {
     min-width: 0;
@@ -139,9 +145,6 @@
     }
     ul {
       gap: var(--space-2);
-    }
-    .note {
-      display: none;
     }
   }
   /* One column: value over name over bar. */

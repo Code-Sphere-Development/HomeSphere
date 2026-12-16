@@ -13,6 +13,8 @@ import Cover from './Cover.svelte';
 import DeviceValues from './DeviceValues.svelte';
 import Desk from './Desk.svelte';
 import EnergyByDevice from './EnergyByDevice.svelte';
+import EnergyFlow from './EnergyFlow.svelte';
+import EnergyStats from './EnergyStats.svelte';
 import EnergyUsage from './EnergyUsage.svelte';
 import Graph from './Graph.svelte';
 import Group from './Group.svelte';
@@ -96,8 +98,10 @@ const builtins: Record<string, Meta> = {
   calendar_agenda: { title: { de: 'Termine', en: 'Agenda' }, icon: 'mdi:calendar-text', component: CalendarAgenda },
   calendar_month: { title: { de: 'Monat', en: 'Month' }, icon: 'mdi:calendar-month', component: CalendarMonth },
   energy_usage: { title: { de: 'Verbrauch', en: 'Consumption' }, icon: 'mdi:chart-bar', component: EnergyUsage },
-  power_list: { title: { de: 'Aktuelle Leistung', en: 'Current power' }, icon: 'mdi:flash', component: PowerList },
-  energy_by_device: { title: { de: 'Verbrauch nach Gerät', en: 'Consumption by device' }, icon: 'mdi:lightning-bolt', component: EnergyByDevice },
+  power_list: { title: { de: 'Gerade an', en: 'On right now' }, icon: 'mdi:flash', component: PowerList },
+  energy_by_device: { title: { de: 'Wer verbraucht am meisten?', en: 'Who uses the most?' }, icon: 'mdi:lightning-bolt', component: EnergyByDevice },
+  energy_stats: { title: { de: 'Energie-Kennzahlen', en: 'Energy figures' }, icon: 'mdi:gauge', component: EnergyStats },
+  energy_flow: { title: { de: 'Energieverteilung', en: 'Energy distribution' }, icon: 'mdi:lightning-bolt', component: EnergyFlow },
   clock: { title: { de: 'Uhr', en: 'Clock' }, icon: 'mdi:clock-outline', component: Clock },
   text: { title: { de: 'Text', en: 'Text' }, icon: 'mdi:format-text', component: Text },
   spacer: { title: { de: 'Abstand', en: 'Spacer' }, icon: 'mdi:arrow-expand-horizontal', component: Spacer },

@@ -1,15 +1,17 @@
 <script lang="ts">
-  import StatChart from '$lib/components/StatChart.svelte';
-  import { chartRows, energyRange, formatEnergy, periodLabel } from '$lib/energy';
+  import EnergyBars from '$lib/components/EnergyBars.svelte';
+  import { energyRange, formatEnergy } from '$lib/energy';
+  import { priceOf } from '$lib/energy-model';
   import type { WidgetProps } from '../contract';
   import { energyData } from '../energy-source';
   import EnergyRanges from './EnergyRanges.svelte';
 
   /**
    * `energy_usage` ("Verbrauch"): the consumption per hour, day or month as
-   * bars, from the long-term statistics of the viewer's energy counters, with
-   * the switch for the period (shared with the per-device table). The values
-   * in words are the accessible name.
+   * bars (EnergyBars: with the comparison period beside them, the mean and
+   * the running period highlighted), from the long-term statistics of the
+   * viewer's energy counters, with the switch for the period (shared with the
+   * ranking). The values in words are the accessible name.
    */
   let { host }: WidgetProps = $props();
 
@@ -33,9 +35,9 @@
     {#if data.meters === 0 || data.total.every((p) => p.kwh === 0)}
       <p class="meta" role="status">{host.t('widgets.energy.usage_empty')}</p>
     {:else}
-      <StatChart fill rows={chartRows(data)} kind="meter" label={(r) => periodLabel(data.period, r.start)} value={formatEnergy} axis={formatEnergy} />
+      <EnergyBars {data} price={priceOf(data)} t={(k, p) => host.t(k, p)} />
     {/if}
-    {#if data.meters > 1}<p class="meta">{host.t('widgets.energy.meters_note', { count: data.meters })}</p>{/if}
+    {#if data.meters > 1}<p class="meta note">{host.t('widgets.energy.meters_note', { count: data.meters })}</p>{/if}
   {:else if state.status === 'failed'}
     <p class="meta" role="status">{host.t('widgets.energy.failed')}</p>
   {:else}

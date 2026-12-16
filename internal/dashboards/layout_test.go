@@ -279,7 +279,7 @@ func TestBuiltinSpecsMatchWebCopy(t *testing.T) {
 	}
 	want := []string{"tile", "light", "climate", "cover", "desk", "lock", "media", "media_remote", "printer", "value", "device_values", "graph", "statistics", "group", "area",
 		"health_summary", "health_list", "battery_list", "task_list", "chore_week", "calendar_agenda", "calendar_month", "weather", "presence", "temperature_list", "opening_list", "energy_usage", "power_list", "energy_by_device", "camera", "clock", "text", "spacer",
-		"info_value", "info_count", "info_average", "info_tasks", "info_health", "lights_off", "info_calendar", "info_calendar_select", "info_power", "info_energy", "info_weather", "room", "number", "timer", "info_timer", "news_list"}
+		"info_value", "info_count", "info_average", "info_tasks", "info_health", "lights_off", "info_calendar", "info_calendar_select", "info_power", "info_energy", "info_weather", "room", "number", "timer", "info_timer", "news_list", "energy_stats", "energy_flow"}
 	// Configs for types whose schema requires a field.
 	configs := map[string]json.RawMessage{"task_list": json.RawMessage(`{"list_id":"l1"}`),
 		"info_count": json.RawMessage(`{"display_type":"window"}`), "info_average": json.RawMessage(`{"display_type":"temperature"}`)}

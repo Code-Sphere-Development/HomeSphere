@@ -275,7 +275,7 @@ test('gallery: with no match the list says so; the category falls back to all', 
   const onadd = vi.fn();
   render(ChipPalette, { entries: paletteEntries([], []), sections: [{ id: 's1', title: 'A' }], onadd, oncancel: vi.fn() });
   const dialog = screen.getByRole('dialog');
-  await fireEvent.click(within(dialog).getByRole('button', { name: /^Energie/ }));
+  await fireEvent.click(within(within(dialog).getByRole('group', { name: 'Kategorien' })).getByRole('button', { name: /^Energie/ }));
   await fireEvent.input(within(dialog).getByRole('searchbox'), { target: { value: 'uhr' } });
   expect(within(dialog).getByText('Uhr')).toBeTruthy(); // the energy filter no longer applies
   await fireEvent.input(within(dialog).getByRole('searchbox'), { target: { value: 'gibt-es-nicht' } });
