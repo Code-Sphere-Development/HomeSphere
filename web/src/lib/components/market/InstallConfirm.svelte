@@ -102,6 +102,6 @@
     margin: 0 0 var(--space-1);
     padding: var(--space-2) var(--space-3);
     border-radius: var(--radius-m);
-    background: var(--color-on-soft);
+    background: color-mix(in srgb, var(--color-warn) 12%, transparent);
   }
 </style>

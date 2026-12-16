@@ -193,8 +193,8 @@
     height: 1.25rem;
     margin-left: var(--space-1);
     border-radius: var(--radius-s);
-    /* the accent square with a lit ("on") corner */
-    background: linear-gradient(135deg, var(--color-accent) 0 62%, var(--color-on) 62% 100%);
+    /* the blue square with a lighter lit corner */
+    background: linear-gradient(135deg, var(--color-accent) 0 62%, var(--color-on-border) 62% 100%);
   }
   .brand {
     margin: 0;

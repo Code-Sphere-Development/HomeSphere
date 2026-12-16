@@ -124,7 +124,7 @@ export const baseStyle = `
     background: var(--color-surface-raised, #fff); color: var(--color-text, inherit);
   }
   input:not([type='checkbox'], [type='radio']), select { min-height: var(--control-height, 2.5rem); }
-  input:focus-visible, select:focus-visible { outline: 2px solid var(--color-accent, #0c625c); outline-offset: 1px; }
+  input:focus-visible, select:focus-visible { outline: 2px solid var(--color-accent, #1f5fd1); outline-offset: 1px; }
   button {
     font: inherit; font-weight: 600; cursor: pointer; padding: var(--space-1, .25rem) var(--space-3, .75rem); min-height: 2rem;
     border-radius: var(--radius-m, .625rem); border: 1px solid var(--color-border, #8884);
@@ -132,7 +132,7 @@ export const baseStyle = `
   }
   button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--color-text, #000) 30%, var(--color-border, #8884)); }
   button:disabled { opacity: .55; cursor: default; }
-  button.primary, button[type='submit'] { background: var(--color-accent, #0c625c); color: var(--color-accent-text, #fff); border-color: transparent; min-height: var(--control-height, 2.5rem); padding-inline: var(--space-4, 1rem); }
+  button.primary, button[type='submit'] { background: var(--color-accent, #1f5fd1); color: var(--color-accent-text, #fff); border-color: transparent; min-height: var(--control-height, 2.5rem); padding-inline: var(--space-4, 1rem); }
   button.primary:hover:not(:disabled), button[type='submit']:hover:not(:disabled) { filter: brightness(1.06); }
 `;
 
