@@ -112,7 +112,6 @@ var (
 	genValue  = generated{"value", tileSize{Size{1, 1}, Size{2, 1}, Size{2, 1}}}
 	genLock   = generated{"lock", wideOnDesktop}
 	genCamera = generated{"camera", tileSize{Size{4, 2}, Size{4, 3}, Size{6, 3}}}
-	genMedia  = generated{"media", same(4, 2)}
 	// Covers: two rows high, so the tile carries the open / stop / close buttons.
 	genCover = generated{"cover", tileSize{Size{2, 2}, Size{2, 2}, Size{3, 2}}}
 )
@@ -137,7 +136,9 @@ func generatedFor(template string, d devices.DeviceView, c devices.CapabilityVie
 	case "camera":
 		return genCamera
 	case "media_player":
-		return genMedia
+		sz := mediaSize(c)
+		wide := Size{W: mediaColsTablet, H: sz.H}
+		return generated{"media", tileSize{sz, wide, sz}}
 	case "cover", "shade", "blind", "curtain", "awning", "window_cover":
 		return genCover
 	}
@@ -491,6 +492,7 @@ const (
 	byDevicePhoneExtra        = 44      // the period switch wraps below the title on narrow screens
 	gridRowPx, gridGapPx      = 72, 8
 	maxListRows               = 6
+	maxMediaRows              = 12
 	// Below 11 rem the table of devices drops its period switch (EnergyByDevice.svelte): three rows.
 	minPowerRows, minByDeviceRows = 2, 3
 	byDeviceTop                   = 4 // devices with a row of their own; the rest folds into "n weitere" (EnergyByDevice.svelte)
@@ -809,4 +811,131 @@ func bindingSatisfied(w WidgetV2, binding string) bool {
 		return w.AreaID != ""
 	}
 	return true
+}
+
+// Media player card of the Medien dashboard: one large card per device,
+// built like the details dialog (now playing and transport, volume, pickers
+// and, when the device offers keys, the remote control below). The width is
+// four columns on a phone and a desktop, the whole grid on a tablet; the
+// height follows the content, estimated in px like the energy lists:
+// deliberately on the safe side (the card does not scroll at its default size).
+const (
+	mediaPad       = 24  // padding of the card
+	mediaGap       = 8   // between two blocks
+	mediaHeader    = 40  // name and state (two lines)
+	mediaNow       = 80  // cover with title
+	mediaRow       = 44  // transport row, volume row
+	mediaField     = 62  // a labelled select
+	mediaLabel     = 26  // "Fernbedienung" with its gap
+	mediaDpad      = 204 // round d-pad
+	mediaKeyRow    = 56  // back/home/menu, extra keys
+	mediaRocker    = 110 // a rocker with both keys (two keys and the caption); with one key 66
+	mediaRound     = 64  // play/pause alone
+	mediaRemoteGap = 12
+	mediaSlack     = 8
+	mediaCols      = 4 // the full phone, a third of a desktop
+	// A tablet column is only about 60 px wide: four columns (240 px) would wrap the
+	// rockers and the transport row, so a card takes the whole grid there.
+	mediaColsTablet = 8
+	mediaExtraRow   = 4 // extra keys per row in a card of four columns
+)
+
+// The keys of the three groups of the remote control (the rest are extra keys).
+var mediaPadKeys = map[string]bool{"up": true, "down": true, "left": true, "right": true, "select": true}
+var mediaNavKeys = map[string]bool{"back": true, "home": true, "menu": true}
+var mediaBottomKeys = map[string]bool{"play_pause": true, "volume_up": true, "volume_down": true, "channel_up": true, "channel_down": true}
+
+// mediaSize is the size of the card of media player capability c.
+func mediaSize(c devices.CapabilityView) Size {
+	var a map[string]any
+	if len(c.Attributes) > 0 {
+		_ = json.Unmarshal(c.Attributes, &a)
+	}
+	listed := func(key, value string) bool {
+		arr, _ := a[key].([]any)
+		for _, v := range arr {
+			if s, _ := v.(string); s == value {
+				return true
+			}
+		}
+		return false
+	}
+	count := func(key string) int { arr, _ := a[key].([]any); return len(arr) }
+	px, blocks := mediaPad+mediaHeader+mediaNow+2*mediaRow, 4
+	// Shuffle and repeat around the transport keys: five keys, which wrap in a narrow card.
+	if listed("supported_commands", "shuffle") || listed("supported_commands", "repeat") {
+		px += mediaRow + mediaGap
+	}
+	if listed("supported_commands", "select_source") && count("source_list") > 0 {
+		px, blocks = px+mediaField, blocks+1
+	}
+	if listed("supported_commands", "play_media") && count("media_list") > 0 {
+		px, blocks = px+mediaField, blocks+1
+	}
+	if listed("supported_commands", "send_key") {
+		px, blocks = px+mediaLabel+mediaRemote(a), blocks+1
+	}
+	px += (blocks-1)*mediaGap + mediaSlack
+	return Size{W: mediaCols, H: min(max((px+gridGapPx+gridRowPx+gridGapPx-1)/(gridRowPx+gridGapPx), 3), maxMediaRows)} // (the same safe-side rounding as rowsHeight)
+}
+
+// mediaRemote is the height of the remote control of a device with the
+// attributes a: the d-pad, back/home/menu and the bottom row, each only when
+// the device offers one of its keys (none declared: all common keys), and the
+// further keys it declares in rows below.
+func mediaRemote(a map[string]any) int {
+	arr, _ := a["keys"].([]any)
+	var pad, nav, round bool
+	rocker := 0 // keys of the taller rocker
+	extra := 0
+	if len(arr) == 0 {
+		pad, nav, round, rocker = true, true, true, 2
+	}
+	has := map[string]bool{}
+	for _, v := range arr {
+		k, _ := v.(string)
+		switch {
+		case mediaPadKeys[k]:
+			pad = true
+		case mediaNavKeys[k]:
+			nav = true
+		case mediaBottomKeys[k]:
+			has[k] = true
+			if k == "play_pause" {
+				round = true
+			}
+		case k != "":
+			extra++
+		}
+	}
+	for _, pair := range [][2]string{{"volume_up", "volume_down"}, {"channel_up", "channel_down"}} {
+		n := 0
+		for _, k := range pair {
+			if has[k] {
+				n++
+			}
+		}
+		rocker = max(rocker, n)
+	}
+	bottom := mediaRound
+	if rocker > 0 {
+		bottom = mediaRocker
+		if rocker == 1 {
+			bottom = 66
+		}
+	}
+	px, parts := 0, 0
+	for _, p := range []struct {
+		on bool
+		h  int
+	}{{pad, mediaDpad}, {nav, mediaKeyRow}, {round || rocker > 0, bottom}, {extra > 0, ((extra + mediaExtraRow - 1) / mediaExtraRow) * mediaKeyRow}} {
+		if p.on {
+			px += p.h
+			parts++
+		}
+	}
+	if parts > 1 {
+		px += (parts - 1) * mediaRemoteGap
+	}
+	return px
 }

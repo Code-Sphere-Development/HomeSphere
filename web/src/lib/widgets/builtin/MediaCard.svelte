@@ -1,6 +1,8 @@
 <script lang="ts">
   import { mdiPause, mdiPlay, mdiRepeat, mdiRepeatOff, mdiRepeatOnce, mdiShuffle, mdiSkipNext, mdiSkipPrevious, mdiVolumeHigh, mdiVolumeOff } from '@mdi/js';
   import Icon from '$lib/components/Icon.svelte';
+  import OnOffSwitch from '$lib/components/controls/OnOffSwitch.svelte';
+  import RemotePad from '$lib/components/controls/RemotePad.svelte';
   import { bool, num, str } from '$lib/devices';
   import { clock, mediaList, nowPlaying, stringAttr } from '$lib/media';
   import type { WidgetProps } from '../contract';
@@ -16,6 +18,9 @@
    * with an `id` plays it at once, one with a `kind` (playlists, artists,
    * albums, tracks) opens the player's media list of that kind to pick from.
    * Only offered with play_media (and, for kinds, a media_list).
+   * Built like the details dialog: header with the on/off switch, playback and
+   * volume, pickers and, when the device offers keys, the remote control below
+   * (option `show_remote`, on by default).
    */
   let { bound, config, host, readOnly }: WidgetProps = $props();
 
@@ -41,6 +46,9 @@
     return l;
   });
   const items = $derived(b ? mediaList(b.cap) : []);
+  const keys = $derived(b ? stringAttr(b.cap, 'keys') : []);
+  const canPower = $derived(has('turn_on') && has('turn_off') && !locked);
+  const showRemote = $derived(has('send_key') && config?.show_remote !== false);
 
   // Shortcuts: only with play_media; a kind needs items of that kind in the player's media list.
   const shortcuts = $derived(
@@ -92,12 +100,17 @@
 {#if b && s}
   <div class="media" data-testid="media-card">
     <header>
-      <strong>{tileName(b, config)}</strong>
-      <span class="meta">
-        {#if unavailable}{host.t('tile.unavailable')}{#if unavailableReason(s, host.t)}: {unavailableReason(s, host.t)}{/if}
-        {:else if on === false}{host.t('state.off')}
-        {:else if bool(r, 'playing') !== undefined}{host.t(playing ? 'state.playing' : 'state.paused')}{/if}
-      </span>
+      <div class="head-text">
+        <strong>{tileName(b, config)}</strong>
+        <span class="meta">
+          {#if unavailable}{host.t('tile.unavailable')}{#if unavailableReason(s, host.t)}: {unavailableReason(s, host.t)}{/if}
+          {:else if on === false}{host.t('state.off')}
+          {:else if bool(r, 'playing') !== undefined}{host.t(playing ? 'state.playing' : 'state.paused')}{/if}
+        </span>
+      </div>
+      {#if canPower}
+        <OnOffSwitch compact {on} disabled={locked} label={`${tileName(b, config)}: ${host.t('controls.power')}`} onchange={(v) => run(v ? 'turn_on' : 'turn_off')} />
+      {/if}
     </header>
 
     <div class="now" data-testid="now-playing">
@@ -219,11 +232,19 @@
         </select>
       </label>
     {/if}
+
+    {#if showRemote}
+      <div class="remote-block" data-testid="media-card-remote">
+        <span class="meta label">{host.t('controls.remote')}</span>
+        <RemotePad keys={keys} disabled={locked} press={(k) => run('send_key', { key: k })} t={host.t} />
+      </div>
+    {/if}
   </div>
 {/if}
 
 <style>
   .media {
+    box-sizing: border-box; /* with the padding inside the frame: no bottom edge cut off */
     height: 100%;
     overflow: auto;
     padding: var(--space-3);
@@ -234,7 +255,23 @@
   header {
     display: flex;
     justify-content: space-between;
+    align-items: flex-start;
     gap: var(--space-2);
+  }
+  .head-text {
+    display: grid;
+    min-width: 0;
+  }
+  .remote-block {
+    display: grid;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+  }
+  .label {
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    font-weight: 600;
+    font-size: var(--font-size-s);
   }
   .now {
     display: flex;
@@ -275,6 +312,10 @@
   }
   .volume input {
     flex: 1;
+    min-width: 0;
+  }
+  .volume .meta {
+    white-space: nowrap;
   }
   button {
     min-height: 2.75rem;
