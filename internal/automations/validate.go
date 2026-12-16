@@ -98,6 +98,9 @@ func platformHealth(n Node) bool {
 	return n.Kind != "" && !deviceHealthKinds[n.Kind] || n.PluginID != ""
 }
 
+// maxTimes is the most times of day one time trigger may list.
+const maxTimes = 48
+
 var timeRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 
 var weekdays = map[string]bool{"mon": true, "tue": true, "wed": true, "thu": true, "fri": true, "sat": true, "sun": true}
@@ -414,10 +417,25 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 			}
 		}
 	case "time":
-		if n.At == "" {
-			v.bad(CodeMissingField, path+".at", "at is required")
-		} else if !timeRe.MatchString(n.At) {
+		switch {
+		case n.At != "" && len(n.Times) > 0:
+			v.bad(CodeInvalidValue, path+".times", "use at or times, not both")
+		case n.At == "" && len(n.Times) == 0:
+			v.bad(CodeMissingField, path+".at", "at or times is required")
+		case n.At != "" && !timeRe.MatchString(n.At):
 			v.bad(CodeInvalidValue, path+".at", "at must be a time as HH:MM")
+		case len(n.Times) > maxTimes:
+			v.bad(CodeInvalidValue, path+".times", "at most %d times", maxTimes)
+		}
+		seenTimes := map[string]bool{}
+		for i, s := range n.Times {
+			p := fmt.Sprintf("%s.times[%d]", path, i)
+			if !timeRe.MatchString(s) {
+				v.bad(CodeInvalidValue, p, "a time must be HH:MM")
+			} else if seenTimes[s] {
+				v.bad(CodeInvalidValue, p, "time %s is listed twice", s)
+			}
+			seenTimes[s] = true
 		}
 		v.weekdayList(n.Weekdays, path)
 	case "sun":

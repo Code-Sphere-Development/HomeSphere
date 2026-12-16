@@ -63,6 +63,22 @@ describe('typed editors build the definition JSON', () => {
     expect(json()).toEqual({ type: 'time', at: '07:00', weekdays: ['mon', 'fri'] });
   });
 
+  test('a time trigger takes several times of day', async () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'time', at: '08:00', weekdays: ['mon'] }, caps: CAPS });
+    // One time: no remove button.
+    expect(screen.queryByLabelText(/Uhrzeit \d entfernen/)).toBeNull();
+    await fireEvent.click(screen.getByText('Uhrzeit hinzufügen'));
+    expect(json()).toEqual({ type: 'time', times: ['08:00', '09:00'], weekdays: ['mon'] });
+    await fireEvent.change(screen.getByLabelText('Uhrzeit 2'), { target: { value: '20:00' } });
+    expect(json()).toEqual({ type: 'time', times: ['08:00', '20:00'], weekdays: ['mon'] });
+    // Sorted when changed.
+    await fireEvent.change(screen.getByLabelText('Uhrzeit 1'), { target: { value: '21:00' } });
+    expect(json().times).toEqual(['20:00', '21:00']);
+    await fireEvent.click(screen.getByLabelText('Uhrzeit 1 entfernen'));
+    // Back to one time: the plain at.
+    expect(json()).toEqual({ type: 'time', at: '21:00', weekdays: ['mon'] });
+  });
+
   test('a command action offers the capability\'s commands and parameters', async () => {
     const lamp = cap('c-dim', 'Wohnzimmerlicht', 'light', { commands: ['turn_on', 'set_brightness'] });
     render(Harness, { kind: 'action', initial: { type: 'command' }, caps: [...CAPS, lamp] });

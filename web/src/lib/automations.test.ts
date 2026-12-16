@@ -22,6 +22,7 @@ import {
   missingIds,
   newDraft,
   newNode,
+  type Node,
   normalizeStateTargets,
   pickerOptions,
   problemRuleIds,
@@ -34,6 +35,9 @@ import {
   splitTraceError,
   stepResultLabel,
   summarizeRule,
+  setTriggerTimes,
+  triggerTimes,
+  nextFreeTime,
   validateDraft,
   valueKind,
   valueLabel,
@@ -344,6 +348,34 @@ describe('calendar trigger and condition', () => {
       'invalid_value@conditions[0].match'
     ]);
     expect(codes(rule([{ type: 'calendar_event', edge: 'start', offset_min: 1.5 }]))).toEqual(['invalid_value@triggers[0].offset_min']);
+  });
+
+  test('a time trigger takes at or several times, never both, no duplicates', () => {
+    const t = (n: Record<string, unknown>) => codes(rule([{ type: 'time', ...n }]));
+    expect(t({ at: '08:00' })).toEqual([]);
+    expect(t({ times: ['08:00', '20:00'], weekdays: ['mon'] })).toEqual([]);
+    expect(t({})).toEqual(['missing_field@triggers[0].at']);
+    expect(t({ at: '08:00', times: ['20:00'] })).toEqual(['invalid_value@triggers[0].times']);
+    expect(t({ times: ['08:00', '8:00', '08:00'] })).toEqual(['invalid_value@triggers[0].times[1]', 'invalid_value@triggers[0].times[2]']);
+  });
+
+  test('time helpers: one time stays at, several are sorted into times', () => {
+    const n: Node = { type: 'time', at: '07:00', weekdays: ['mon'] };
+    setTriggerTimes(n, ['20:00', '08:00']);
+    expect(n).toEqual({ type: 'time', times: ['08:00', '20:00'], weekdays: ['mon'] });
+    expect(triggerTimes(n)).toEqual(['08:00', '20:00']);
+    setTriggerTimes(n, ['08:00', '08:00']);
+    expect(n).toEqual({ type: 'time', at: '08:00', weekdays: ['mon'] });
+    expect(nextFreeTime(['08:00', '20:00'])).toBe('21:00');
+    expect(nextFreeTime(['23:30'])).toBe('00:30');
+    expect(triggerTimes({ type: 'time' })).toEqual(['']);
+  });
+
+  test('the summary lists the times', () => {
+    const r: SummaryRefs = { ...refs };
+    expect(describeTrigger(r, { type: 'time', at: '08:00' })).toBe('es 08:00 Uhr ist');
+    expect(describeTrigger(r, { type: 'time', times: ['08:00', '20:00'] })).toBe('es 08:00 und 20:00 Uhr ist');
+    expect(describeTrigger(r, { type: 'time', times: ['06:00', '12:00', '20:00'], weekdays: ['mon', 'fri'] })).toBe('es 06:00, 12:00 und 20:00 Uhr ist (Mo, Fr)');
   });
 
   test('a wait cannot await it', () => {

@@ -199,6 +199,40 @@ export const strings = (n: Record<string, unknown> | null | undefined, k: string
 /** Deep copy of a JSON value. */
 export const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
+/** The times of day of a time trigger: `at`, or `times` (sorted, as saved). */
+export const triggerTimes = (n: Record<string, unknown> | null | undefined): string[] => {
+  const times = strings(n, 'times');
+  return times.length ? times : typeof n?.at === 'string' ? [n.at] : [''];
+};
+
+/**
+ * Sets the times of a time trigger: one time stays the plain `at` (older rules
+ * and versions read it unchanged), several become `times`, sorted. A duplicate
+ * is dropped.
+ */
+export function setTriggerTimes(n: Node, times: string[]): void {
+  const list = times.filter((x, i) => times.indexOf(x) === i).sort();
+  if (list.length > 1) {
+    n.times = list;
+    delete n.at;
+  } else {
+    n.at = list[0] ?? '';
+    delete n.times;
+  }
+}
+
+/** A time to offer for a new row: an hour after the last one, free of the others. */
+export function nextFreeTime(times: string[]): string {
+  const last = /^(\d\d):(\d\d)$/.exec([...times].sort().pop() ?? '');
+  let mins = last ? Number(last[1]) * 60 + Number(last[2]) : 7 * 60 - 60;
+  for (let i = 0; i < 24 * 60; i++) {
+    mins = (mins + 60) % (24 * 60);
+    const s = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+    if (!times.includes(s)) return s;
+  }
+  return '';
+}
+
 /** A new node of a type with the fields the core needs to accept it as a starting point. */
 export function newNode(role: 'trigger' | 'condition' | 'action', type: string): Node {
   switch (type) {
@@ -569,6 +603,8 @@ export interface ValidateOpts {
   ownerIsAdmin?: boolean;
 }
 
+/** The most times of day one time trigger lists (as in the core). */
+export const MAX_TIMES = 48;
 const TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 const isNode = (v: unknown): v is Node => typeof v === 'object' && v !== null && !Array.isArray(v) && typeof (v as Node).type === 'string';
 const blank = (v: unknown) => v === undefined || v === null || v === '';
@@ -672,11 +708,18 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
           if (e === '') bad('invalid_value', `${path}.events[${i}]`);
         });
         break;
-      case 'time':
-        if (!str(n, 'at')) bad('missing_field', `${path}.at`);
-        else if (!TIME_RE.test(str(n, 'at'))) bad('invalid_value', `${path}.at`);
+      case 'time': {
+        const times = strings(n, 'times');
+        if (str(n, 'at') && times.length) bad('invalid_value', `${path}.times`);
+        else if (!str(n, 'at') && !times.length) bad('missing_field', `${path}.at`);
+        else if (str(n, 'at') && !TIME_RE.test(str(n, 'at'))) bad('invalid_value', `${path}.at`);
+        if (times.length > MAX_TIMES) bad('invalid_value', `${path}.times`);
+        times.forEach((x, i) => {
+          if (!TIME_RE.test(x) || times.indexOf(x) !== i) bad('invalid_value', `${path}.times[${i}]`);
+        });
         weekdayList(n, path);
         break;
+      }
       case 'sun':
         if (!['sunrise', 'sunset'].includes(str(n, 'event'))) bad('invalid_value', `${path}.event`);
         if (num(n, 'offset_minutes') < -720 || num(n, 'offset_minutes') > 720) bad('invalid_value', `${path}.offset_minutes`);
@@ -1103,6 +1146,10 @@ const capText = (r: SummaryRefs, id: unknown): string => {
   return c ? c.label : typeof id === 'string' && id ? t('automations.sum.unknown_cap') : t('automations.sum.no_cap');
 };
 
+/** "08:00", "08:00 und 20:00", "08:00, 12:00 und 20:00". */
+const timesText = (times: string[]): string =>
+  times.length < 2 ? (times[0] ?? '') : `${times.slice(0, -1).join(', ')} ${t('automations.sum.and')} ${times[times.length - 1]}`;
+
 export const dayList = (days: string[]): string =>
   days.length === 0 || days.length === 7 ? t('automations.sum.every_day') : WEEKDAYS.filter((d) => days.includes(d)).map((d) => t(`automations.days_short.${d}`)).join(', ');
 
@@ -1147,7 +1194,7 @@ export function describeTrigger(r: SummaryRefs, n: Node): string {
     case 'event':
       return t('automations.sum.event', { cap: capText(r, n.capability_id), events: strings(n, 'events').map(eventName).join(` ${t('automations.sum.or')} `) || '…' });
     case 'time':
-      return t('automations.sum.at_time', { time: str(n, 'at') }) + (strings(n, 'weekdays').length ? ` (${dayList(strings(n, 'weekdays'))})` : '');
+      return t('automations.sum.at_time', { time: timesText(triggerTimes(n)) }) + (strings(n, 'weekdays').length ? ` (${dayList(strings(n, 'weekdays'))})` : '');
     case 'sun':
       return sunText(n, true);
     case 'interval':

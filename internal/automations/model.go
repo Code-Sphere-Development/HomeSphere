@@ -111,8 +111,11 @@ type Node struct {
 	Value      any    `json:"value,omitempty"`
 	ForSeconds int    `json:"for_seconds,omitempty"`
 
-	Events        []string `json:"events,omitempty"`
-	At            string   `json:"at,omitempty"`
+	Events []string `json:"events,omitempty"`
+	At     string   `json:"at,omitempty"`
+	// Times (time trigger): several times of day "HH:MM" in one trigger,
+	// instead of At (never both). Weekdays apply to all of them.
+	Times         []string `json:"times,omitempty"`
 	Weekdays      []string `json:"weekdays,omitempty"`
 	Event         string   `json:"event,omitempty"` // sun: sunrise|sunset
 	When          string   `json:"when,omitempty"`  // sun condition: before|after

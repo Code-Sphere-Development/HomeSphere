@@ -133,7 +133,7 @@ func (e *schedEntry) schedule() {
 	var skip string
 	switch e.n.Type {
 	case "time":
-		next = nextTimeOccurrence(from, g.Loc, e.n.At, e.n.Weekdays)
+		next = nextTimesOccurrence(from, g.Loc, e.n.timeList(), e.n.Weekdays)
 		wake = next
 	case "interval":
 		step := time.Duration(e.n.Minutes) * time.Minute
@@ -192,6 +192,32 @@ func (e *schedEntry) wake(gen int, next time.Time) {
 		e.fire(TriggerInfo{Type: e.n.Type, Index: e.idx, Event: e.n.Event, At: next})
 	}
 	e.schedule()
+}
+
+// timeList is the times of day of a time trigger: At or Times, valid ones
+// only, without duplicates, in order.
+func (n Node) timeList() []string {
+	var out []string
+	for _, s := range append([]string{n.At}, n.Times...) {
+		if timeRe.MatchString(s) && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// nextTimesOccurrence is the first occurrence after from of any of the
+// times (HH:MM); each is placed on the local clock on its own (see
+// wallInstant), so the daylight saving rules are those of a single time.
+func nextTimesOccurrence(from time.Time, loc *time.Location, times, weekdays []string) time.Time {
+	var next time.Time
+	for _, at := range times {
+		if t := nextTimeOccurrence(from, loc, at, weekdays); !t.IsZero() && (next.IsZero() || t.Before(next)) {
+			next = t
+		}
+	}
+	return next
 }
 
 // nextTimeOccurrence is the first occurrence after from of "at" (HH:MM) in

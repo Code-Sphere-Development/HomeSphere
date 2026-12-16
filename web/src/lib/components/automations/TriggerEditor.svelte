@@ -14,6 +14,10 @@
     hasIssueIn,
     calendarEventPreview,
     missingIds,
+    triggerTimes,
+    setTriggerTimes,
+    nextFreeTime,
+    MAX_TIMES,
     CALENDAR_OFFSET_MAX,
     TRIGGER_ID_MAX,
     type Node
@@ -82,6 +86,10 @@
     if (sorted.length) node.weekdays = sorted;
     else delete node.weekdays;
   }
+  const times = $derived(triggerTimes(node));
+  const editTime = (i: number, v: string) => setTriggerTimes(node, times.map((x, j) => (j === i ? v : x)));
+  const addTime = () => setTriggerTimes(node, [...times, nextFreeTime(times)]);
+  const removeTime = (i: number) => setTriggerTimes(node, times.filter((_, j) => j !== i));
   function setEvents(e: Event) {
     node.events = (e.currentTarget as HTMLInputElement).value
       .split(',')
@@ -109,9 +117,22 @@
     </Field>
     <datalist id={listId}>{#each knownEvents as e (e)}<option value={e}>{t(`events.names.${e}`)}</option>{/each}</datalist>
   {:else if node.type === 'time'}
-    <div class="ae-grid">
-      <Field label={t('automations.fields.at')} issues={at('at')}><input type="time" bind:value={node.at} /></Field>
-    </div>
+    <fieldset class="choices times">
+      <legend>{t('automations.fields.at')}</legend>
+      {#each times as time, i (i)}
+        <div class="time-row">
+          <input type="time" value={time} aria-label={times.length > 1 ? t('automations.time_n', { n: i + 1 }) : t('automations.fields.at')} onchange={(e) => editTime(i, e.currentTarget.value)} />
+          {#if times.length > 1}
+            <button type="button" class="secondary" onclick={() => removeTime(i)} aria-label={t('automations.remove_time', { n: i + 1 })}>✕</button>
+          {/if}
+        </div>
+      {/each}
+      {#each [...at('at'), ...at('times')] as i (i.path + i.code)}<span class="error" role="alert">{t(`automations.errors.${i.code}`, { field: '' })}</span>{/each}
+      {#each times as _, i (i)}{#each at(`times[${i}]`) as is (is.code)}<span class="error" role="alert">{t(`automations.errors.${is.code}`, { field: '' })}</span>{/each}{/each}
+      {#if times.length < MAX_TIMES}
+        <button type="button" class="secondary add-time" onclick={addTime}>{t('automations.add_time')}</button>
+      {/if}
+    </fieldset>
     <fieldset class="choices">
       <legend>{t('automations.fields.weekdays')} ({t('automations.weekdays_hint')})</legend>
       {#each WEEKDAYS as d (d)}
@@ -277,3 +298,17 @@
     </details>
   {/if}
 </div>
+
+<style>
+  .times {
+    align-items: center;
+  }
+  .time-row {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .times .error {
+    flex-basis: 100%;
+  }
+</style>
