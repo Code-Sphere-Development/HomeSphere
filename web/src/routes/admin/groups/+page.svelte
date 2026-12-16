@@ -4,7 +4,7 @@
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
   import { label } from '$lib/admin/format';
-  import { groupMemberChoices, roomMembers } from '$lib/admin/groupmembers';
+  import { groupMemberChoices, roomMembers, selectionKind } from '$lib/admin/groupmembers';
   import { displayTypesFor, listAreasWithFloors, listDevices, type AdminArea, type AdminDevice, type Group } from '$lib/admin/types';
   import { t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
@@ -45,7 +45,12 @@
   const choices = $derived(
     groupMemberChoices(devices, groups, editing, areaRanker(areas, floors), (id) => areas.find((a) => a.id === id)?.name ?? '') // by room (floor), then name
   );
-  const groupTypes = displayTypesFor('switch');
+  // "Darstellen als": the light/switch kinds for a switchable group; window or door for a contact group (windows, doors).
+  const kind = $derived(selectionKind(choices, form?.member_ids ?? []));
+  const groupTypes = $derived(kind === 'contact' ? ['window', 'door'] : displayTypesFor('switch'));
+  $effect(() => {
+    if (form && form.display_type &&!groupTypes.includes(form.display_type)) form.display_type = '';
+  });
   const areaName = (g: Group) => areas.find((a) => a.id === g.area_id)?.name ?? '';
 
   const columns = [

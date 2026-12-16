@@ -41,10 +41,15 @@ export function unitOf(cap: Capability, s: CapabilityState): string {
   return str(s.reported, 'unit') ?? (typeof cap.attributes.unit === 'string' ? cap.attributes.unit : '');
 }
 
-/** The state of a capability as tile text. Groups: "3 von 5 an". */
+/** The state of a capability as tile text. Groups: "3 von 5 an"; a contact group (windows, doors): "Geschlossen" or "2 von 5 offen". */
 export function describe(cap: Capability, s: CapabilityState, t: Translate, isGroup = false): Description {
   const r = s.reported;
-  if (isGroup) {
+  if (isGroup && cap.type === 'binary_sensor') {
+    const open = num(r, 'on_count');
+    const total = num(r, 'member_count');
+    if (open !== undefined && total !== undefined && open > 0) return { text: t('controls.group_open_count', { on: open, total }), active: true };
+  }
+  if (isGroup && cap.type !== 'binary_sensor') {
     const on = num(r, 'on_count');
     const total = num(r, 'member_count');
     if (on !== undefined && total !== undefined) return { text: t('controls.group_count', { on, total }), active: on > 0 };

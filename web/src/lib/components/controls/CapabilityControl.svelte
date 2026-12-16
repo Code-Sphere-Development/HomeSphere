@@ -93,7 +93,8 @@
   const flat = $derived(compact && (cap.type !== 'media_player' || part !== undefined));
   const disabled = $derived(locked || unavailable || flow.busy);
   const pending = $derived(current.pending || flow.pending);
-  const Control = $derived(isGroup ? (cap.type === 'light' ? LightControl : SwitchControl) : (controls[cap.type] ?? GenericControl));
+  // A contact group (type binary_sensor) only reports: the sensor's control, with the count.
+  const Control = $derived(isGroup && cap.type !== 'binary_sensor' ? (cap.type === 'light' ? LightControl : SwitchControl) : (controls[cap.type] ?? GenericControl));
   // Only what the server offers is ever shown or sent.
   const commands = $derived(cap.commands ?? []);
 

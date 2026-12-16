@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { filterMemberChoices, groupChoicesByRoom, groupMemberChoices, memberLabels, NO_AREA, roomMembers, type MemberDevice } from './groupmembers';
+import { filterMemberChoices, groupChoicesByRoom, groupMemberChoices, memberLabels, NO_AREA, roomMembers, selectionKind, type MemberDevice } from './groupmembers';
 import type { AdminCapability, AdminDevice, Group } from './types';
 
 const cap = (id: string, type: string, name = id) => ({ id, type, name }) as AdminCapability;
@@ -120,4 +120,23 @@ test('a device in a room that no longer exists counts as without room', () => {
   expect(out.map((d) => [d.id, d.area_id])).toEqual([['d2', 'bad'], ['d1', null]]);
   expect(groupChoicesByRoom(out).map((r) => r.area_id)).toEqual(['bad', null]);
   expect(filterMemberChoices(out, { query: '', area: NO_AREA, kind: '', onlySelected: false, selected: new Set() }).map((d) => d.id)).toEqual(['d1']);
+});
+
+test('windows and doors are choices, other binary sensors are not; contact groups count as contacts', () => {
+  const dcap = (id: string, type: string, display_type: string) => ({ id, type, name: id, display_type }) as AdminCapability;
+  const devices = [
+    dev('d1', 'Fenster Bad', 'bad', [dcap('w1', 'binary_sensor', 'window')]),
+    dev('d2', 'Haustür', 'bad', [dcap('t1', 'binary_sensor', 'door')]),
+    dev('d3', 'Bewegung', 'bad', [dcap('m1', 'binary_sensor', 'motion')]),
+    dev('d4', 'Lampe', 'bad', [dcap('l1', 'light', 'light')]),
+    dev('g1', 'Alle Fenster', null, [dcap('gc1', 'binary_sensor', 'window')], true)
+  ];
+  const out = groupMemberChoices(devices, [], null, rank, () => '');
+  expect(out.flatMap((d) => d.options.map((o) => o.id)).sort()).toEqual(['gc1', 'l1', 't1', 'w1']);
+  expect(selectionKind(out, [])).toBe('');
+  expect(selectionKind(out, ['l1'])).toBe('switch');
+  expect(selectionKind(out, ['gc1'])).toBe('contact');
+  expect(selectionKind(out, ['w1', 't1'])).toBe('contact');
+  const f = { query: '', area: '', kind: 'contact', onlySelected: false, selected: new Set<string>() };
+  expect(filterMemberChoices(out, f).flatMap((d) => d.options.map((o) => o.id)).sort()).toEqual(['t1', 'w1']);
 });

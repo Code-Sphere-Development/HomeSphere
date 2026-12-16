@@ -6,7 +6,7 @@ export interface MemberOption {
   id: string;
   /** The capability name; empty when it is the device's only choice (the device name says it all). */
   name: string;
-  /** The capability type (light, switch). */
+  /** The capability type (light, switch, binary_sensor for a window/door contact or a contact group). */
   type: string;
 }
 
@@ -25,9 +25,28 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
 /** Capability types the server accepts as members (internal/devices groupMemberType). */
 const MEMBER_TYPES = new Set(['light', 'switch']);
 
+/** Display types of an opening contact (internal/devices IsOpening): a binary_sensor shown as window or door. */
+const OPENING_DISPLAY = new Set(['window', 'door']);
+const isOpening = (c: { type: string; display_type?: string }) => c.type === 'binary_sensor' && OPENING_DISPLAY.has(c.display_type ?? '');
+
+/**
+ * A group holds either switchable members (lights, switches) or read-only
+ * contacts (windows, doors), never both. A group capability of type
+ * binary_sensor is a contact group.
+ */
+export type MemberKind = 'switch' | 'contact';
+export const optionKind = (o: { type: string }): MemberKind => (o.type === 'binary_sensor' ? 'contact' : 'switch');
+
+/** The kind the selection already has ('' while it is empty); the other kind cannot be added. */
+export function selectionKind(choices: MemberDevice[], selected: string[]): MemberKind | '' {
+  const ids = new Set(selected);
+  for (const d of choices) for (const o of d.options) if (ids.has(o.id)) return optionKind(o);
+  return '';
+}
+
 /**
  * What a group may contain (internal/devices setGroupMembersTx): light and
- * switch capabilities and other groups, except the edited group itself and
+ * switch capabilities, window and door contacts and other groups, except the edited group itself and
  * groups that contain it (a cycle). Grouped by device, ordered by room
  * (areaRank: the position of the room in the room order, rooms without
  * one last) and then device name.
@@ -45,7 +64,7 @@ export function groupMemberChoices(devices: AdminDevice[], groups: Group[], edit
   for (const d of devices) {
     const caps = d.capabilities.filter((c) => {
       if (d.is_group) return !editing || !reaches(c.id, editing.capability_id);
-      return MEMBER_TYPES.has(c.type);
+      return MEMBER_TYPES.has(c.type) || isOpening(c);
     });
     if (caps.length === 0) continue;
     out.push({
@@ -83,7 +102,7 @@ export interface MemberFilter {
   query: string;
   /** '' = all rooms, NO_AREA = without a room, else a room id. */
   area: string;
-  /** '' = all, 'light' | 'switch' (not groups), 'group'. */
+  /** '' = all, 'light' | 'switch' | 'contact' (windows and doors; not groups), 'group'. */
   kind: string;
   onlySelected: boolean;
   selected: Set<string>;
@@ -108,6 +127,7 @@ export function filterMemberChoices(choices: MemberDevice[], f: MemberFilter): M
     const hay = fold(`${d.name} ${d.area_name}`);
     const options = d.options.filter((o) => {
       if ((f.kind === 'light' || f.kind === 'switch') && (d.is_group || o.type !== f.kind)) return false;
+      if (f.kind === 'contact' && (d.is_group || o.type !== 'binary_sensor')) return false;
       if (f.onlySelected && !f.selected.has(o.id)) return false;
       if (words.length === 0) return true;
       const h = `${hay} ${fold(o.name)}`;
