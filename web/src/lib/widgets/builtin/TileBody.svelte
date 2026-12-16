@@ -389,8 +389,31 @@
     outline-offset: -3px;
     border-radius: var(--radius-l);
   }
-  .face:hover {
+  /*
+   * Hover lights the whole tile, also the part with a widget's extra controls
+   * (the thermostat's − / +, a cover's buttons), not only the face: a layer
+   * over the card, under the content. Only where a pointer can hover, so a
+   * touch does not leave it stuck.
+   */
+  .tile::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
     background: color-mix(in srgb, currentColor 3%, transparent);
+    opacity: 0;
+    transition: opacity 0.15s;
+    pointer-events: none;
+  }
+  @media (hover: hover) {
+    .tile:hover::before {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tile::before {
+      transition: none;
+    }
   }
   .face:active {
     background: color-mix(in srgb, currentColor 7%, transparent);
