@@ -9,6 +9,7 @@
   import { CommandFlow } from './command-flow.svelte';
   import CommandDialogs from './CommandDialogs.svelte';
   import type { ControlProps } from './types';
+  import Self from './CapabilityControl.svelte';
   import AlarmControl from './AlarmControl.svelte';
   import BinarySensorControl from './BinarySensorControl.svelte';
   import ButtonControl from './ButtonControl.svelte';
@@ -112,6 +113,10 @@
   }
 </script>
 
+{#snippet sibling(c: Capability)}
+  <Self cap={c} readOnly={locked} compact />
+{/snippet}
+
 <div class="cap" class:compact={flat} data-type={cap.type}>
   <!-- showStatus off (the further rows of a capability with parts): the shared state badges (unavailable, unknown,
        pending from the server, unconfirmed, read-only) stand once, in the first row; here only the local "wird
@@ -140,7 +145,7 @@
 
   <!-- Compact and unavailable: only the badge above ("nicht verfügbar") stands for the control; the flow's errors and dialogs below stay. -->
   {#if !(compact && unavailable && showStatus)}
-    <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} {part} {detail} {history} {deviceName} readOnly={locked} {siblings} {widgetConfig} />
+    <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} {part} {detail} {history} {deviceName} readOnly={locked} {siblings} {widgetConfig} siblingRow={cap.type === 'vacuum' && detail ? sibling : undefined} />
   {/if}
 
   {#if flow.error}<p class="error" role="alert">{flow.error}</p>{/if}

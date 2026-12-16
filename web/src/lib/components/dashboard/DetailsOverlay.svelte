@@ -3,6 +3,7 @@
   import type { Capability, Device } from '$lib/devices';
   import { bool, currentState, str } from '$lib/devices';
   import { t } from '$lib/i18n';
+  import { vacuumPrimary } from '$lib/vacuum';
   import { unavailableReason } from '$lib/widgets/builtin/describe';
   import { goto } from '$app/navigation';
   import { session } from '$lib/stores/session';
@@ -11,6 +12,8 @@
   import CapabilityControl from '../controls/CapabilityControl.svelte';
   import { CommandFlow } from '../controls/command-flow.svelte';
   import OnOffSwitch from '../controls/OnOffSwitch.svelte';
+  import Icon from '../Icon.svelte';
+  import { mdiPause, mdiPlay } from '@mdi/js';
   import Dialog from '../Dialog.svelte';
   import { displayName } from '$lib/text';
 
@@ -24,6 +27,7 @@
    * A media player has its on/off switch in the header, next to the close
    * button (it shares the command flow with the control below); the room line
    * is left out when the title already names the room.
+   * A robot vacuum has its main key (start, pause, resume) there in the same place, with the same flow.
    */
   let {
     cap,
@@ -62,11 +66,12 @@
     return key && t(key) !== key ? t(key) : '';
   });
   const isMedia = $derived(cap.type === 'media_player');
-  const roomInTitle = $derived(isMedia && !!device.area && title.toLowerCase().includes(device.area.name.toLowerCase()));
+  const isVacuum = $derived(cap.type === 'vacuum');
+  const roomInTitle = $derived((isMedia || isVacuum) && !!device.area && title.toLowerCase().includes(device.area.name.toLowerCase()));
   const subtitle = $derived([roomInTitle ? '' : device.area?.name, action].filter(Boolean).join(' · '));
   const locked = $derived(readOnly || cap.level !== 'control');
   const unavailable = $derived(current.availability === 'unavailable');
-  // The media player's flow is made here, so the header's switch and the control share confirmation, PIN and errors.
+  // The media player's and the vacuum's flow is made here, so the header's key and the control share confirmation, PIN and errors.
   const flow = new CommandFlow(
     () => cap,
     () => $states.get(cap.id),
@@ -74,6 +79,7 @@
   );
   const commands = $derived(cap.commands ?? []);
   const canPower = $derived(isMedia && commands.includes('turn_on') && commands.includes('turn_off') && !locked);
+  const primary = $derived(isVacuum && !locked ? vacuumPrimary(commands, str(current.reported, 'state')) : null);
   const reason = $derived(current.availability === 'unavailable' ? unavailableReason(current, t) : '');
 </script>
 
@@ -91,7 +97,23 @@
   />
 {/snippet}
 
-<Dialog {title} titleContent={isAdmin ? titleContent : undefined} headActions={canPower ? powerSwitch : undefined} oncancel={onclose} wide closable sheet>
+{#snippet primaryKey()}
+  {#if primary}
+    <button
+      type="button"
+      class="primary-key"
+      data-testid="vacuum-primary"
+      data-command={primary.command}
+      disabled={unavailable || flow.busy}
+      onclick={() => flow.run(primary.command)}
+    >
+      <Icon path={primary.command === 'pause' ? mdiPause : mdiPlay} size="1.3rem" />
+      <span>{t(`controls.vacuum_${primary.label}`)}</span>
+    </button>
+  {/if}
+{/snippet}
+
+<Dialog {title} titleContent={isAdmin ? titleContent : undefined} headActions={canPower ? powerSwitch : primary ? primaryKey : undefined} focusBox={isVacuum} oncancel={onclose} wide closable sheet>
   {#if subtitle}<p class="meta area">{subtitle}</p>{/if}
   {#if reason}<p class="reason" role="status">{t('tile.unavailable')}: {reason}</p>{/if}
   <CapabilityControl
@@ -103,7 +125,7 @@
     deviceName={device.name}
     siblings={device.capabilities}
     {widgetConfig}
-    flow={isMedia ? flow : undefined}
+    flow={isMedia || isVacuum ? flow : undefined}
   />
 </Dialog>
 
@@ -127,6 +149,30 @@
     min-height: 2.75rem;
     justify-content: center;
     margin-block: -0.5rem;
+  }
+  /* The robot's main key in the header: a full touch target, the accent colour of a primary action. */
+  .primary-key {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-m);
+    background: var(--color-accent);
+    color: var(--color-accent-text);
+    font: inherit;
+    font-weight: 700;
+    white-space: nowrap;
+    margin-block: -0.4rem;
+  }
+  .primary-key:disabled {
+    opacity: 0.5;
+  }
+  .primary-key:focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
   }
   .area {
     margin: calc(-1 * var(--space-2)) 0 var(--space-3);

@@ -1,3 +1,4 @@
+import type { Snippet } from 'svelte';
 import type { CapPart } from '$lib/admin/capParts';
 import type { Capability, CapabilityState } from '$lib/devices';
 
@@ -45,4 +46,6 @@ export interface ControlProps {
   siblings?: Capability[];
   /** The options of the widget the details were opened from (the desk's picked capabilities and position names). */
   widgetConfig?: Record<string, unknown>;
+  /** Renders another capability of the device as a slim row's control (the robot vacuum's list of further functions in the details dialog). */
+  siblingRow?: Snippet<[Capability]>;
 }

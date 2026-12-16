@@ -28,7 +28,8 @@
     closable = false,
     backdropCancel = false,
     sheet = false,
-    fill = false
+    fill = false,
+    focusBox = false
   }: {
     title: string;
     /** Optional rich heading (e.g. with a link); title stays the accessible name. */
@@ -45,6 +46,8 @@
     backdropCancel?: boolean;
     sheet?: boolean;
     fill?: boolean;
+    /** The initial focus stays on the dialog itself, not on its first control (a key in the header that must not fire on a stray Enter: start the vacuum). */
+    focusBox?: boolean;
   } = $props();
 
   const id = `dlg-${Math.random().toString(36).slice(2)}`;
@@ -58,7 +61,7 @@
     const before = document.activeElement as HTMLElement | null;
     // Links inside titleContent are skipped: the initial focus stays as it was
     // without them (they remain reachable with Tab).
-    const first = [...(box?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].find((el) => !heading?.contains(el));
+    const first = focusBox ? undefined : [...(box?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].find((el) => !heading?.contains(el));
     (first ?? box)?.focus();
     return () => before?.focus?.();
   });
