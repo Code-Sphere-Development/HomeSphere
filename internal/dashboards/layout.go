@@ -76,6 +76,9 @@ type SubWidget struct {
 	AreaID       string          `json:"area_id,omitempty"`
 	Config       json.RawMessage `json:"config,omitempty"`
 	ReadOnly     bool            `json:"read_only,omitempty"`
+	// VisibleIf is the same condition as on a grid widget: the chip is
+	// shown only while it holds (the browser evaluates it).
+	VisibleIf *VisibleIf `json:"visible_if,omitempty"`
 }
 
 // VisibleIf is an optional condition on a widget: it is shown on the
@@ -120,7 +123,7 @@ func (v *VisibleIf) check(where string) error {
 
 // asWidget is s as a grid widget without size, for the checks both share.
 func (s SubWidget) asWidget() WidgetV2 {
-	return WidgetV2{ID: s.ID, Type: s.Type, CapabilityID: s.CapabilityID, DeviceID: s.DeviceID, AreaID: s.AreaID, Config: s.Config, ReadOnly: s.ReadOnly}
+	return WidgetV2{ID: s.ID, Type: s.Type, CapabilityID: s.CapabilityID, DeviceID: s.DeviceID, AreaID: s.AreaID, Config: s.Config, ReadOnly: s.ReadOnly, VisibleIf: s.VisibleIf}
 }
 
 // layoutV2 is the stored shape of version 2: one grid of sections.
