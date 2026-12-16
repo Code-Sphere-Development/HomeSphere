@@ -99,7 +99,8 @@
   const commands = $derived(cap.commands ?? []);
 
   function run(name: string, args: Record<string, unknown> = {}, confirmed = false) {
-    void flow.run(name, args, confirmed);
+    // The outcome is for the controls that want to know (the thermostat dial springs back on a failure).
+    return flow.run(name, args, confirmed);
   }
 </script>
 

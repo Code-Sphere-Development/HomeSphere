@@ -6,7 +6,7 @@ import type { Capability, CapabilityState } from '$lib/devices';
  * (the slider was completed or the dialog confirmed); without it the
  * confirmation dialog opens first. A required PIN is asked for afterwards.
  */
-export type RunCommand = (name: string, args?: Record<string, unknown>, confirmed?: boolean) => void;
+export type RunCommand = (name: string, args?: Record<string, unknown>, confirmed?: boolean) => void | Promise<unknown>;
 
 /** What every type control gets from CapabilityControl. */
 export interface ControlProps {
