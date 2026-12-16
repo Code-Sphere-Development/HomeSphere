@@ -59,6 +59,7 @@
   } from './ops';
   import AddWidget from './AddWidget.svelte';
   import ChipPalette from './ChipPalette.svelte';
+  import TileTools from './TileTools.svelte';
   import Toolbar from './Toolbar.svelte';
   import type { Draft } from './adder';
   import { paletteEntries, type PaletteEntry } from './palette';
@@ -110,6 +111,8 @@
   /** What the palette adds to: a section (widgets) or the subheader (info chips). */
   let paletteZone = $state<'grid' | 'subheader'>('grid');
   let chipConfigId = $state<string | null>(null);
+  /** The chip whose toolbar is open (a tile and a chip are never selected together). */
+  let selectedChipId = $state<string | null>(null);
   /** The tab title dialog: a new tab, or renaming tab `id`. */
   let tabDialog = $state<{ id: string | null; title: string } | null>(null);
   let announce = $state('');
@@ -565,6 +568,8 @@
   const HOLD_MS = 350;
   type ChipDrag = { id: string; pointer: number; touch: boolean; sx: number; sy: number; active: boolean; over: string | null; before: boolean };
   let chipDrag = $state<ChipDrag | null>(null);
+  /** A drag just ended: the click that follows it must not select the chip. */
+  let chipClickBlocked = false;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   const chipScroll = createAutoScroll();
   onDestroy(() => {
@@ -594,13 +599,18 @@
     window.addEventListener('touchmove', stopTouchScroll, { passive: false });
   }
 
-  function chipDragStart(e: PointerEvent, id: string) {
+  /** `grip`: the toolbar's drag handle: the drag starts at once, also by touch. */
+  function chipDragStart(e: PointerEvent, id: string, grip = false) {
     if (!editable || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+    if (!grip && (e.target as HTMLElement).closest('button, a, input, select')) return;
+    chipClickBlocked = false;
     const touch = e.pointerType !== 'mouse';
     const el = e.currentTarget as HTMLElement;
     chipDrag = { id, pointer: e.pointerId, touch, sx: e.clientX, sy: e.clientY, active: false, over: null, before: true };
-    if (touch) holdTimer = setTimeout(() => activateChipDrag(el), HOLD_MS);
+    if (grip) {
+      e.preventDefault();
+      activateChipDrag(el);
+    } else if (touch) holdTimer = setTimeout(() => activateChipDrag(el), HOLD_MS);
   }
 
   /** The chip nearest to the pointer in the wrapped row layout, and whether the pointer is before its middle. */
@@ -636,6 +646,7 @@
     if (!chipDrag || e.pointerId !== chipDrag.pointer) return;
     const { id, over, before, active } = chipDrag;
     endChipDrag();
+    if (active) chipClickBlocked = true;
     if (!active || !over) return;
     const next = reorderChip(chips, id, over, before);
     if (next === chips) return;
@@ -645,11 +656,46 @@
     if (c) say(t('editor.announce.chip_moved', { title: chipTitle(c), n: next.findIndex((x) => x.id === id) + 1, total: next.length }));
   }
 
-  /** Alt/Ctrl + left/right on a chip's controls moves it like the buttons. */
+  /**
+   * Keys on a chip: the arrows move it (on the chip itself; Alt/Ctrl + arrow also from
+   * its toolbar), Enter/Space open its toolbar, Delete removes it.
+   */
   function chipKey(e: KeyboardEvent, c: SubWidgetV3) {
-    if (!editable || !(e.altKey || e.ctrlKey || e.metaKey) || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-    e.preventDefault();
-    moveChipBy(c, e.key === 'ArrowLeft' ? -1 : 1);
+    if (!editable) return;
+    const own = e.target === e.currentTarget;
+    const arrow = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+    if (arrow && (own || e.altKey || e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      moveChipBy(c, e.key === 'ArrowLeft' ? -1 : 1);
+    } else if (own && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      selectChip(c.id);
+    } else if (own && (e.key === 'Delete' || e.key === 'Backspace')) {
+      e.preventDefault();
+      removeChip(c);
+    }
+  }
+
+  function selectChip(id: string) {
+    selectedChipId = id;
+    selectedId = null;
+  }
+
+  function focusChip(id: string) {
+    void tick().then(() => document.querySelector<HTMLElement>(`.chips [data-chip="${CSS.escape(id)}"]`)?.focus());
+  }
+
+  /** A copy right behind the chip (own id and own settings, one undo step). */
+  function duplicateChip(c: SubWidgetV3) {
+    if (!layout || chips.length >= MAX_CHIPS) return;
+    const id = newChipId(layout, chips, drafts.usedIds);
+    const at = chips.findIndex((x) => x.id === c.id);
+    const copy = { ...structuredClone($state.snapshot(c)), id } as SubWidgetV3;
+    drafts.applySubheader([...chips.slice(0, at + 1), copy, ...chips.slice(at + 1)]);
+    notice = '';
+    selectChip(id);
+    say(t('editor.announce.duplicated', { title: chipTitle(c) }));
+    focusChip(id);
   }
 
   /** What an info_value chip is bound to, as text ("" : nothing). */
@@ -681,10 +727,15 @@
   }
 
   function removeChip(c: SubWidgetV3) {
-    drafts.applySubheader(chips.filter((x) => x.id !== c.id));
+    const rest = chips.filter((x) => x.id !== c.id);
+    const at = chips.findIndex((x) => x.id === c.id);
+    drafts.applySubheader(rest);
     notice = '';
     chipConfigId = null;
-    say(t('editor.announce.removed', { title: chipTitle(c) }));
+    if (selectedChipId === c.id) selectedChipId = null;
+    say(t('editor.announce.removed_undo', { title: chipTitle(c) }));
+    const next = rest[Math.min(at, rest.length - 1)];
+    if (next) focusChip(next.id);
   }
 
   // --- tabs ------------------------------------------------------------------
@@ -774,6 +825,12 @@
     if (e.key === 'Escape' && chipDrag?.active) {
       e.preventDefault();
       endChipDrag();
+      return;
+    }
+    if (e.key === 'Escape' && selectedChipId && !paletteOpen && !chipConfigId && !tabDialog && !confirmer.current) {
+      const id = selectedChipId;
+      selectedChipId = null;
+      focusChip(id);
       return;
     }
     if (e.key === 'Escape' && selectedId && !paletteOpen && !configOpen && !chipConfigId && !tabDialog && !confirmer.current) {
@@ -908,7 +965,10 @@
   <div
     class="workspace"
     onpointerdown={(e) => {
-      if (!(e.target as HTMLElement).closest('[data-edit-tile], button, input, select, [data-chip]')) selectedId = null;
+      if (!(e.target as HTMLElement).closest('[data-edit-tile], button, input, select, [data-chip]')) {
+        selectedId = null;
+        selectedChipId = null;
+      }
     }}
   >
     <div class="canvas" bind:this={canvas} style:max-width={WIDTH[drafts.ff]} data-form-factor={drafts.ff}>
@@ -922,16 +982,28 @@
               {@const conditional = !!visibleIfOf(c)}
               {@const dimmed = conditional && !chipConditionOk(c, capsById, $states)}
               {@const drop = chipDrag?.active && chipDrag.over === c.id ? (chipDrag.before ? 'before' : 'after') : ''}
+              {@const selected = selectedChipId === c.id}
               {#snippet bar()}
                 {#if editable}
-                  <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.subheader.left', { title })} data-move="-1"
-                    onclick={() => moveChipBy(c, -1)}><Icon path={mdiArrowLeft} size="1.1em" /></button>
-                  <button type="button" class="secondary icon" disabled={i === chips.length - 1} aria-label={t('editor.subheader.right', { title })} data-move="1"
-                    onclick={() => moveChipBy(c, 1)}><Icon path={mdiArrowRight} size="1.1em" /></button>
-                  <button type="button" class="secondary icon" aria-label={t('editor.settings_of', { title })}
-                    onclick={() => (chipConfigId = c.id)}><Icon path={mdiCog} size="1.1em" /></button>
-                  <button type="button" class="secondary icon" aria-label={t('editor.subheader.remove', { title })}
-                    onclick={() => removeChip(c)}><Icon path={mdiDelete} size="1.1em" /></button>
+                  <TileTools
+                    {title}
+                    below
+                    ongrip={(e) => chipDragStart(e, c.id, true)}
+                    gripMove={chipDragMove}
+                    gripUp={chipDragEnd}
+                    gripCancel={endChipDrag}
+                    onleft={() => moveChipBy(c, -1)}
+                    onright={() => moveChipBy(c, 1)}
+                    leftDisabled={i === 0}
+                    rightDisabled={i === chips.length - 1}
+                    canDuplicate={chips.length < MAX_CHIPS}
+                    onconfig={() => {
+                      selectChip(c.id);
+                      chipConfigId = c.id;
+                    }}
+                    onduplicate={() => duplicateChip(c)}
+                    onremove={() => removeChip(c)}
+                  />
                 {/if}
               {/snippet}
               {#if r}
@@ -947,8 +1019,16 @@
                   dragging={chipDrag?.active === true && chipDrag.id === c.id}
                   {drop}
                   {bar}
+                  {selected}
+                  role={editable ? 'group' : undefined}
+                  aria-roledescription={editable ? t('editor.chip') : undefined}
+                  aria-label={editable ? title : undefined}
+                  tabindex={editable ? 0 : undefined}
                   title={t('editor.subheader.drag', { title })}
                   data-chip={c.id}
+                  onclick={(e: MouseEvent) => {
+                    if (editable && !chipClickBlocked && !(e.target as HTMLElement).closest('.tools')) selectChip(c.id);
+                  }}
                   onpointerdown={(e: PointerEvent) => chipDragStart(e, c.id)}
                   onpointermove={chipDragMove}
                   onpointerup={chipDragEnd}
@@ -957,15 +1037,23 @@
                 />
               {:else}
                 <!-- A chip that cannot be shown (unknown type, nothing the viewer may see): its name, to fix or remove it. -->
-                <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_no_noninteractive_tabindex -->
                 <li
                   class="chip-fallback"
                   class:broken={chipBroken(c) !== null}
+                  class:selected
                   class:dragging={chipDrag?.active === true && chipDrag.id === c.id}
                   class:drop-before={drop === 'before'}
                   class:drop-after={drop === 'after'}
+                  role="group"
+                  aria-roledescription={t('editor.chip')}
+                  aria-label={title}
+                  tabindex={editable ? 0 : -1}
                   data-chip={c.id}
                   title={t('editor.subheader.drag', { title })}
+                  onclick={(e: MouseEvent) => {
+                    if (editable && !chipClickBlocked && !(e.target as HTMLElement).closest('.tools')) selectChip(c.id);
+                  }}
                   onpointerdown={(e) => chipDragStart(e, c.id)}
                   onpointermove={chipDragMove}
                   onpointerup={chipDragEnd}
@@ -973,7 +1061,7 @@
                   onkeydown={(e) => chipKey(e, c)}
                 >
                   <span class="chip-title">{title}</span>
-                  <div class="bar">{@render bar()}</div>
+                  {@render bar()}
                 </li>
               {/if}
             {/each}
@@ -1089,7 +1177,10 @@
                   onpreview={(target) => previewDrag(w, target)}
                   onresizepreview={(size) => previewSize(w, size)}
                   onduplicate={() => duplicate(w)}
-                  onselect={() => (selectedId = w.id)}
+                  onselect={() => {
+                    selectedId = w.id;
+                    selectedChipId = null;
+                  }}
                   onkey={(e) => onTileKey(e, w)}
                   onmove={(x, y) => moveTo(w, x, y)}
                   onmovesection={(sid, x, y) => moveAcross(w, sid, x, y)}
@@ -1487,18 +1578,28 @@
   .chip-title {
     margin-inline-end: var(--space-1);
   }
-  /* The controls under a chip: touch targets of 44 px. */
-  .chips :global(.bar) {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 2px;
+  .chip-fallback {
+    position: relative;
   }
-  .chips :global(.bar .icon) {
-    min-width: 2.75rem;
-    min-height: 2.75rem;
-    padding: var(--space-2);
-    border-radius: 999px;
+  .chip-fallback:focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  .chip-fallback.selected {
+    box-shadow: 0 0 0 2px var(--color-accent);
+  }
+  /* The toolbar (TileTools) of a broken chip shows like that of a preview chip. */
+  .chip-fallback:focus-within :global(.tools),
+  .chip-fallback.selected :global(.tools) {
+    display: flex;
+  }
+  .chip-fallback.dragging :global(.tools) {
+    display: none;
+  }
+  @media (hover: hover) {
+    .chip-fallback:hover :global(.tools) {
+      display: flex;
+    }
   }
   .field {
     display: grid;

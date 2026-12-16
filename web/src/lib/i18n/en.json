@@ -3111,6 +3111,7 @@
     "section_empty": "No widgets in this section yet.",
     "tile": "Tile",
     "tile_label": "{title}, column {x}, row {y}, size {w} × {h}",
+    "chip": "Badge",
     "tile_help": "Arrow keys move, Shift+arrow keys resize, Delete removes, Enter opens the settings.",
     "settings_of": "Settings of “{title}”",
     "remove_widget": "Remove “{title}”",

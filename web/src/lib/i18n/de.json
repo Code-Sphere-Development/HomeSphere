@@ -3111,6 +3111,7 @@
     "section_empty": "Noch keine Widgets in diesem Abschnitt.",
     "tile": "Kachel",
     "tile_label": "{title}, Spalte {x}, Zeile {y}, Größe {w} × {h}",
+    "chip": "Badge",
     "tile_help": "Pfeiltasten verschieben, Umschalt+Pfeiltasten ändern die Größe, Entf entfernt, Eingabetaste öffnet die Einstellungen.",
     "settings_of": "Einstellungen von „{title}“",
     "remove_widget": "„{title}“ entfernen",

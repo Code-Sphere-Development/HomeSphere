@@ -1331,3 +1331,145 @@ test('chips move with Alt + arrow keys on their controls and announce the positi
   await waitFor(() => expect(chipIds(container)).toEqual(['i2', 'i1', 'i3']));
   await waitFor(() => expect(screen.getByText(/an Position 2 von 3 verschoben/)).toBeTruthy());
 });
+
+// --- K5: a chip is edited like a tile: its toolbar (the same TileTools), opened by a click ---------
+
+const chipEl = (container: HTMLElement, id: string) => container.querySelector<HTMLElement>(`.chips [data-chip="${id}"]`)!;
+const toolbarOf = (chip: HTMLElement) => chip.querySelector<HTMLElement>('[role="toolbar"]')!;
+
+test('chip toolbar: the chip is a named group; a click selects it and shows the toolbar of the tiles (TileTools)', async () => {
+  const { container } = await chipEditor(threeChips());
+  const chip = chipEl(container, 'i2');
+  expect(chip.getAttribute('role')).toBe('group');
+  expect(chip.getAttribute('aria-label')).toBe('Info: Aufgaben');
+  expect(chip.getAttribute('tabindex')).toBe('0');
+  expect(chip.classList.contains('selected')).toBe(false);
+  await fireEvent.click(chip);
+  expect(chip.classList.contains('selected')).toBe(true);
+  const bar = toolbarOf(chip);
+  expect(bar.classList.contains('tools')).toBe(true);
+  for (const name of ['ziehen, um es zu verschieben', 'nach links', 'nach rechts', 'Einstellungen von', 'duplizieren', 'entfernen']) {
+    expect([...bar.querySelectorAll('button')].some((b) => b.getAttribute('aria-label')!.includes(name))).toBe(true);
+  }
+  // One chip at a time: selecting another moves the selection.
+  await fireEvent.click(chipEl(container, 'i3'));
+  expect(chip.classList.contains('selected')).toBe(false);
+  expect(chipEl(container, 'i3').classList.contains('selected')).toBe(true);
+});
+
+test('chip toolbar: Enter and Space select the focused chip, Escape closes the toolbar and keeps the focus on the chip', async () => {
+  const { container } = await chipEditor(threeChips());
+  const chip = chipEl(container, 'i1');
+  chip.focus();
+  await fireEvent.keyDown(chip, { key: 'Enter' });
+  expect(chip.classList.contains('selected')).toBe(true);
+  await fireEvent.keyDown(window, { key: 'Escape' });
+  expect(chip.classList.contains('selected')).toBe(false);
+  await waitFor(() => expect(document.activeElement).toBe(chip));
+  await fireEvent.keyDown(chip, { key: ' ' });
+  expect(chip.classList.contains('selected')).toBe(true);
+});
+
+test('chip toolbar: left/right buttons and the arrow keys move; undo restores each step', async () => {
+  const { container } = await chipEditor(threeChips());
+  await fireEvent.click(chipEl(container, 'i1'));
+  await fireEvent.click(within(toolbarOf(chipEl(container, 'i1'))).getByRole('button', { name: '„Info: Probleme“ nach rechts' }));
+  await waitFor(() => expect(chipIds(container)).toEqual(['i2', 'i1', 'i3']));
+  await fireEvent.keyDown(chipEl(container, 'i1'), { key: 'ArrowRight' });
+  await waitFor(() => expect(chipIds(container)).toEqual(['i2', 'i3', 'i1']));
+  await fireEvent.keyDown(chipEl(container, 'i1'), { key: 'ArrowLeft' });
+  await waitFor(() => expect(chipIds(container)).toEqual(['i2', 'i1', 'i3']));
+  await undo();
+  await waitFor(() => expect(chipIds(container)).toEqual(['i2', 'i3', 'i1']));
+  await undo();
+  await undo();
+  await waitFor(() => expect(chipIds(container)).toEqual(['i1', 'i2', 'i3']));
+});
+
+test('chip toolbar: settings opens the settings modal of the chip', async () => {
+  const { container } = await chipEditor(threeChips());
+  await fireEvent.click(chipEl(container, 'i2'));
+  await fireEvent.click(within(toolbarOf(chipEl(container, 'i2'))).getByRole('button', { name: 'Einstellungen von „Info: Aufgaben“' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(dialog.textContent).toContain('Info: Aufgaben');
+});
+
+test('chip toolbar: duplicate puts a copy with its own id and settings right behind; selected and focused', async () => {
+  const { container } = await chipEditor([
+    { id: 'i1', type: 'info_health' },
+    { id: 'i2', type: 'info_count', config: { display_type: 'light' } },
+    { id: 'i3', type: 'info_tasks' }
+  ]);
+  await fireEvent.click(chipEl(container, 'i2'));
+  await fireEvent.click(within(toolbarOf(chipEl(container, 'i2'))).getByRole('button', { name: /duplizieren/ }));
+  await waitFor(() => expect(chipIds(container)).toHaveLength(4));
+  const ids = chipIds(container) as string[];
+  expect([ids[0], ids[1], ids[3]]).toEqual(['i1', 'i2', 'i3']);
+  expect(new Set(ids).size).toBe(4);
+  const copy = chipEl(container, ids[2]);
+  expect(copy.classList.contains('selected')).toBe(true);
+  await waitFor(() => expect(document.activeElement).toBe(copy));
+  await fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { layout: { tabs: V3Tab[] } };
+  expect(put.layout.tabs[0].subheader[2]).toMatchObject({ type: 'info_count', config: { display_type: 'light' } });
+  await undo();
+  await waitFor(() => expect(chipIds(container)).toEqual(['i1', 'i2', 'i3']));
+});
+
+test('chip toolbar: duplicate is off at the maximum number of chips', async () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: `i${i + 1}`, type: 'info_health' }));
+  const { container } = await chipEditor(many);
+  await fireEvent.click(chipEl(container, 'i1'));
+  expect((within(toolbarOf(chipEl(container, 'i1'))).getByRole('button', { name: /duplizieren/ }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test('chip toolbar: delete removes the chip without a question, one undo brings it back; the Delete key too', async () => {
+  const { container } = await chipEditor(threeChips());
+  await fireEvent.click(chipEl(container, 'i2'));
+  await fireEvent.click(within(toolbarOf(chipEl(container, 'i2'))).getByRole('button', { name: /entfernen/ }));
+  await waitFor(() => expect(chipIds(container)).toEqual(['i1', 'i3']));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await undo();
+  await waitFor(() => expect(chipIds(container)).toEqual(['i1', 'i2', 'i3']));
+  await fireEvent.keyDown(chipEl(container, 'i3'), { key: 'Delete' });
+  await waitFor(() => expect(chipIds(container)).toEqual(['i1', 'i2']));
+});
+
+test('chip toolbar: a drag does not select the chip; a drag by the toolbar handle reorders', async () => {
+  const { container } = await chipEditor(threeChips());
+  const first = chipEl(container, 'i1');
+  pointer(first, 'pointerdown', 20, 20);
+  pointer(first, 'pointermove', 60, 25);
+  pointer(first, 'pointermove', 280, 25);
+  pointer(first, 'pointerup', 280, 25);
+  await fireEvent.click(first); // the click that follows a drag
+  await waitFor(() => expect(chipIds(container)).toEqual(['i2', 'i3', 'i1']));
+  expect(chipEl(container, 'i1').classList.contains('selected')).toBe(false);
+
+  await fireEvent.click(chipEl(container, 'i2'));
+  const grip = within(toolbarOf(chipEl(container, 'i2'))).getByRole('button', { name: /ziehen, um es zu verschieben/ });
+  pointer(grip, 'pointerdown', 20, 20);
+  pointer(grip, 'pointermove', 280, 25);
+  pointer(grip, 'pointerup', 280, 25);
+  await waitFor(() => expect(chipIds(container)).toEqual(['i3', 'i2', 'i1']));
+});
+
+test('chip toolbar: a chip hidden by its visibility rule stays editable (dimmed, with the badge)', async () => {
+  const sw = cap('s1', 'switch');
+  serveTabs({
+    phone: {
+      tabs: [egTab([{ id: 'i1', type: 'info_health', visible_if: { capability_id: 's1', op: 'eq', value: 'on' } } as V3Tab['subheader'][number]]), ogTab()],
+      revision: 1
+    }
+  });
+  const { container } = renderEditor([dev(sw, 'Schalter')]);
+  const chip = await waitFor(() => {
+    const el = container.querySelector<HTMLElement>('.chips [data-chip="i1"]');
+    if (!el) throw new Error('no chip');
+    return el;
+  });
+  expect(chip.classList.contains('dimmed')).toBe(true);
+  await fireEvent.click(chip);
+  expect(within(toolbarOf(chip)).getByRole('button', { name: /entfernen/ })).toBeTruthy();
+});

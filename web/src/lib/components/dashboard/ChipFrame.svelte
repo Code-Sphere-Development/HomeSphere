@@ -1,9 +1,11 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
+  import { mdiEyeOff } from '@mdi/js';
   import { currentState, sendCommand } from '$lib/devices';
   import type { SubWidget } from '$lib/dashboards';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
+  import Icon from '../Icon.svelte';
   import type { BoundCapability } from '$lib/widgets/contract';
   import { createHost } from '$lib/widgets/host';
   import type { RegisteredWidget } from '$lib/widgets/registry';
@@ -27,6 +29,7 @@
     conditional = false,
     dimmed = false,
     dragging = false,
+    selected = false,
     drop = '',
     bar,
     ...rest
@@ -42,10 +45,12 @@
     conditional?: boolean;
     /** The condition does not hold now (edit mode shows the chip dimmed). */
     dimmed?: boolean;
-    /** Edit mode: the chip's controls, in a small bar below it. */
+    /** Edit mode: the chip's floating toolbar (positioned against the chip). */
     bar?: Snippet;
     /** Edit mode: this chip is being dragged / the drop marker stands before or after it. */
     dragging?: boolean;
+    /** Edit mode: the chip is selected (its toolbar shows). */
+    selected?: boolean;
     drop?: '' | 'before' | 'after';
     /** Event handlers and data attributes for the chip's list item (the editor's drag). */
     [key: string]: unknown;
@@ -111,6 +116,7 @@
   class:drop-before={drop === 'before'}
   class:drop-after={drop === 'after'}
   class:editing={!!bar}
+  class:selected
   data-widget={widget.id}
   data-type={widget.type}
   {...rest}
@@ -124,9 +130,11 @@
     </svelte:boundary>
   </div>
   {#if conditional}
-    <span class="cond-badge" title={dimmed ? t('editor.visibility.badge_hidden_hint') : t('editor.visibility.badge_hint')}>{t('editor.visibility.badge')}</span>
+    <span class="cond-badge" title={dimmed ? t('editor.visibility.badge_hidden_hint') : t('editor.visibility.badge_hint')}
+      >{#if dimmed}<Icon path={mdiEyeOff} size="0.9em" /> {/if}{t('editor.visibility.badge')}</span
+    >
   {/if}
-  {#if bar}<div class="bar">{@render bar()}</div>{/if}
+  {#if bar}{@render bar()}{/if}
 </li>
 
 <style>
@@ -159,12 +167,9 @@
     opacity: 0.45;
   }
   /* Edit mode: a conditional chip is marked like a conditional tile. */
-  .chip.conditional.editing {
-    padding-top: 1.1rem;
-  }
   .cond-badge {
     position: absolute;
-    top: 0;
+    bottom: calc(-1 * var(--space-1));
     inset-inline-start: var(--space-2);
     padding: 0 var(--space-2);
     border-radius: 999px;
@@ -187,12 +192,29 @@
     cursor: grab;
     -webkit-user-select: none;
     user-select: none;
+    /* Touch: a swipe still scrolls the page; a long press drags. */
+    touch-action: pan-y;
+    -webkit-touch-callout: none;
   }
-  .bar {
+  .chip.editing:focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  .chip.selected .surface {
+    box-shadow: 0 0 0 2px var(--color-accent), var(--shadow-tile);
+  }
+  /* The toolbar (TileTools) shows on the selected chip, as on a tile. */
+  .chip.editing:focus-within :global(.tools),
+  .chip.selected :global(.tools) {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 2px;
+  }
+  .chip.dragging :global(.tools) {
+    display: none;
+  }
+  @media (hover: hover) {
+    .chip.editing:hover :global(.tools) {
+      display: flex;
+    }
   }
   .broken {
     padding: var(--space-2) var(--space-3);
