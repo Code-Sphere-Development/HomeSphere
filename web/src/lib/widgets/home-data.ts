@@ -388,6 +388,12 @@ export function trendOf(points: HistoryPoint[], current: number | null): Trend |
 
 export const OPENING_TYPES = ['door', 'window'] as const;
 export type OpeningState = 'open' | 'closed' | 'unknown';
+export interface OpeningMember {
+  capabilityId: string;
+  name: string;
+  state: OpeningState;
+  since: string | null;
+}
 export interface OpeningRow {
   capabilityId: string;
   name: string;
@@ -395,43 +401,102 @@ export interface OpeningRow {
   kind: 'door' | 'window';
   state: OpeningState;
   since: string | null;
+  /** Only for a contact group: the visible contacts (nested groups resolved), open ones first. */
+  members?: OpeningMember[];
 }
 
 const OPENING_ORDER: Record<OpeningState, number> = { open: 0, closed: 1, unknown: 2 };
+
+const isOpeningCap = (cap: Capability): boolean => cap.type === 'binary_sensor' && (cap.display_type === 'door' || cap.display_type === 'window');
 
 /**
  * Doors and windows (binary sensors of display type door/window), open ones
  * first (longest open first), then closed ones by room and name, unknown last.
  * config: area_ids, include_ids (non-empty: only these, in this order),
- * exclude_ids.
+ * exclude_ids, `combine_groups` (default on): a contact group the viewer sees
+ * is ONE row (open if one member is open, the time is that of the earliest
+ * open member) and its members are not listed again; a contact in no shown
+ * group stays a row of its own, one in two groups is in both. Of nested
+ * groups only the outermost shows (a group whose members all belong to a
+ * larger shown group is that group's member). A group is in a room if it or
+ * one of its members is.
  */
 export function openingRows(devices: Device[], live: Live, config: Record<string, unknown>): OpeningRow[] {
   const areas = areaFilter(config);
   const include = idList(config, 'include_ids');
   const exclude = new Set(idList(config, 'exclude_ids'));
-  const rows: OpeningRow[] = [];
-  for (const { device, cap } of visibleCaps(devices)) {
-    if (cap.type !== 'binary_sensor' || (cap.display_type !== 'door' && cap.display_type !== 'window') || !inAreas(device, areas)) continue;
-    if (exclude.has(cap.id) || (include.length > 0 && !include.includes(cap.id))) continue;
-    const s = stateOf(cap, live);
+  const combine = config.combine_groups !== false;
+  const listed = (id: string) => !exclude.has(id) && (include.length === 0 || include.includes(id));
+  const toState = (s: CapabilityState): OpeningState => {
     const on = s.availability === 'unavailable' ? undefined : bool(s.reported, 'on');
-    rows.push({
-      capabilityId: cap.id,
-      name: rowName(device, cap),
-      area: areaName(device),
-      kind: cap.display_type,
-      state: on === undefined ? 'unknown' : on ? 'open' : 'closed',
-      since: s.reported_at
+    return on === undefined ? 'unknown' : on ? 'open' : 'closed';
+  };
+  const rows: OpeningRow[] = [];
+  const byCap = new Map<string, { device: Device; cap: Capability }>();
+  for (const e of visibleCaps(devices)) byCap.set(e.cap.id, e);
+  for (const { device, cap } of visibleCaps(devices)) {
+    if (!isOpeningCap(cap) || !inAreas(device, areas) || !listed(cap.id)) continue;
+    const s = stateOf(cap, live);
+    rows.push({ capabilityId: cap.id, name: rowName(device, cap), area: areaName(device), kind: cap.display_type as 'door' | 'window', state: toState(s), since: s.reported_at });
+  }
+  const covered = new Set<string>();
+  const groups: OpeningRow[] = [];
+  if (combine) {
+    for (const device of devices) {
+      if (!device.is_group) continue;
+      for (const cap of device.capabilities) {
+        if (cap.level === 'none' || !isOpeningCap(cap) || !cap.members || cap.members.length === 0 || !listed(cap.id)) continue;
+        const members: OpeningMember[] = [];
+        let inRoom = inAreas(device, areas);
+        for (const id of cap.members) {
+          const m = byCap.get(id);
+          if (!m) continue;
+          const s = stateOf(m.cap, live);
+          members.push({ capabilityId: id, name: rowName(m.device, m.cap), state: toState(s), since: s.reported_at });
+          if (inAreas(m.device, areas)) inRoom = true;
+        }
+        if (members.length === 0 || !inRoom) continue;
+        const anyOpen = members.some((m) => m.state === 'open');
+        const known = members.some((m) => m.state !== 'unknown');
+        const state: OpeningState = anyOpen ? 'open' : !known || stateOf(cap, live).availability === 'unavailable' ? 'unknown' : 'closed';
+        const times = members.filter((m) => m.state === 'open' && m.since).map((m) => new Date(m.since as string).getTime());
+        members.sort((a, b) => OPENING_ORDER[a.state] - OPENING_ORDER[b.state] || compareNames(a.name, b.name) || a.capabilityId.localeCompare(b.capabilityId));
+        groups.push({
+          capabilityId: cap.id,
+          name: rowName(device, cap),
+          area: areaName(device),
+          kind: cap.display_type as 'door' | 'window',
+          state,
+          since: times.length > 0 ? new Date(Math.min(...times)).toISOString() : null,
+          members
+        });
+      }
+    }
+    // Nested: a group whose contacts are all in a larger group is that group's member.
+    const sets = groups.map((g) => new Set(g.members!.map((m) => m.capabilityId)));
+    groups.forEach((g, i) => {
+      if (sets.some((o, j) => j !== i && o.size > sets[i].size && [...sets[i]].every((id) => o.has(id)))) return;
+      rows.push(g);
+      for (const m of g.members!) covered.add(m.capabilityId);
     });
   }
+  const shown = rows.filter((r) => r.members || !covered.has(r.capabilityId));
   const at = (r: OpeningRow) => (r.since ? new Date(r.since).getTime() : Number.POSITIVE_INFINITY);
-  if (include.length > 0) return sortByIncludeOrder(rows, include);
-  return rows.sort((a, b) => {
+  if (include.length > 0) return sortByIncludeOrder(shown, include);
+  return shown.sort((a, b) => {
     if (a.state !== b.state) return OPENING_ORDER[a.state] - OPENING_ORDER[b.state];
     if (a.state === 'open' && at(a) !== at(b)) return at(a) < at(b) ? -1 : 1;
     return compareAreaNames(a.area, b.area) || compareNames(a.name, b.name) || a.capabilityId.localeCompare(b.capabilityId);
   });
 }
 
-/** The number of open doors and windows. */
-export const openCount = (rows: OpeningRow[]): number => rows.filter((r) => r.state === 'open').length;
+/** The number of open doors and windows: physical contacts, each once, however many rows or groups hold it. */
+export function openCount(rows: OpeningRow[]): number {
+  const ids = new Set<string>();
+  for (const r of rows) {
+    if (r.members) {
+      for (const m of r.members) if (m.state === 'open') ids.add(m.capabilityId);
+    } else if (r.state === 'open') ids.add(r.capabilityId);
+  }
+  return ids.size;
+}

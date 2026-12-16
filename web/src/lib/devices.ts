@@ -26,6 +26,8 @@ export interface Capability {
   require_pin: boolean;
   confirms_state: boolean;
   attributes: Record<string, unknown>;
+  /** Groups only: the leaf capabilities (nested groups resolved) the user may see. */
+  members?: string[];
   level: string; // none | view | control
   state: CapabilityState;
   /** The commands the core accepts (for groups: over the members the user sees). */

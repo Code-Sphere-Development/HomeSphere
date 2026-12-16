@@ -2717,7 +2717,12 @@
       "open": "open",
       "open_since": "open {since}",
       "closed": "closed",
-      "closed_short": "closed"
+      "closed_short": "closed",
+      "open_of": "{open} of {total} open",
+      "members_window": "{n} windows",
+      "members_window_one": "1 window",
+      "members_door": "{n} doors",
+      "members_door_one": "1 door"
     },
     "battery": {
       "charging": "charging",
@@ -3011,6 +3016,7 @@
       "include_ids": "Only these sensors",
       "exclude_ids": "Hide these sensors",
       "show_closed": "Show closed ones",
+      "combine_groups": "Combine groups",
       "warn_below": "Warning below (%)",
       "critical_below": "Critical below (%)",
       "only_low": "Only weak batteries",

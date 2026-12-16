@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiDoorClosed, mdiDoorOpen, mdiHelpCircleOutline, mdiWindowClosedVariant, mdiWindowOpenVariant } from '@mdi/js';
+  import { mdiChevronDown, mdiDoorClosed, mdiDoorOpen, mdiHelpCircleOutline, mdiWindowClosedVariant, mdiWindowOpenVariant } from '@mdi/js';
   import { onMount } from 'svelte';
   import { now } from '$lib/calendar/store.svelte';
   import Icon from '$lib/components/Icon.svelte';
@@ -9,7 +9,7 @@
   import { deviceSource } from '../device-source';
   import { entryIcon, entryName, shows } from '../display';
   import { fitRows } from '../fit-rows';
-  import { openCount, openingRows, sinceText, type OpeningRow } from '../home-data';
+  import { openCount, openingRows, sinceText, type OpeningMember, type OpeningRow } from '../home-data';
 
   /**
    * `opening_list` (Fenster & Türen): the door and window sensors, open ones
@@ -44,7 +44,31 @@
 
   const icon = (r: OpeningRow) =>
     r.state === 'unknown' ? mdiHelpCircleOutline : r.kind === 'door' ? (r.state === 'open' ? mdiDoorOpen : mdiDoorClosed) : r.state === 'open' ? mdiWindowOpenVariant : mdiWindowClosedVariant;
+  const uid = $props.id();
+  let expanded = $state<Record<string, boolean>>({});
+  const toggle = (id: string) => (expanded[id] = !expanded[id]);
+  const openIn = (r: OpeningRow) => r.members?.filter((m) => m.state === 'open').length ?? 0;
+  /** "3 Fenster" / "1 Tür": how many contacts the viewer sees in a group. */
+  const countText = (r: OpeningRow) => {
+    const n = r.members?.length ?? 0;
+    return host.t(`widgets.openings.members_${r.kind}${n === 1 ? '_one' : ''}`, { n });
+  };
+  const sub = (r: OpeningRow) => (showArea && r.area ? `${r.area} · ${countText(r)}` : countText(r));
+  const memberIcon = (m: OpeningMember, kind: 'door' | 'window') =>
+    m.state === 'unknown' ? mdiHelpCircleOutline : kind === 'door' ? (m.state === 'open' ? mdiDoorOpen : mdiDoorClosed) : m.state === 'open' ? mdiWindowOpenVariant : mdiWindowClosedVariant;
+  const memberStatus = (m: OpeningMember) =>
+    m.state === 'unknown' ? host.t('state.unknown') : m.state === 'open' ? sinceText(m.since, at, host.t) || host.t('widgets.openings.open') : host.t('widgets.openings.closed');
+  /** The group's state, "1 von 3 offen" or "geschlossen"; `since` is the earliest open member's time. */
+  const groupStatus = (r: OpeningRow) => {
+    if (r.state === 'unknown') return host.t('state.unknown');
+    if (r.state === 'closed') return host.t('widgets.openings.closed');
+    return host.t('widgets.openings.open_of', { open: openIn(r), total: r.members?.length ?? 0 });
+  };
   const status = (r: OpeningRow) => {
+    if (r.members) {
+      const since = r.state === 'open' ? sinceText(r.since, at, host.t) : '';
+      return since ? `${groupStatus(r)}, ${since}` : groupStatus(r);
+    }
     if (r.state === 'unknown') return host.t('state.unknown');
     const since = sinceText(r.since, at, host.t);
     return r.state === 'open' ? (since ? host.t('widgets.openings.open_since', { since }) : host.t('widgets.openings.open')) : host.t('widgets.openings.closed');
@@ -53,7 +77,7 @@
   const shortOpen = (r: OpeningRow) => sinceText(r.since, at, host.t) || host.t('widgets.openings.open');
 </script>
 
-<div class="openings" use:fitRows={(n) => host.t('widgets.more_rows', { n })}>
+<div class="openings" use:fitRows={{ text: (n) => host.t('widgets.more_rows', { n }), rows: 'ul.rows > li' }}>
   <div class="summary" data-warn={open > 0}>
     {#if all.length > 0}
       <strong class="big">{open > 0 ? host.t('widgets.openings.open_count', { n: open }) : host.t('widgets.openings.all_closed')}</strong>
@@ -72,9 +96,47 @@
   {:else if rows.length === 0}
     <p class="meta">{host.t(all.length > 0 ? 'widgets.openings.all_closed' : 'widgets.openings.empty')}</p>
   {:else}
-    <ul class:grid style:--cols={columns}>
+    <ul class="rows" class:grid style:--cols={columns}>
       {#each rows as r (r.capabilityId)}
-        {#if grid}
+        {#if r.members}
+          {@const isOpen = !!expanded[r.capabilityId]}
+          <li class="group" class:cell={grid} data-state={r.state} data-group="true" title={status(r)}>
+            <button type="button" class="row" class:no-icon={!showIcon && !grid} aria-expanded={isOpen} aria-controls="{uid}-{r.capabilityId}" onclick={() => toggle(r.capabilityId)}>
+              {#if showIcon || grid}<Icon path={iconOf(r)} size={grid ? '1.5em' : undefined} />{/if}
+              <span class="who">
+                <span class="name">{entryName(config, r.capabilityId, r.name)}</span>
+                {#if !grid}<span class="meta">{sub(r)}</span>{/if}
+                {#if grid}<span class="sr">{status(r)}</span>{/if}
+              </span>
+              {#if showStatus || grid}
+                <span class="status" class:chevron-only={grid}>
+                  {#if !grid}
+                    <span class="stack">
+                      {#if r.state === 'closed'}
+                        <span class="long">{groupStatus(r)}</span><span class="short" aria-hidden="true">{host.t('widgets.openings.closed_short')}</span>
+                      {:else}
+                        <span>{groupStatus(r)}</span>
+                        {#if r.state === 'open' && sinceText(r.since, at, host.t)}<span class="since">{sinceText(r.since, at, host.t)}</span>{/if}
+                      {/if}
+                    </span>
+                  {/if}
+                  <span class="chev" class:turned={isOpen}><Icon path={mdiChevronDown} size="1.2em" /></span>
+                </span>
+              {/if}
+            </button>
+            {#if isOpen}
+              <ul class="members" id="{uid}-{r.capabilityId}">
+                {#each r.members as m (m.capabilityId)}
+                  <li data-state={m.state}>
+                    <Icon path={memberIcon(m, r.kind)} size="1.1em" />
+                    <span class="name">{m.name}</span>
+                    <span class="status">{memberStatus(m)}</span>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </li>
+        {:else if grid}
           <li class="cell" data-state={r.state} title={status(r)}>
             <Icon path={iconOf(r)} size="1.5em" label={status(r)} />
             <span class="name">{entryName(config, r.capabilityId, r.name)}</span>
@@ -134,7 +196,8 @@
     display: grid;
     gap: var(--space-2);
   }
-  li {
+  li:not(.group),
+  .row {
     position: relative;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -172,6 +235,90 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+  /* A group row is a button (opens the member list); same look as a plain row, 44 px high. */
+  .row {
+    width: 100%;
+    min-height: 2.75rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    border-radius: var(--radius-s, 0.375rem);
+  }
+  .row:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  .row.no-icon {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .stack {
+    display: grid;
+    justify-items: end;
+    line-height: 1.2;
+  }
+  .since {
+    font-size: var(--font-size-s);
+    font-weight: 400;
+  }
+  .status:has(.stack) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .chev {
+    display: inline-flex;
+    transition: transform 0.15s;
+  }
+  .chev.turned {
+    transform: rotate(180deg);
+  }
+  .members {
+    margin: var(--space-1) 0 var(--space-1) var(--space-6, 1.5rem);
+    font-size: var(--font-size-s);
+    gap: var(--space-1);
+  }
+  .members li {
+    min-height: 1.75rem;
+    gap: var(--space-2);
+  }
+  .members li[data-state='open'] {
+    color: var(--color-warn);
+  }
+  .members li[data-state='closed'],
+  .members li[data-state='unknown'] {
+    color: var(--color-text-muted);
+  }
+  .members .name {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  li.group.cell {
+    display: block;
+  }
+  li.cell .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    text-align: center;
+    gap: var(--space-1);
+  }
+  li.cell .row .who {
+    justify-items: center;
+  }
+  li.cell .row .status {
+    display: inline-flex;
+    justify-content: center;
+  }
+  li.cell .members {
+    text-align: left;
+    margin-left: 0;
   }
   li.no-icon {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -218,7 +365,8 @@
   }
   /* Narrow: the room is dropped, "closed" shrinks to "zu". */
   @container tile (max-width: 19rem) {
-    li {
+    li:not(.group),
+    .row {
       gap: 0 var(--space-2);
     }
     .status {
@@ -240,7 +388,8 @@
   }
   /* Narrow: the status moves below the name. */
   @container tile (max-width: 14rem) {
-    li {
+    li:not(.group),
+    .row {
       grid-template-columns: auto minmax(0, 1fr);
     }
     .status {
@@ -250,10 +399,12 @@
   }
   /* One column: no icon, name over status. */
   @container tile (max-width: 8rem) {
-    li {
+    li:not(.group),
+    .row {
       grid-template-columns: minmax(0, 1fr);
     }
-    li :global(svg) {
+    li :global(svg),
+    .row > :global(svg) {
       display: none;
     }
     .status {
