@@ -11,6 +11,10 @@
 // server are kept: an identifying User-Agent, a cache of at least seven
 // days, no prefetching, at most two requests at a time and a rate limit per
 // user.
+//
+// Besides the image tiles the package serves the vector map (see vector.go):
+// vector tiles, TileJSON, glyphs and sprites of OpenStreetMap's Shortbread
+// service, from fixed upstream addresses and through the same hardening.
 package maptiles
 
 import (
@@ -161,8 +165,13 @@ type Service struct {
 	// MaxCacheBytes defaults to DefaultMaxCacheBytes.
 	MaxCacheBytes int64
 
+	// VectorBase is the address of the vector tile service; only tests set
+	// it (an administrator cannot), empty means DefaultVectorBase.
+	VectorBase string
+
 	initOnce sync.Once
 	sem      chan struct{}
+	vsem     chan struct{}
 
 	mu       sync.Mutex
 	inflight map[string]*flight
@@ -185,6 +194,7 @@ type bucket struct {
 func (s *Service) init() {
 	s.initOnce.Do(func() {
 		s.sem = make(chan struct{}, parallelFetches)
+		s.vsem = make(chan struct{}, parallelVectorFetches)
 		s.inflight = map[string]*flight{}
 		s.buckets = map[string]*bucket{}
 		if s.Now == nil {
@@ -243,7 +253,9 @@ func (s *Service) Get(ctx context.Context, user string, z, x, y int) (Tile, erro
 		}
 		return Tile{}, ErrRateLimited
 	}
-	t, err := s.fetchOnce(ctx, path, cfg.Template, z, x, y)
+	t, err := s.once(ctx, path, func(ctx context.Context) (Tile, error) {
+		return s.fetch(ctx, path, cfg.Template, z, x, y)
+	})
 	if err != nil {
 		if haveCached {
 			return cached, nil // better old than none
@@ -277,11 +289,11 @@ func (s *Service) take(user string) bool {
 	return true
 }
 
-// fetchOnce lets one request per tile go to the tile server; the others
-// wait for its answer.
-func (s *Service) fetchOnce(ctx context.Context, path, template string, z, x, y int) (Tile, error) {
+// once lets one request per key go to the tile server; the others wait for
+// its answer.
+func (s *Service) once(ctx context.Context, key string, fn func(context.Context) (Tile, error)) (Tile, error) {
 	s.mu.Lock()
-	if f, ok := s.inflight[path]; ok {
+	if f, ok := s.inflight[key]; ok {
 		s.mu.Unlock()
 		select {
 		case <-f.done:
@@ -291,38 +303,42 @@ func (s *Service) fetchOnce(ctx context.Context, path, template string, z, x, y 
 		}
 	}
 	f := &flight{done: make(chan struct{})}
-	s.inflight[path] = f
+	s.inflight[key] = f
 	s.mu.Unlock()
 	// The fetch must not die with the first caller's request: the others wait for it.
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout+2*time.Second)
 	defer cancel()
-	f.tile, f.err = s.fetch(fctx, path, template, z, x, y)
+	f.tile, f.err = fn(fctx)
 	s.mu.Lock()
-	delete(s.inflight, path)
+	delete(s.inflight, key)
 	s.mu.Unlock()
 	close(f.done)
 	return f.tile, f.err
 }
 
-func (s *Service) fetch(ctx context.Context, path, template string, z, x, y int) (Tile, error) {
+// download GETs rawURL with a slot of sem held and returns the status, the
+// headers and, for status 200, the body (at most max bytes after decoding:
+// Go undoes a gzip Content-Encoding itself, so the limit holds for the
+// decompressed size). Nothing of the user's request is passed on: no
+// cookies, no Authorization, no Referer, only what identifies HomeSphere.
+// Redirects stay within the host of rawURL.
+func (s *Service) download(ctx context.Context, sem chan struct{}, rawURL, accept string, max int64) (int, http.Header, []byte, error) {
 	select {
-	case s.sem <- struct{}{}:
-		defer func() { <-s.sem }()
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
 	case <-ctx.Done():
-		return Tile{}, ctx.Err()
+		return 0, nil, nil, ctx.Err()
 	}
 	base, err := s.Client()
 	if err != nil {
-		return Tile{}, fmt.Errorf("%w: %v", ErrUpstream, err)
+		return 0, nil, nil, fmt.Errorf("%w: %v", ErrUpstream, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fill(template, z, x, y), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return Tile{}, fmt.Errorf("%w: %v", ErrUpstream, err)
+		return 0, nil, nil, fmt.Errorf("%w: %v", ErrUpstream, err)
 	}
-	// Nothing of the user's request is passed on: no cookies, no
-	// Authorization, no Referer, only what identifies HomeSphere.
 	req.Header.Set("User-Agent", s.UserAgent)
-	req.Header.Set("Accept", "image/png,image/*;q=0.8")
+	req.Header.Set("Accept", accept)
 	host := req.URL.Host
 	client := *base
 	client.Timeout = fetchTimeout
@@ -338,21 +354,32 @@ func (s *Service) fetch(ctx context.Context, path, template string, z, x, y int)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return Tile{}, fmt.Errorf("%w: %s", ErrUpstream, redact(err))
+		return 0, nil, nil, fmt.Errorf("%w: %s", ErrUpstream, redact(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return Tile{}, fmt.Errorf("%w: HTTP %d", ErrUpstream, resp.StatusCode)
+		return resp.StatusCode, resp.Header, nil, nil
 	}
-	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "image/") {
-		return Tile{}, fmt.Errorf("%w: not an image", ErrUpstream)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxTileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
-		return Tile{}, fmt.Errorf("%w: %s", ErrUpstream, redact(err))
+		return 0, nil, nil, fmt.Errorf("%w: %s", ErrUpstream, redact(err))
 	}
-	if len(data) > MaxTileBytes {
-		return Tile{}, fmt.Errorf("%w: tile too large", ErrUpstream)
+	if int64(len(data)) > max {
+		return 0, nil, nil, fmt.Errorf("%w: answer too large", ErrUpstream)
+	}
+	return resp.StatusCode, resp.Header, data, nil
+}
+
+func (s *Service) fetch(ctx context.Context, path, template string, z, x, y int) (Tile, error) {
+	status, header, data, err := s.download(ctx, s.sem, fill(template, z, x, y), "image/png,image/*;q=0.8", MaxTileBytes)
+	if err != nil {
+		return Tile{}, err
+	}
+	if status != http.StatusOK {
+		return Tile{}, fmt.Errorf("%w: HTTP %d", ErrUpstream, status)
+	}
+	if ct := header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "image/") {
+		return Tile{}, fmt.Errorf("%w: not an image", ErrUpstream)
 	}
 	ct, ok := imageType(data)
 	if !ok {
