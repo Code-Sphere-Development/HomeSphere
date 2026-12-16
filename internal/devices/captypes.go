@@ -205,6 +205,21 @@ func ValidTextPattern(p string) bool {
 	return err == nil && re.NumSubexp() <= TextMaxPatternGroups
 }
 
+// AdminOnly reports whether the plugin marked a capability (attribute
+// "admin_only": true) as one only administrators may command: device
+// settings such as a child lock or a valve calibration. Everyone with the
+// right to view it still sees its state; Execute refuses the others and
+// the API offers them no commands.
+func AdminOnly(attrs json.RawMessage) bool {
+	if !strings.Contains(string(attrs), `"admin_only"`) {
+		return false
+	}
+	var a struct {
+		AdminOnly bool `json:"admin_only"`
+	}
+	return json.Unmarshal(attrs, &a) == nil && a.AdminOnly
+}
+
 // CommandsFor returns the commands one capability accepts: those of its
 // type, without optional ones its attributes (a JSON object) do not enable,
 // and with parameters bounded by the attributes (text length and pattern,

@@ -158,8 +158,8 @@ type binding struct {
 	// of config exposes): Setting marks them, so they never count as the
 	// device's main function; RangeMin/RangeMax bound a number; for a select
 	// Modes lists the options; a button sends On as the value of Prop.
-	Setting            bool
-	RangeMin, RangeMax *float64
+	Setting                       bool
+	RangeMin, RangeMax, RangeStep *float64
 }
 
 // extraStateKeys are merged into the state of every capability of a device

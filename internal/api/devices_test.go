@@ -369,6 +369,36 @@ func TestDeviceViewCommands(t *testing.T) {
 	}
 }
 
+// A setting (attribute admin_only) is visible with its state to everyone
+// who may view it, but offers commands to administrators only; a command
+// from a user with control is refused.
+func TestAdminOnlyCapabilityOffersNoCommandsToUsers(t *testing.T) {
+	e := newEnv(t)
+	b, uid := e.signedIn("anna", false)
+	admin, _ := e.signedIn("admin", true)
+	cal := devices.PluginCapability{ExternalID: "trv.cal", Key: "calibrate", Name: "calibrate", Type: devices.CapButton,
+		Attributes: map[string]any{"admin_only": true}}
+	dev, c := e.simDevice("trv", cal)
+	e.grant(policy.Grant{UserID: uid, Target: policy.TargetDevice, TargetID: dev, Level: policy.LevelControl})
+	commands := func(br *browser) []any {
+		t.Helper()
+		r := br.do("GET", "/api/v1/devices/"+dev, nil)
+		if r.status != 200 {
+			t.Fatalf("%d %s", r.status, r.raw)
+		}
+		return r.body["capabilities"].([]any)[0].(map[string]any)["commands"].([]any)
+	}
+	if got := commands(b); len(got) != 0 {
+		t.Errorf("anna is offered %v", got)
+	}
+	if got := commands(admin); len(got) != 1 || got[0] != "press" {
+		t.Errorf("admin is offered %v", got)
+	}
+	if r := b.do("POST", "/api/v1/capabilities/"+c["trv.cal"]+"/command", map[string]any{"name": "press"}); r.status != 403 {
+		t.Errorf("anna's command: %d %s", r.status, r.raw)
+	}
+}
+
 // The "sources" attribute (the phones behind a person) lists only what the
 // viewer may see: a hidden source does not exist for them, not even as an ID.
 func TestSourcesAttributeHidesInvisibleCapabilities(t *testing.T) {

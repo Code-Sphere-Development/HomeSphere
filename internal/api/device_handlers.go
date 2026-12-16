@@ -157,6 +157,9 @@ func (s *server) viewDevices(r *http.Request, list []devices.DeviceView) ([]devi
 			c.Attributes = attrs
 			if !d.IsGroup {
 				c.Commands = commandNames(devices.CommandsFor(devices.CapType(c.Type), c.Attributes))
+				if devices.AdminOnly(c.Attributes) && !ActorFrom(ctx).Subject.IsAdmin {
+					c.Commands = []string{} // a setting: visible, but only administrators command it
+				}
 				continue
 			}
 			specs, err := s.deps.Devices.OfferedCommands(ctx, ActorFrom(ctx), c.ID)

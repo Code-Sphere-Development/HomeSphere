@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -119,6 +120,48 @@ func TestSettingCommandsAndState(t *testing.T) {
 	}
 	if _, ok := get("calibrate").state(map[string]any{"calibrate": "calibrate"}); ok {
 		t.Error("a button has no state")
+	}
+}
+
+// Settings that can be commanded are marked for the core as admin only;
+// capabilities the device had before are not, and read-only settings need
+// no mark (everybody who may view the device may read them).
+func TestSettingsAreAdminOnly(t *testing.T) {
+	d, _ := mapDevice(fixture(t, "aqara_e1_srts_a01_full"), "en")
+	for _, c := range d.Capabilities {
+		want := slices.Contains([]string{"child_lock", "sensor", "external_temperature_input", "calibrate", "window_detection",
+			"valve_detection", "away_preset_temperature", "schedule", "identify"}, c.Key)
+		if got := c.Attributes["admin_only"] == true; got != want {
+			t.Errorf("%s: admin_only = %v, want %v", c.Key, got, want)
+		}
+	}
+}
+
+func TestNumberSettingBoundsAndStep(t *testing.T) {
+	lo, hi, step := -10.0, 35.0, 0.5
+	b := binding{Prop: "x", Type: pluginsdk.TypeNumber, RangeMin: &lo, RangeMax: &hi, RangeStep: &step, CapID: "d/x"}
+	for in, want := range map[float64]float64{12: 12, 12.2: 12, 12.3: 12.5, -10: -10, 35: 35} {
+		got, err := commandPayload(b, "set_value", map[string]any{"value": in})
+		if err != nil || got["x"] != want {
+			t.Errorf("%v -> %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []float64{-10.1, 35.1, math.NaN(), math.Inf(1)} {
+		if _, err := commandPayload(b, "set_value", map[string]any{"value": in}); err == nil {
+			t.Errorf("%v accepted", in)
+		}
+	}
+	// Without any declared bound nothing is accepted; one bound is enough.
+	open := binding{Prop: "x", Type: pluginsdk.TypeNumber, CapID: "d/x"}
+	if _, err := commandPayload(open, "set_value", map[string]any{"value": 5.0}); err == nil {
+		t.Error("a number without range accepted")
+	}
+	open.RangeMax = &hi
+	if _, err := commandPayload(open, "set_value", map[string]any{"value": 5.0}); err != nil {
+		t.Errorf("one bound: %v", err)
+	}
+	if _, err := commandPayload(open, "set_value", map[string]any{"value": 40.0}); err == nil {
+		t.Error("above the max accepted")
 	}
 }
 

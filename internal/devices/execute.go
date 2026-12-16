@@ -587,6 +587,15 @@ func (ec *execCtx) prepare(ctx context.Context, t execTarget, cmd Command) (*pla
 	case lv < policy.LevelControl:
 		return nil, ResultForbidden, ErrForbidden
 	}
+	if AdminOnly(t.cap.Attributes) {
+		admin, err := ec.r.engine.IsAdmin(ctx, ec.actor)
+		if err != nil {
+			return nil, ResultError, err
+		}
+		if !admin {
+			return nil, ResultForbidden, ErrForbidden
+		}
+	}
 	norm, err := validateCommand(CommandsFor(t.cap.Type, t.cap.Attributes), cmd)
 	if err != nil {
 		return nil, ResultInvalidCommand, err

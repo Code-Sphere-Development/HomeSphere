@@ -103,6 +103,23 @@ func (e *Engine) Level(ctx context.Context, a Actor, c CapRef) (Level, error) {
 	return eval(c), nil
 }
 
+// IsAdmin reports whether the actor is an enabled administrator (the user
+// behind a token or an automation included) or the system. It resolves the
+// user afresh, so a changed role takes effect at once.
+func (e *Engine) IsAdmin(ctx context.Context, a Actor) (bool, error) {
+	switch a.Kind {
+	case ActorSystem:
+		return true, nil
+	case ActorUser, ActorToken:
+		sub, err := e.users.GetSubject(ctx, a.UserID)
+		if err != nil {
+			return false, err
+		}
+		return sub.IsAdmin && !sub.Disabled, nil
+	}
+	return false, nil
+}
+
 // Evaluator resolves the actor's subject once and returns a function that
 // answers Level queries from the grants loaded now and a fixed point in time.
 // Use it when many capabilities are checked in one pass (listings); the rules

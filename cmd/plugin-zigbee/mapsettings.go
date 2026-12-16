@@ -18,7 +18,8 @@ import (
 // All of them are created disabled (Diagnostic) so a device does not get a
 // pile of new rows; an administrator enables the ones needed. Buttons are
 // the exception (nothing to read, one deliberate action), except "identify".
-// They carry no display hint: generated dashboards (Raumklima, Sicherheit …)
+// Commands on them are for administrators only (attribute "admin_only",
+// enforced by the core). They carry no display hint: generated dashboards (Raumklima, Sicherheit …)
 // pick capabilities by display type and so never show them.
 
 // settingsGroup is the box of the administration's device page.
@@ -46,7 +47,7 @@ func (m *mapper) setting(e z2mExpose) {
 	case "numeric":
 		if e.settable() {
 			c.Type = pluginsdk.TypeNumber
-			b.RangeMin, b.RangeMax = e.ValueMin, e.ValueMax
+			b.RangeMin, b.RangeMax, b.RangeStep = e.ValueMin, e.ValueMax, e.ValueStep
 			if e.ValueMin != nil {
 				attrs["min"] = *e.ValueMin
 			}
@@ -91,6 +92,13 @@ func (m *mapper) setting(e z2mExpose) {
 	}
 	if c.Type != pluginsdk.TypeButton {
 		attrs["group"] = settingsGroup.in(m.loc)
+	}
+	switch c.Type {
+	case pluginsdk.TypeSwitch, pluginsdk.TypeNumber, pluginsdk.TypeSelect, pluginsdk.TypeButton:
+		// Settings were administrators' business (plugin page) before: the
+		// core takes commands for these from administrators only. Reading
+		// the value stays with everyone who may view the device.
+		attrs["admin_only"] = true
 	}
 	if len(attrs) > 0 {
 		c.Attributes = attrs

@@ -71,18 +71,7 @@ func commandPayload(b binding, name string, args map[string]any) (map[string]any
 		return fanCommand(b, name, args)
 	case pluginsdk.TypeNumber:
 		if name == "set_value" {
-			lo, hi := math.Inf(-1), math.Inf(1)
-			if b.RangeMin != nil {
-				lo = *b.RangeMin
-			}
-			if b.RangeMax != nil {
-				hi = *b.RangeMax
-			}
-			v, err := inRange(args, "value", lo, hi)
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{b.Prop: v}, nil
+			return numberCommand(b, args)
 		}
 	case pluginsdk.TypeSelect:
 		if name == "select_option" {
@@ -98,6 +87,39 @@ func commandPayload(b binding, name string, args map[string]any) (map[string]any
 		}
 	}
 	return nil, unsupported(b, name)
+}
+
+// numberCommand sets a number setting. The value must be finite and within
+// the range the expose declares; an expose without any bound is refused
+// (a setting of unknown range could be driven to nonsense), and a declared
+// step is respected by rounding to the nearest step from the minimum (or 0).
+func numberCommand(b binding, args map[string]any) (map[string]any, error) {
+	if b.RangeMin == nil && b.RangeMax == nil {
+		return nil, pluginsdk.Errorf("unsupported", "%s declares no range: it cannot be set from here", b.CapID)
+	}
+	lo, hi := math.Inf(-1), math.Inf(1)
+	if b.RangeMin != nil {
+		lo = *b.RangeMin
+	}
+	if b.RangeMax != nil {
+		hi = *b.RangeMax
+	}
+	v, err := inRange(args, "value", lo, hi) // finite: numArg refuses NaN and Inf
+	if err != nil {
+		return nil, err
+	}
+	if b.RangeStep != nil && *b.RangeStep > 0 {
+		base := 0.0
+		if b.RangeMin != nil {
+			base = *b.RangeMin
+		}
+		v = base + math.Round((v-base) / *b.RangeStep)**b.RangeStep
+		v = math.Round(v*1e6) / 1e6
+		if v < lo || v > hi {
+			return nil, pluginsdk.Errorf("invalid_args", "argument \"value\" must be between %v and %v", lo, hi)
+		}
+	}
+	return map[string]any{b.Prop: v}, nil
 }
 
 func onOffCommand(b binding, name string) (map[string]any, error) {
