@@ -3051,7 +3051,7 @@
       "moved": "{title} moved to column {x}, row {y}.",
       "moved_section": "{title} moved to section {section}.",
       "section_moved": "Section {title} moved to position {n}.",
-      "chip_moved": "{title} moved to position {n}.",
+      "chip_moved": "{title} moved to position {n} of {total}.",
       "resized": "{title}: size {w} × {h}.",
       "removed": "{title} removed.",
       "added": "{title} added.",
@@ -3287,6 +3287,7 @@
       "empty": "No info in this tab yet.",
       "left": "Move “{title}” left",
       "right": "Move “{title}” right",
+      "remove": "Remove “{title}”",
       "search_hint": "Capabilities or info types",
       "drag": "Drag info “{title}” to move it"
     },
@@ -3323,7 +3324,59 @@
       "need_number": "This comparison needs a number.",
       "need_value": "Please enter a value.",
       "badge": "conditional",
-      "badge_hint": "Shown only while its visibility condition holds"
+      "badge_hint": "Shown only while its visibility condition holds",
+      "words": {
+        "on": "on",
+        "off": "off",
+        "locked": "locked",
+        "unlocked": "unlocked",
+        "timer": {
+          "active": "running",
+          "paused": "paused",
+          "idle": "ready"
+        },
+        "door": {
+          "on": "open",
+          "off": "closed"
+        },
+        "window": {
+          "on": "open",
+          "off": "closed"
+        },
+        "motion": {
+          "on": "motion",
+          "off": "no motion"
+        },
+        "presence": {
+          "on": "present",
+          "off": "away"
+        },
+        "water": {
+          "on": "wet",
+          "off": "dry"
+        },
+        "smoke": {
+          "on": "smoke",
+          "off": "no smoke"
+        },
+        "co": {
+          "on": "CO",
+          "off": "no CO"
+        },
+        "connectivity": {
+          "on": "connected",
+          "off": "disconnected"
+        }
+      },
+      "preset": {
+        "title": "Quick choice",
+        "timer_running": "Show only while the timer is running",
+        "timer_busy": "Show only while it is running or paused",
+        "when": "Show only when {state}"
+      },
+      "other_value": "Other value …",
+      "unit_hint": "Unit: {unit}",
+      "badge_hidden_hint": "Shown only while its visibility condition holds; currently hidden"
     },
     "no_values": "No matching values"
   },

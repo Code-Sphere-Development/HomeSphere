@@ -3051,7 +3051,7 @@
       "moved": "{title} verschoben nach Spalte {x}, Zeile {y}.",
       "moved_section": "{title} verschoben nach Abschnitt {section}.",
       "section_moved": "Abschnitt {title} an Position {n} verschoben.",
-      "chip_moved": "{title} an Position {n} verschoben.",
+      "chip_moved": "{title} an Position {n} von {total} verschoben.",
       "resized": "{title}: Größe {w} × {h}.",
       "removed": "{title} entfernt.",
       "added": "{title} hinzugefügt.",
@@ -3287,6 +3287,7 @@
       "empty": "Noch keine Infos in diesem Tab.",
       "left": "„{title}“ nach links",
       "right": "„{title}“ nach rechts",
+      "remove": "„{title}“ entfernen",
       "search_hint": "Fähigkeiten oder Info-Typen",
       "drag": "Info „{title}“ ziehen, um sie zu verschieben"
     },
@@ -3323,7 +3324,59 @@
       "need_number": "Für diesen Vergleich ist eine Zahl nötig.",
       "need_value": "Bitte einen Wert eingeben.",
       "badge": "bedingt",
-      "badge_hint": "Wird nur angezeigt, wenn die Sichtbarkeitsbedingung erfüllt ist"
+      "badge_hint": "Wird nur angezeigt, wenn die Sichtbarkeitsbedingung erfüllt ist",
+      "words": {
+        "on": "an",
+        "off": "aus",
+        "locked": "verriegelt",
+        "unlocked": "entriegelt",
+        "timer": {
+          "active": "läuft",
+          "paused": "pausiert",
+          "idle": "bereit"
+        },
+        "door": {
+          "on": "offen",
+          "off": "geschlossen"
+        },
+        "window": {
+          "on": "offen",
+          "off": "geschlossen"
+        },
+        "motion": {
+          "on": "Bewegung",
+          "off": "keine Bewegung"
+        },
+        "presence": {
+          "on": "anwesend",
+          "off": "abwesend"
+        },
+        "water": {
+          "on": "nass",
+          "off": "trocken"
+        },
+        "smoke": {
+          "on": "Rauch",
+          "off": "kein Rauch"
+        },
+        "co": {
+          "on": "CO",
+          "off": "kein CO"
+        },
+        "connectivity": {
+          "on": "verbunden",
+          "off": "getrennt"
+        }
+      },
+      "preset": {
+        "title": "Schnellauswahl",
+        "timer_running": "Nur anzeigen, solange der Timer läuft",
+        "timer_busy": "Nur anzeigen, solange er läuft oder pausiert ist",
+        "when": "Nur anzeigen, wenn {state}"
+      },
+      "other_value": "Anderer Wert …",
+      "unit_hint": "Einheit: {unit}",
+      "badge_hidden_hint": "Wird nur angezeigt, wenn die Sichtbarkeitsbedingung erfüllt ist; gerade ausgeblendet"
     },
     "no_values": "Keine passenden Werte"
   },
