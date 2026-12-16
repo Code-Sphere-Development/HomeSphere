@@ -1,5 +1,6 @@
 /data/
 /web/build/
+/web/static/map/
 /web/node_modules/
 /bin/
 /plugins/zigbee/plugin-zigbee
