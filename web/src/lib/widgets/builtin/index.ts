@@ -53,6 +53,7 @@ import NumberSlider from './NumberSlider.svelte';
 import Room from './Room.svelte';
 import Timer from './Timer.svelte';
 import TemperatureList from './TemperatureList.svelte';
+import Vacuum from './Vacuum.svelte';
 import Weather from './Weather.svelte';
 
 type Meta = { title: Record<Locale, string>; icon: string; component: Component<WidgetProps> };
@@ -71,6 +72,7 @@ const builtins: Record<string, Meta> = {
   lock: { title: { de: 'Schloss', en: 'Lock' }, icon: 'mdi:lock', component: Lock },
   media: { title: { de: 'Medien', en: 'Media' }, icon: 'mdi:television-play', component: Media },
   media_remote: { title: { de: 'Fernbedienung', en: 'Remote control' }, icon: 'mdi:remote', component: MediaRemote },
+  vacuum: { title: { de: 'Staubsauger', en: 'Vacuum' }, icon: 'mdi:robot-vacuum', component: Vacuum },
   printer: { title: { de: '3D-Drucker', en: '3D printer' }, icon: 'mdi:printer-3d', component: Printer },
   value: { title: { de: 'Messwert', en: 'Value' }, icon: 'mdi:numeric', component: Value },
   device_values: { title: { de: 'Gerätewerte', en: 'Device values' }, icon: 'mdi:thermometer-lines', component: DeviceValues },

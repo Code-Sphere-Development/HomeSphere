@@ -17,7 +17,8 @@
    * false hides the state line (problems like "Nicht verfügbar" stay);
    * `style` "pill" rounds it into a pill, `layout` "vertical" puts the symbol
    * above the name. `level`/`onlevel` (a dimmable light) and `warm` (a
-   * heating thermostat) are handed down by the light and climate widgets.
+   * heating thermostat) are handed down by the light and climate widgets; `stateText` replaces the state
+   * line (the vacuum widget adds the battery).
    */
   let {
     bound,
@@ -30,8 +31,9 @@
     onlevel,
     showLevel = false,
     warm = false,
+    stateText,
     children
-  }: WidgetProps & { group?: boolean; level?: number; onlevel?: (value: number) => void; showLevel?: boolean; warm?: boolean; children?: Snippet } = $props();
+  }: WidgetProps & { stateText?: string; group?: boolean; level?: number; onlevel?: (value: number) => void; showLevel?: boolean; warm?: boolean; children?: Snippet } = $props();
   const b = $derived(bound[0]);
   // Every kind of tile shows "on" in the one theme colour unless the tile has its own `active_color`.
   const look = $derived(tileStyle(config));
@@ -67,7 +69,7 @@
     {name}
     {fullName}
     {icon}
-    text={d.text}
+    text={stateText ?? d.text}
     showState={shows(config, 'show_state')}
     active={d.active}
     pending={s.pending}

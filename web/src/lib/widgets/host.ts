@@ -156,7 +156,7 @@ export function createHost(bound: BoundCapability[], deps: HostDeps): OwnedHost 
 
 /** A widget reference as stored in the layout (subset of WidgetV2). */
 export interface WidgetRef {
-  /** The widget type: a desk is bound to its cover and also reaches the other capabilities of its device. */
+  /** The widget type: a desk and a robot vacuum are bound to one capability and also reach the other capabilities of its device. */
   type?: string;
   capability_id?: string;
   device_id?: string;
@@ -183,12 +183,13 @@ export function boundCapabilities(w: WidgetRef, devices: Device[]): BoundCapabil
       if (hit) out.push({ cap, device });
     }
   }
-  return w.type === 'desk' && w.capability_id ? withDeviceSiblings(out) : out;
+  return (w.type === 'desk' || w.type === 'vacuum') && w.capability_id ? withDeviceSiblings(out) : out;
 }
 
 /**
  * The bound capabilities plus the other capabilities of their device the viewer may see (after the bound ones): the desk widget
- * is bound to its cover, but shows and sets the height, the target height and the stored positions its device reports next to it.
+ * is bound to its cover, but shows and sets the height, the target height and the stored positions its device reports next to it;
+ * the vacuum widget likewise reaches the battery, suction, "find me" and so on of its robot.
  */
 export function withDeviceSiblings(bound: BoundCapability[]): BoundCapability[] {
   const out = [...bound];
