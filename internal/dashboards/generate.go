@@ -139,6 +139,10 @@ func generatedFor(template string, d devices.DeviceView, c devices.CapabilityVie
 		sz := mediaSize(c)
 		wide := Size{W: mediaColsTablet, H: sz.H}
 		return generated{"media", tileSize{sz, wide, sz}}
+	case "vacuum":
+		sz := vacuumSize(d, c)
+		wide := Size{W: mediaColsTablet, H: sz.H}
+		return generated{"vacuum", tileSize{sz, wide, sz}}
 	case "cover", "shade", "blind", "curtain", "awning", "window_cover":
 		return genCover
 	}
