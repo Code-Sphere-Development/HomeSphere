@@ -437,6 +437,7 @@ func (r *Registry) ListVisible(ctx context.Context, a policy.Actor) ([]DeviceVie
 		v := cr.view
 		if cr.dev.IsGroup {
 			v.Level = groupLevel(v.ID, members, levels)
+			v.Members = visibleLeaves(v.ID, members, levels)
 			v.State, _ = visibleState(v.ID, members, levels, states, memo)
 		} else {
 			v.Level = levels[v.ID]

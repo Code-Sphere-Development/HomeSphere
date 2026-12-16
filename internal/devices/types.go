@@ -218,6 +218,9 @@ type CapabilityView struct {
 	Level       policy.Level
 	State       CapState
 	DisplayType DisplayType
+	// Members are the leaf capabilities (nested groups resolved) of a group
+	// capability that the actor can see, in group order; nil for others.
+	Members []string
 }
 
 // DeviceView is a device as one actor sees it: only capabilities with at

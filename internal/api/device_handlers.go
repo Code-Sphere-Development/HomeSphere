@@ -105,8 +105,11 @@ type capabilityView struct {
 	RequirePIN       bool            `json:"require_pin"`
 	ConfirmsState    bool            `json:"confirms_state"`
 	Attributes       json.RawMessage `json:"attributes"`
-	Level            string          `json:"level"`
-	State            stateView       `json:"state"`
+	// Members: for a group capability the leaf capabilities (nested groups
+	// resolved) the caller can see; absent for all others.
+	Members []string  `json:"members,omitempty"`
+	Level   string    `json:"level"`
+	State   stateView `json:"state"`
 	// Commands are those the core accepts (devices.Execute): for a group
 	// the ones offered over the members the caller can see.
 	Commands []string `json:"commands"`
@@ -222,7 +225,7 @@ func viewDevice(d devices.DeviceView) deviceView {
 	for _, c := range d.Capabilities {
 		v.Capabilities = append(v.Capabilities, capabilityView{ID: c.ID, DeviceID: c.DeviceID, Key: c.Key, Name: c.Name,
 			Type: string(c.Type), DisplayType: string(c.DisplayType), SecurityRelevant: c.SecurityRelevant,
-			RequirePIN: c.RequirePIN, ConfirmsState: c.ConfirmsState, Attributes: attributesOrEmpty(c.Attributes),
+			RequirePIN: c.RequirePIN, ConfirmsState: c.ConfirmsState, Attributes: attributesOrEmpty(c.Attributes), Members: c.Members,
 			Level: levelName(c.Level), State: viewState(c.State), Commands: []string{}})
 	}
 	return v

@@ -201,6 +201,18 @@ func groupLevel(capID string, g groupGraph, levels map[string]policy.Level) poli
 	return best
 }
 
+// visibleLeaves are the leaves of group capID (nested groups resolved)
+// the actor can see; never nil, so it encodes as a list.
+func visibleLeaves(capID string, g groupGraph, levels map[string]policy.Level) []string {
+	out := []string{}
+	for _, l := range g.leaves(capID) {
+		if levels[l] >= policy.LevelView {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // CreateGroup creates a group device in the area (may be "") with the given
 // members. displayType is the group's display override ("" for none) and
 // must be compatible with the derived group type.
