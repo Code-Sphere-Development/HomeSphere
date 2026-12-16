@@ -13,6 +13,7 @@
   import { onAccessChanged, onDeviceChanged, onReconnected, onTasksChanged } from '$lib/ws';
   import DashboardHeader from '$lib/components/dashboard/DashboardHeader.svelte';
   import Grid from '$lib/components/dashboard/Grid.svelte';
+  import LightsOffNotice from '$lib/components/dashboard/LightsOffNotice.svelte';
   import Subheader from '$lib/components/dashboard/Subheader.svelte';
   import DashboardSettings from '$lib/components/editor/DashboardSettings.svelte';
   import EditMode from '$lib/components/editor/EditMode.svelte';
@@ -186,7 +187,7 @@
       />
     {/key}
   {:else}
-    <Subheader subheader={content.subheader} {devices} formFactor={layoutFor} />
+    <Subheader subheader={content.subheader} {devices} formFactor={layoutFor} controls={!kiosk} />
     <!-- Grid subscribes the live states of exactly the capabilities it shows. -->
     <Grid
       tab={content}
@@ -196,6 +197,7 @@
       {inheritedFrom}
       {devices}
       dashboardId={dashboard.id}
+      controls={!kiosk}
       labelNoArea={dashboard.template !== 'todo' && dashboard.template !== 'energy'}
       empty={dashboard.template === 'todo' ? todoEmpty : dashboard.template === 'energy' ? energyEmpty : genericEmpty}
     />
@@ -206,6 +208,8 @@
 {:else}
   <p class="meta">{t('common.loading')}</p>
 {/if}
+
+<LightsOffNotice />
 
 <!-- Standard dashboards are converted under Verwaltung › Dashboards only. -->
 {#snippet editAction()}

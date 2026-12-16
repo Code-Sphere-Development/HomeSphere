@@ -101,6 +101,8 @@ export interface Section {
   title: string;
   area_id: string; // "" = without area
   collapsible: boolean;
+  /** A button in the heading acting on the section's widgets ("lights_off"). */
+  action?: string;
   /** Width in dashboard columns; absent or 0: the full width (layout/SectionV2). */
   w?: number;
   widgets: Widget[];

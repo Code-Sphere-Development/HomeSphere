@@ -595,6 +595,23 @@
   "dashboard": {
     "empty": "There is nothing here (yet) that you may see.",
     "empty_title": "Nothing here yet",
+    "lights_off": {
+      "room": "Off",
+      "all": "All off",
+      "room_aria": "Turn off all lights in {room}",
+      "all_aria": "Turn off all lights",
+      "done_one": "1 light turned off",
+      "done": "{count} lights turned off",
+      "partial": "{ok} of {total} turned off, {failed} not reachable",
+      "none": "No light turned off, {failed} not reachable",
+      "gated_one": "1 light needs confirmation or a PIN and stays on",
+      "gated": "{count} lights need confirmation or a PIN and stay on",
+      "undo": "Undo",
+      "undone_one": "1 light turned back on",
+      "undone": "{count} lights turned back on",
+      "undo_failed": "{failed} lights could not be turned back on",
+      "dismiss": "Dismiss"
+    },
     "empty_by": {
       "lighting": { "title": "No lights yet", "text": "This dashboard shows every device of the type “Lamp / light”." },
       "media": { "title": "No media devices yet", "text": "This dashboard shows every device of the type “Media player”, such as speakers and TVs." },

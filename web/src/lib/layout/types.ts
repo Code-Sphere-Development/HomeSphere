@@ -24,6 +24,8 @@ export interface SectionV2 {
   title: string;
   area_id: string;
   collapsible: boolean;
+  /** A button in the heading acting on the section's widgets ("lights_off": switch off its lights). */
+  action?: string;
   /**
    * Width in dashboard columns; absent or 0: the full width. Sections flow
    * left to right in their order and wrap when a row is full; the widget

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { currentState } from '$lib/devices';
+  import { currentState, sendCommand } from '$lib/devices';
   import type { SubWidget } from '$lib/dashboards';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
@@ -13,7 +13,8 @@
    * One info chip of the subheader: the chip surface and the widget
    * component with its own host. The host reaches exactly the capabilities
    * the chip shows or aggregates (`bound`), with their live states; chips
-   * send no commands. A chip that fails to render shows "–" instead of
+   * send no commands, except "all off" (`lights_off`), which switches off lights
+   * that need neither confirmation nor PIN (never a lock or a security relevant one). A chip that fails to render shows "–" instead of
    * breaking the subheader.
    */
   let {
@@ -41,13 +42,27 @@
     return lastLive;
   });
 
+  /** Only the "all off" chip commands, one capability at a time, never past a confirmation or a PIN. */
+  async function runCommand(id: string, name: string, args: Record<string, unknown>) {
+    const b = byId.get(id);
+    if (widget.type !== 'lights_off' || !b || readOnly || b.cap.level !== 'control' || !(b.cap.commands ?? []).includes(name)) return 'refused' as const;
+    if (b.cap.security_relevant || b.cap.require_pin || b.cap.type === 'lock') return 'refused' as const;
+    if (currentState(b.cap, live.get(id)).availability === 'unavailable') return 'refused' as const;
+    try {
+      await sendCommand(id, name, args);
+      return 'sent' as const;
+    } catch {
+      return 'failed' as const;
+    }
+  }
+
   const deps = {
     states,
     state(id: string) {
       const b = byId.get(id);
       return b ? currentState(b.cap, live.get(id)) : undefined;
     },
-    run: async () => 'refused' as const,
+    run: runCommand,
     openDetails: (id: string) => onDetails(id, readOnly)
   };
   // A new host only when the guarded capabilities change (not on every device reload).

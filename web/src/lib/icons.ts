@@ -143,6 +143,7 @@ import {
   mdiLightbulb,
   mdiLightbulbGroup,
   mdiLightbulbOutline,
+  mdiLightbulbOff,
   mdiLightningBolt,
   mdiLock,
   mdiLockOpenVariant,
@@ -242,6 +243,7 @@ const named: Record<string, string> = {
   lightbulb: mdiLightbulb,
   'lightbulb-group': mdiLightbulbGroup,
   'lightbulb-outline': mdiLightbulbOutline,
+  'lightbulb-off': mdiLightbulbOff,
   'lightning-bolt': mdiLightningBolt,
   flash: mdiFlash,
   'chart-bar': mdiChartBar,
@@ -477,5 +479,6 @@ export const appIcons = {
   minus: mdiMinus,
   plus: mdiPlus,
   music: mdiMusic,
-  power: mdiPower
+  power: mdiPower,
+  lightsOff: mdiLightbulbOff
 } as const;

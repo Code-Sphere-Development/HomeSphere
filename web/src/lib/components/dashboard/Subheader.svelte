@@ -24,8 +24,15 @@
   let {
     subheader,
     devices,
-    formFactor = 'desktop'
-  }: { subheader: SubWidget[]; devices: Device[]; formFactor?: FormFactor } = $props();
+    formFactor = 'desktop',
+    controls = true
+  }: {
+    subheader: SubWidget[];
+    devices: Device[];
+    formFactor?: FormFactor;
+    /** Chips that send commands ("all off") are offered; false for a kiosk. */
+    controls?: boolean;
+  } = $props();
 
   type Chip = { widget: SubWidget; entry: RegisteredWidget; bound: BoundCapability[] };
 
@@ -38,6 +45,8 @@
       if (!entry || zoneOf(entry.spec) !== 'subheader') continue;
       const bound = entry.spec.binding === 'none' ? aggregated(widget, devices) : boundCapabilities(widget, devices);
       if (entry.spec.binding !== 'none' && bound.length === 0) continue;
+      // "All off" is a control: not in a kiosk, not for a viewer who may control none of the lights.
+      if (widget.type === 'lights_off' && (!controls || !bound.some((b) => b.cap.level === 'control'))) continue;
       out.push({ widget, entry, bound });
     }
     return out;

@@ -16,6 +16,7 @@
     collapsed,
     ontoggle,
     room = null,
+    action,
     children
   }: {
     id: string;
@@ -26,6 +27,8 @@
     ontoggle: () => void;
     /** The room this section stands for (its area and heading): tiles inside leave the room out of their names. */
     room?: SectionRoom | null;
+    /** A button at the right end of the heading ("Aus" of the Beleuchtung dashboard). */
+    action?: Snippet;
     children: Snippet;
   } = $props();
 
@@ -34,22 +37,27 @@
 </script>
 
 <section class="section" style:grid-column="span {cols}">
-  {#if collapsible && title}
-    <h2>
-      <button
-        type="button"
-        class="toggle"
-        aria-expanded={!collapsed}
-        aria-controls={bodyId}
-        aria-label={t(collapsed ? 'dashboard.expand' : 'dashboard.collapse', { title })}
-        onclick={ontoggle}
-      >
-        <span class="chevron" class:collapsed aria-hidden="true"></span>
-        <span>{title}</span>
-      </button>
-    </h2>
-  {:else if title}
-    <h2><span class="plain">{title}</span></h2>
+  {#if title}
+  <div class="head" class:with-action={!!action}>
+    {#if collapsible}
+      <h2>
+        <button
+          type="button"
+          class="toggle"
+          aria-expanded={!collapsed}
+          aria-controls={bodyId}
+          aria-label={t(collapsed ? 'dashboard.expand' : 'dashboard.collapse', { title })}
+          onclick={ontoggle}
+        >
+          <span class="chevron" class:collapsed aria-hidden="true"></span>
+          <span>{title}</span>
+        </button>
+      </h2>
+    {:else}
+      <h2><span class="plain">{title}</span></h2>
+    {/if}
+    {#if action}{@render action()}{/if}
+  </div>
   {/if}
   {#if !collapsed}
     <div class="grid" id={bodyId} style:--cols={cols}>
@@ -62,8 +70,23 @@
   .section {
     min-width: 0;
   }
-  h2 {
+  .head {
     margin: 0 0 var(--space-2);
+  }
+  /* Heading and button on one line: a long room name wraps, the button stays at the right. */
+  .head.with-action {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .head.with-action h2 {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  h2 {
+    margin: 0;
     font-size: var(--font-size-s);
     font-weight: 600;
     letter-spacing: 0.04em;

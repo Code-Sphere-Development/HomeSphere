@@ -23,6 +23,7 @@ import InfoAverage from './InfoAverage.svelte';
 import InfoCalendar from './InfoCalendar.svelte';
 import InfoCalendarSelect from './InfoCalendarSelect.svelte';
 import InfoCount from './InfoCount.svelte';
+import LightsOff from './LightsOff.svelte';
 import InfoEnergy from './InfoEnergy.svelte';
 import InfoHealth from './InfoHealth.svelte';
 import InfoPower from './InfoPower.svelte';
@@ -100,6 +101,7 @@ const builtins: Record<string, Meta> = {
   spacer: { title: { de: 'Abstand', en: 'Spacer' }, icon: 'mdi:arrow-expand-horizontal', component: Spacer },
   // Info chips (zone "subheader" in builtin-specs.json): only in a tab's subheader, never offered for the grid.
   info_value: { title: { de: 'Info: Wert', en: 'Info: value' }, icon: 'mdi:numeric', component: InfoValue },
+  lights_off: { title: { de: 'Info: Alle Lichter aus', en: 'Info: all lights off' }, icon: 'mdi:lightbulb-off', component: LightsOff },
   info_count: { title: { de: 'Info: Anzahl', en: 'Info: count' }, icon: 'mdi:numeric', component: InfoCount },
   info_average: { title: { de: 'Info: Mittelwert', en: 'Info: average' }, icon: 'mdi:thermometer', component: InfoAverage },
   info_tasks: { title: { de: 'Info: Aufgaben', en: 'Info: tasks' }, icon: 'mdi:format-list-checks', component: InfoTasks },

@@ -390,7 +390,8 @@ test('the grid palette never offers info chips (zone subheader); they are regist
     'info_tasks',
     'info_timer',
     'info_value',
-    'info_weather'
+    'info_weather',
+    'lights_off'
   ]);
 });
 
@@ -1039,6 +1040,7 @@ test('edit mode: the subheader palette lists only info types, the section palett
   expect(names.sort()).toEqual(
     [
       'Garten: Temperatur hinzufügen',
+      'Info: Alle Lichter aus hinzufügen',
       'Info: Anzahl hinzufügen',
       'Info: Aufgaben hinzufügen',
       'Info: Kalenderauswahl hinzufügen',

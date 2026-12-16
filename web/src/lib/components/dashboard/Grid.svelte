@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { LayoutTab } from '$lib/dashboards';
-  import { currentState, type Device } from '$lib/devices';
+  import { currentState, sendCommand, type Device } from '$lib/devices';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
   import { columns, compact, derive, fitRowHeight, measureChrome, minCells, MIN_TILE_REM, place, sectionCols, sectionRows, tabLayout, TILE_TYPES, widenNarrow, type LayoutV2, type PageChrome, type WidgetV2 } from '$lib/layout';
@@ -14,6 +14,7 @@
   import { boundCapabilities } from '$lib/widgets/host';
   import { getWidget, widgetRevision, zoneOf, type RegisteredWidget } from '$lib/widgets/registry';
   import DetailsOverlay from './DetailsOverlay.svelte';
+  import LightsOffButton from './LightsOffButton.svelte';
   import Section from './Section.svelte';
   import TileFrame from './TileFrame.svelte';
 
@@ -35,6 +36,7 @@
     fit = false,
     fillGaps = true,
     labelNoArea = true,
+    controls = true,
     empty
   }: {
     /** The tab whose sections are shown (its subheader is the Subheader's). */
@@ -50,6 +52,8 @@
     fillGaps?: boolean;
     /** Untitled sections without an area are labelled "Ohne Raum" (false: dashboards not made of rooms, e.g. Aufgaben). */
     labelNoArea?: boolean;
+    /** Buttons that send commands from a section heading ("Aus") are offered (false: kiosk). */
+    controls?: boolean;
     /** Shown instead of the generic empty message when the tab has no sections. */
     empty?: Snippet;
   } = $props();
@@ -82,6 +86,23 @@
     }
     return m;
   });
+
+  // The section action "lights off": the lights of the section's widgets (not those shown read-only), their state and the command path.
+  const boundById = $derived(new Map([...resolved.values()].flatMap((r) => r.bound.map((b) => [b.cap.id, b] as const))));
+  function sectionLights(section: { widgets: WidgetV2[] }): BoundCapability[] {
+    return section.widgets.flatMap((w) => (w.read_only ? [] : (resolved.get(w.id)?.bound ?? []))).filter((b) => b.cap.display_type === 'light');
+  }
+  function lightState(id: string) {
+    const b = boundById.get(id);
+    return b ? currentState(b.cap, $states.get(id)) : undefined;
+  }
+  /** A light of the page, one command (no confirmation, no PIN: planLightsOff leaves those out). */
+  async function sendLight(id: string, name: string): Promise<void> {
+    const b = boundById.get(id);
+    if (!b || editing || b.cap.level !== 'control' || !(b.cap.commands ?? []).includes(name)) throw new Error('refused');
+    if (b.cap.security_relevant || b.cap.require_pin || b.cap.type === 'lock') throw new Error('refused');
+    await sendCommand(id, name);
+  }
 
   // Conditional widgets (visible_if): the capabilities their conditions read are watched too.
   const capsById = $derived(new Map(devices.flatMap((d) => d.capabilities.map((c) => [c.id, c] as const))));
@@ -225,6 +246,16 @@
 <div class="sections" bind:this={sectionsEl} style:--tile-row={fitRow} style:--dash-cols={cols}>
 {#each shown.sections as section (section.id)}
   {@const title = section.title || (labelNoArea && section.area_id === '' && shown.sections.length > 1 ? t('dashboard.no_area') : '')}
+  {#snippet lightsOff()}
+    <LightsOffButton
+      bound={sectionLights(section)}
+      stateOf={lightState}
+      send={sendLight}
+      label={t('dashboard.lights_off.room')}
+      ariaLabel={t('dashboard.lights_off.room_aria', { room: title })}
+      disabled={editing}
+    />
+  {/snippet}
   <Section
     id={section.id}
     {title}
@@ -233,6 +264,7 @@
     collapsed={section.collapsible && !!title && collapsed.includes(section.id)}
     ontoggle={() => toggle(section.id)}
     room={section.area_id && section.title ? { areaId: section.area_id, title: section.title } : null}
+    action={controls && section.action === 'lights_off' && sectionLights(section).some((b) => b.cap.level === 'control') ? lightsOff : undefined}
   >
     {#each section.widgets.filter(placed) as w (w.id)}
       {@const r = resolved.get(w.id)}

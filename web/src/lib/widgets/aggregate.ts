@@ -74,7 +74,8 @@ const COVER_LIKE = new Set(['cover', 'shade', 'blind', 'curtain', 'awning', 'win
 export function aggregated(w: InfoRef, devices: Device[]): BoundCapability[] {
   // The power chip sums the power sensors (no display type: they are told by their unit).
   if (w.type === 'info_power') return powerCapabilities(devices).filter((p) => !w.area_id || p.device.area?.id === w.area_id);
-  const dt = infoDisplayType(w);
+  // "All off" acts on the lights, whatever its (empty) config says.
+  const dt = w.type === 'lights_off' ? 'light' : infoDisplayType(w);
   if (!dt) return [];
   const out: BoundCapability[] = [];
   const hasPersons = dt === 'presence' && devices.some((d) => d.capabilities.some((c) => c.level !== 'none' && c.display_type === 'presence' && c.key.startsWith('person:')));

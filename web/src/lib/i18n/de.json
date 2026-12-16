@@ -595,6 +595,23 @@
   "dashboard": {
     "empty": "Hier gibt es (noch) nichts, was du sehen darfst.",
     "empty_title": "Noch keine Inhalte",
+    "lights_off": {
+      "room": "Aus",
+      "all": "Alle aus",
+      "room_aria": "Alle Lichter in {room} ausschalten",
+      "all_aria": "Alle Lichter ausschalten",
+      "done_one": "1 Licht ausgeschaltet",
+      "done": "{count} Lichter ausgeschaltet",
+      "partial": "{ok} von {total} ausgeschaltet, {failed} nicht erreichbar",
+      "none": "Kein Licht ausgeschaltet, {failed} nicht erreichbar",
+      "gated_one": "1 Licht braucht Bestätigung oder PIN und bleibt an",
+      "gated": "{count} Lichter brauchen Bestätigung oder PIN und bleiben an",
+      "undo": "Rückgängig",
+      "undone_one": "1 Licht wieder eingeschaltet",
+      "undone": "{count} Lichter wieder eingeschaltet",
+      "undo_failed": "{failed} Lichter ließen sich nicht wieder einschalten",
+      "dismiss": "Hinweis schließen"
+    },
     "empty_by": {
       "lighting": { "title": "Noch keine Lichter", "text": "Dieses Dashboard zeigt alle Geräte vom Typ „Lampe / Licht“." },
       "media": { "title": "Noch keine Mediengeräte", "text": "Dieses Dashboard zeigt alle Geräte vom Typ „Mediaplayer“, etwa Lautsprecher und Fernseher." },
