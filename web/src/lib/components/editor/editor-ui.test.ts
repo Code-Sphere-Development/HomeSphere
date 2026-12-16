@@ -240,7 +240,7 @@ test('add dialog: the overviews tab lists the widgets bound to nothing; adding o
   const dialog = await screen.findByRole('dialog');
   await fireEvent.click(within(dialog).getByRole('tab', { name: 'Übersichten' }));
   const list = within(dialog).getByRole('listbox', { name: 'Übersichten' });
-  expect(within(list).getByRole('option', { name: /^Aktuelle Leistung/ })).toBeTruthy();
+  expect(within(list).getByRole('option', { name: /^Gerade an/ })).toBeTruthy();
   expect(within(list).getByRole('group', { name: 'Energie' })).toBeTruthy();
   expect(within(list).getByRole('group', { name: 'Kalender & Aufgaben' })).toBeTruthy();
 
