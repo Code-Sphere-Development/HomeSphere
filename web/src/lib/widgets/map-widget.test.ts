@@ -142,8 +142,8 @@ const config = (over: Record<string, unknown> = {}) => ({
   attribution: '© OpenStreetMap-Mitwirkende',
   max_zoom: 19,
   zones: [
-    { id: 'home', name: '', icon: '', latitude: 50.9413, longitude: 6.9583, radius_m: 100, is_home: true },
-    { id: 'z-arbeit', name: 'Arbeit', icon: 'mdi:office-building-outline', latitude: 50.95, longitude: 6.97, radius_m: 200, is_home: false }
+    { id: 'z-wohnung', name: 'Wohnung', icon: '', latitude: 50.9413, longitude: 6.9583, radius_m: 100, is_home: true, is_primary: true },
+    { id: 'z-arbeit', name: 'Arbeit', icon: 'mdi:office-building-outline', latitude: 50.95, longitude: 6.97, radius_m: 200, is_home: false, is_primary: false }
   ],
   ...over
 });
@@ -190,11 +190,11 @@ test('the list: people by name with zone and since, zones with the count of peop
   const { container } = render(MapWidget, props());
   await waitFor(() => expect(container.querySelectorAll('.list li').length).toBeGreaterThan(3));
   const names = [...container.querySelectorAll('.list .name')].map((x) => x.textContent);
-  expect(names).toEqual(['Anna Berger', 'Ben Berger', 'Tablet Flur', 'Zuhause', 'Arbeit']);
+  expect(names).toEqual(['Anna Berger', 'Ben Berger', 'Tablet Flur', 'Wohnung', 'Arbeit']);
   const rows = [...container.querySelectorAll('.list li')].map((x) => x.textContent!.replace(/\s+/g, ' '));
   expect(rows[0]).toContain('Zuhause · seit 08:15');
   expect(rows[1]).toContain('Unterwegs');
-  expect(rows[3]).toContain('1 Person'); // Zuhause: Anna (Ben is away, the tablet is no person)
+  expect(rows[3]).toContain('1 Person'); // Wohnung (primary): Anna (Ben is away, the tablet is no person)
   expect(rows[4]).toContain('niemand');
   expect(container.querySelector('.list')!.getAttribute('aria-label')).toBe('Orte auf der Karte');
   expect(container.querySelector('.attribution a')!.textContent).toBe('© OpenStreetMap-Mitwirkende');
@@ -213,7 +213,7 @@ test('markers: people and zones are drawn once; a tap on a row flies there, mark
   // Zones + the accuracy circle.
   await waitFor(() => expect(fake.state.circles.filter((c) => c.opts.className === 'hs-zone').length).toBe(2));
   expect(fake.state.circles.find((c) => c.opts.className === 'hs-accuracy')!.opts.radius).toBe(12);
-  expect(fake.state.circles.find((c) => c.tooltip?.textContent === 'Zuhause')).toBeTruthy();
+  expect(fake.state.circles.find((c) => c.tooltip?.textContent === 'Wohnung')).toBeTruthy();
   expect(fake.state.tiles.map((x) => x.url)).toEqual(['/api/v1/map/tiles/{z}/{x}/{y}.png']);
 
   const row = await screen.findByRole('button', { name: /Anna Berger/ });
@@ -252,11 +252,11 @@ test('markers: people and zones are drawn once; a tap on a row flies there, mark
 test('a zone row zooms to the circle and lists who is in it', async () => {
   serve(people([phone('iPhone Anna', minutesAgo(2))], ['Anna Berger']));
   const { container } = render(MapWidget, props());
-  const row = await screen.findByRole('button', { name: /^Zuhause/ });
+  const row = await screen.findByRole('button', { name: /^Wohnung/ });
   await fireEvent.click(row);
   expect(fake.state.fitBounds).toHaveBeenCalled();
   const info = container.querySelector('.info')!;
-  expect(info.textContent).toContain('Zuhause');
+  expect(info.textContent).toContain('Wohnung');
   expect(info.textContent).toContain('100 m');
   expect(info.textContent).toContain('Anna Berger');
 });

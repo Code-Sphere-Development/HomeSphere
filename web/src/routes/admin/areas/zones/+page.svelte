@@ -29,6 +29,7 @@
     lon: number | null;
     radius: string;
     isHome: boolean;
+    isPrimary: boolean;
   }
 
   let zones = $state<Zone[]>([]);
@@ -57,7 +58,8 @@
   const hasPlace = (z: Zone) => z.latitude !== null && z.longitude !== null;
   const placeText = (z: Zone) => z.address || (hasPlace(z) ? `${z.latitude}, ${z.longitude}` : t('admin.zones.no_place'));
   const columns = [
-    { key: 'name', label: t('admin.zones.name'), sortable: true },
+    // Default order: the primary zone first, then by name.
+    { key: 'name', label: t('admin.zones.name'), sortable: true, sortValue: (z: Zone) => [z.is_primary ? 0 : 1, z.name] },
     { key: 'place', label: t('admin.zones.place'), sortable: true, value: placeText },
     { key: 'radius', label: t('admin.zones.radius'), sortable: true, value: (z: Zone) => (z.radius_m === null ? '' : t('admin.zones.metres', { n: z.radius_m })), sortValue: (z: Zone) => z.radius_m ?? -1 },
     { key: 'rooms', label: t('admin.zones.rooms'), sortable: true, value: (z: Zone) => z.room_count },
@@ -87,9 +89,13 @@
       lat: z?.latitude ?? null,
       lon: z?.longitude ?? null,
       radius: String(z?.radius_m ?? DEFAULT_RADIUS),
-      isHome: z?.is_home ?? false
+      isHome: z?.is_home ?? false,
+      isPrimary: z?.is_primary ?? false
     };
   }
+
+  /** The zone that is primary now, if it is another one than the one in the form (it loses the mark when this one becomes primary). */
+  const formerPrimary = $derived(form && form.isPrimary ? zones.find((z) => z.is_primary && z.id !== form!.id) : undefined);
 
   async function find(e: Event) {
     e.preventDefault();
@@ -134,7 +140,7 @@
       return;
     }
     formError = '';
-    const body = { name: f.name, icon: f.icon, address: located ? f.address : '', latitude: f.lat, longitude: f.lon, radius_m: located ? radius : null, is_home: f.isHome };
+    const body = { name: f.name, icon: f.icon, address: located ? f.address : '', latitude: f.lat, longitude: f.lon, radius_m: located ? radius : null, is_home: f.isPrimary || f.isHome, is_primary: f.isPrimary };
     const ok = await act.run(() => (f.id ? request('PATCH', `/admin/zones/${encodeURIComponent(f.id)}`, body) : request('POST', '/admin/zones', body)));
     if (ok) {
       form = null;
@@ -163,14 +169,20 @@
   <DataTable {columns} rows={zones} rowKey={(z) => z.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.zones.title')} empty={t('admin.zones.empty')}>
     {#snippet cell(z, col, text)}
       {#if col.key === 'name'}
-        <span class="name"><Icon path={zoneIconPath(z.icon)} size="1.1em" /> {text}{#if z.is_home} <span class="badge" data-testid="home-badge">{t('admin.zones.home_badge')}</span>{/if}</span>
+        <span class="name"><Icon path={zoneIconPath(z.icon)} size="1.1em" /> {text}{#if z.is_primary} <span class="badge" data-testid="primary-badge">{t('admin.zones.primary_badge')}</span>{:else if z.is_home} <span class="badge" data-testid="home-badge">{t('admin.zones.home_badge')}</span>{/if}</span>
       {:else}
         {text}
       {/if}
     {/snippet}
     {#snippet actions(z)}
       <button type="button" class="icon" aria-label={`${t('admin.edit')}: ${z.name}`} title={t('admin.edit')} onclick={() => open(z)}><Icon path={mdiPencil} size="1.1em" /></button>
-      <button type="button" class="danger icon" aria-label={`${t('admin.delete')}: ${z.name}`} title={t('admin.delete')} onclick={() => confirm.ask(t('admin.zones.confirm_delete', { name: z.name }), () => remove(z), t('admin.delete'))}><Icon path={mdiDelete} size="1.1em" /></button>
+      <button
+        type="button"
+        class="danger icon"
+        aria-label={`${t('admin.delete')}: ${z.name}`}
+        title={z.is_primary ? t('admin.zones.delete_primary_blocked') : t('admin.delete')}
+        disabled={z.is_primary}
+        onclick={() => confirm.ask(t('admin.zones.confirm_delete', { name: z.name }), () => remove(z), t('admin.delete'))}><Icon path={mdiDelete} size="1.1em" /></button>
     {/snippet}
   </DataTable>
 {:else}
@@ -213,8 +225,12 @@
           {#each ZONE_ICONS as i (i.id)}<option value={i.id}>{t(i.label)}</option>{/each}
         </select>
       </label>
-      <label class="row"><input type="checkbox" bind:checked={form.isHome} /> {t('admin.zones.is_home')}</label>
-      <span class="meta">{t('admin.zones.is_home_hint')}</span>
+      <label class="row check"><input type="checkbox" bind:checked={form.isPrimary} disabled={!form.isPrimary && (form.lat === null || form.lon === null)} /> {t('admin.zones.is_primary')}</label>
+      <span class="meta">{t('admin.zones.is_primary_hint')}</span>
+      {#if !form.isPrimary && (form.lat === null || form.lon === null)}<span class="meta" data-testid="primary-needs-place">{t('admin.zones.is_primary_needs_place')}</span>{/if}
+      {#if formerPrimary}<span class="meta" role="status" data-testid="primary-replaces">{t('admin.zones.is_primary_replaces', { name: formerPrimary.name })}</span>{/if}
+      <label class="row check"><input type="checkbox" checked={form.isPrimary || form.isHome} disabled={form.isPrimary} onchange={(e) => form && (form.isHome = e.currentTarget.checked)} /> {t('admin.zones.is_home')}</label>
+      <span class="meta">{form.isPrimary ? t('admin.zones.is_home_primary_hint') : t('admin.zones.is_home_hint')}</span>
       {#if form.lat !== null && form.lon !== null}
         <dl class="facts">
           <dt>{t('admin.zones.address')}</dt>
@@ -238,7 +254,10 @@
           </label>
           <span class="meta">{t('admin.zones.radius_hint')}</span>
         </fieldset>
-        <div class="actions"><button type="button" class="secondary" onclick={removePlace}>{t('admin.zones.remove_place')}</button></div>
+        <div class="actions">
+          <button type="button" class="secondary" disabled={form.isPrimary} title={form.isPrimary ? t('admin.zones.remove_place_blocked') : undefined} onclick={removePlace}>{t('admin.zones.remove_place')}</button>
+        </div>
+        {#if form.isPrimary}<span class="meta">{t('admin.zones.remove_place_blocked')}</span>{/if}
       {:else}
         <p class="meta">{t('admin.zones.no_place')}</p>
       {/if}
@@ -259,8 +278,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 2.25rem;
-    min-height: 2.25rem;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .check {
+    min-height: 2.75rem;
   }
   .name {
     display: inline-flex;

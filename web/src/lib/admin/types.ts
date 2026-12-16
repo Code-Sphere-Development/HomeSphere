@@ -73,6 +73,8 @@ export interface Zone {
   longitude: number | null;
   radius_m: number | null;
   is_home: boolean;
+  /** The one primary Bereich (the home of the system; always is_home, has a location). */
+  is_primary: boolean;
   room_count: number;
   device_count: number;
 }

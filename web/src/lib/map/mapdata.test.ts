@@ -114,8 +114,12 @@ test('inZone counts only people with a fresh position whose zone the core named'
   const away = phone('b', '2026-12-03T11:58:00Z', 'away');
   const stale = phone('c', '2026-11-01T11:58:00Z', 'home');
   const list = mapEntries(withPeople([home, away, stale], ['Anna', 'Ben', 'Cleo']), live, NOW);
-  expect(inZone(list, 'home').map((e) => e.name)).toEqual(['Anna']);
-  expect(inZone(list, 'abc')).toEqual([]);
+  // "home" is what the zone capability reports for the primary zone.
+  expect(inZone(list, { id: 'z-wohnung', is_primary: true }).map((e) => e.name)).toEqual(['Anna']);
+  expect(inZone(list, { id: 'z-wohnung', is_primary: false })).toEqual([]);
+  expect(inZone(list, { id: 'abc', is_primary: false })).toEqual([]);
+  const work = phone('d', '2026-12-03T11:58:00Z', 'z-arbeit');
+  expect(inZone(mapEntries(withPeople([work], ['Dora']), live, NOW), { id: 'z-arbeit', is_primary: false }).map((e) => e.name)).toEqual(['Dora']);
 });
 
 test('ageParts rounds down to minutes, hours (up to two days) and days', () => {
@@ -148,8 +152,8 @@ test('boundsOf: points and circles, null for nothing', () => {
   expect(c[1][1]).toBeGreaterThan(7);
 });
 
-test('zone colours: the accent for the home, stable per zone otherwise', () => {
-  expect(zoneColor({ id: 'home', is_home: true })).toBe('var(--color-accent)');
-  expect(zoneColor({ id: 'z1', is_home: false })).toBe(zoneColor({ id: 'z1', is_home: false }));
-  expect(zoneColor({ id: 'z1', is_home: false })).toMatch(/^var\(--color-tile-/);
+test('zone colours: the accent for the primary zone, stable per zone otherwise', () => {
+  expect(zoneColor({ id: 'z-wohnung', is_primary: true })).toBe('var(--color-accent)');
+  expect(zoneColor({ id: 'z1', is_primary: false })).toBe(zoneColor({ id: 'z1', is_primary: false }));
+  expect(zoneColor({ id: 'z1', is_primary: false })).toMatch(/^var\(--color-tile-/);
 });

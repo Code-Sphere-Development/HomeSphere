@@ -145,7 +145,9 @@
     "calendar_limit": "Das Limit von 20 Quellen oder 50 Kalendern ist erreicht.",
     "calendar_remote": "Der Kalenderserver hat nicht geantwortet.",
     "source_unavailable": "Die Quelle dieser Liste ist nicht erreichbar. Sie ist vorerst nur lesbar.",
-    "plugin_unavailable": "Das Plugin ist nicht erreichbar."
+    "plugin_unavailable": "Das Plugin ist nicht erreichbar.",
+    "zone_primary_place": "Der primäre Bereich braucht einen Ort.",
+    "zone_primary_delete": "Der primäre Bereich lässt sich nicht löschen. Setze zuerst einen anderen als primär."
   },
   "state": {
     "unknown": "unbekannt",
@@ -2121,8 +2123,7 @@
           "address": "Adresse (nur Anzeige)",
           "latitude": "Breitengrad (Grad, Nord positiv)",
           "longitude": "Längengrad (Grad, Ost positiv)",
-          "timezone": "Zeitzone (z. B. Europe/Berlin, leer = System)",
-          "radius_m": "Radius von Zuhause (Meter, für die HomeSphere-App)"
+          "timezone": "Zeitzone (z. B. Europe/Berlin, leer = System)"
         },
         "apps": {
           "platform_url": "Öffentliche Adresse der Plattform"
@@ -2642,9 +2643,17 @@
       "address": "Adresse",
       "place": "Ort",
       "no_place": "ohne Ort",
-      "is_home": "Gehört zum Zuhause",
+      "is_home": "Zählt als Zuhause",
       "is_home_hint": "Wer sich in dieser Zone aufhält, gilt als anwesend.",
+      "is_home_primary_hint": "Der primäre Bereich zählt immer als Zuhause.",
       "home_badge": "Zuhause",
+      "primary_badge": "Primär",
+      "is_primary": "Primärer Bereich",
+      "is_primary_hint": "Das Zuhause dieses Systems: HomeSphere-App, Karte und Anwesenheit nutzen ihn. Nur ein Bereich ist primär; er zählt immer als Zuhause und braucht einen Ort.",
+      "is_primary_needs_place": "Lege zuerst einen Ort fest.",
+      "is_primary_replaces": "„{name}“ ist bisher primär und verliert die Markierung (er zählt weiter als Zuhause, falls er es tat).",
+      "delete_primary_blocked": "Der primäre Bereich lässt sich nicht löschen. Setze zuerst einen anderen als primär.",
+      "remove_place_blocked": "Ein primärer Bereich braucht einen Ort.",
       "coordinates": "Koordinaten",
       "radius": "Radius",
       "radius_m": "Radius in Metern",
@@ -2652,7 +2661,7 @@
       "radius_hint": "10 bis 50000 Meter.",
       "rooms": "Räume",
       "devices": "Geräte",
-      "intro": "Ein Bereich ist ein Ort wie die Wohnung, ein Parkplatz oder die Arbeit. Räume lassen sich einem Bereich zuordnen; der Ort wird später für Anwesenheit und Karte genutzt.",
+      "intro": "Ein Bereich ist ein Ort wie die Wohnung, ein Parkplatz oder die Arbeit. Räume lassen sich einem Bereich zuordnen; der Ort wird für Anwesenheit und Karte genutzt. Ein Bereich lässt sich als primär setzen: das ist das Zuhause.",
       "confirm_delete": "Der Bereich „{name}“ wird gelöscht. Seine Räume und Geräte bleiben erhalten, die Räume sind dann keinem Bereich zugeordnet.",
       "empty": "Noch keine Bereiche.",
       "search": "Adresse suchen",

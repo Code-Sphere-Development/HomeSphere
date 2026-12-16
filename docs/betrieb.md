@@ -872,8 +872,19 @@ Standort der Plattform über OpenStreetMap (Nominatim) gesucht, daraus entstehen
 Metern (10 bis 50000, Vorgabe 100). Die Bereichsliste zeigt die Zahl der Räume und der Geräte in diesen Räumen. Wird ein
 Bereich gelöscht, bleiben Räume und Geräte erhalten; die Räume sind dann keinem Bereich zugeordnet.
 
-**Vorbereitung:** Ort und Radius werden bisher nur gespeichert. Sie sind für spätere Funktionen gedacht (Anwesenheit eines
-Menschen im Bereich, eine Karte), die es noch nicht gibt; nichts wertet sie derzeit aus.
+**Primärer Bereich:** Höchstens ein Bereich ist „Primär“ (Schalter im Bearbeiten-Dialog, setzt einen Ort voraus). Er ist
+das Zuhause der Plattform für die HomeSphere-App und die Karte, zählt immer als Zuhause und steht in der Liste zuerst. Er
+lässt sich nicht löschen und sein Ort nicht entfernen, solange er primär ist; wer einen anderen primär setzt, nimmt dem
+bisherigen die Markierung (er zählt weiter als Zuhause, falls das gesetzt war). Der Standort in den Einstellungen
+(`location.latitude`/`longitude`) bleibt für Sonnenstand, Wetter und Zeitzone; ein Radius dort gilt nicht mehr
+(`location.radius_m` ist nur noch ein Rest der Umstellung).
+
+**Umstellung beim Update:** Früher war das Zuhause ein eigener Kreis aus den Standort-Einstellungen. Beim ersten Start
+nach dem Update (einmalig, Marker `mobile.home_migrated`) macht der Kern daraus einen Bereich: Gibt es schon einen
+primären, bleibt alles; sonst wird der Bereich primär (und „zählt als Zuhause“), dessen Kreis den Standort der
+Einstellungen enthält (mehrere: Zuhause-Bereiche zuerst, dann der nächste Mittelpunkt); gibt es keinen, entsteht der
+Bereich „Zuhause“ mit Adresse und Radius aus den Einstellungen. Gespeicherte Zonen „home“ der Handys zeigen danach auf
+diesen Bereich; Anwesenheit und der gemeldete Zonenwert `home` ändern sich dabei nicht, es entsteht kein Ereignis.
 
 Bereiche stehen im YAML-Export in `zones.yaml`, die Zuordnung eines Raums als `zone_id` in `areas.yaml`. Ein Export ohne
 beides (ältere Version) importiert Räume ohne Bereich.
@@ -1388,15 +1399,15 @@ Jedes iPhone, das die HomeSphere-App registriert, ist ein Gerät seines Benutzer
 „HomeSphere App“ unter Verwaltung → Geräte & Dienste → Integrationen; ein Klick zeigt die Geräteliste, gefiltert).
 Registriert wird in der App (Einstellungen → „Dieses iPhone in HomeSphere“) über die angemeldete Sitzung.
 
-- **Fähigkeiten:** Anwesenheit (zu Hause = in der Zone `home`), Zone (Wert: `home`, `away` oder die Bereichs-ID;
-  in Automationen als Auswahl mit Namen), Standort (Breite, Länge, Genauigkeit, Zeitpunkt), Akku, Ladezustand,
+- **Fähigkeiten:** Anwesenheit (zu Hause = in einem Bereich, der „zählt als Zuhause“ ist; der primäre gehört immer
+  dazu), Zone (Wert: `home` für den **primären Bereich**, `away` oder die Bereichs-ID der übrigen Bereiche; in
+  Automationen als Auswahl mit Namen, `home` trägt den Namen des primären Bereichs), Standort (Breite, Länge, Genauigkeit, Zeitpunkt), Akku, Ladezustand,
   Letzte Meldung und Erreichbarkeit. Zustandswechsel lassen sich wie bei jedem Gerät als Auslöser und Bedingung
   nutzen; die Anwesenheit des Handys zählt automatisch für die Anwesenheit seines Benutzers
   (siehe [Modi und Anwesenheit](#modi-und-anwesenheit)).
-- **Zonen:** „Zuhause“ aus den Standort-Einstellungen (`location.latitude`/`longitude`, Radius `location.radius_m`,
-  Standard 100 m, unter Systemeinstellungen → Standort → Erweitert) und alle Bereiche mit Ort (Verwaltung → Bereiche).
-  Die App erhält sie bei Registrierung und mit jeder Antwort. Ohne Standort für Zuhause bleibt die Anwesenheit
-  „nicht verfügbar“. Entscheidung: Mittelpunkt und Radius (Haversine); eine Meldung mit Genauigkeit über 500 m
+- **Zonen:** alle Bereiche mit Ort (Verwaltung → Räume → Bereiche), der primäre zuerst (Feld `primary`, `home` ist bei
+  ihm und bei jedem Bereich mit „zählt als Zuhause“ gesetzt). Die App erhält sie bei Registrierung und mit jeder
+  Antwort. Ohne Bereich mit „zählt als Zuhause“ bleibt die Anwesenheit „nicht verfügbar“. Entscheidung: Mittelpunkt und Radius (Haversine); eine Meldung mit Genauigkeit über 500 m
   ändert die Zone nicht; verlassen wird eine Zone erst ab Radius plus Genauigkeit (höchstens 100 m); bei Überlappung
   gewinnt die kleinste Zone. Eine ältere Standortmeldung als die letzte wird ignoriert.
 - **Erreichbarkeit:** Meldet das Gerät länger als das Dreifache des Meldeintervalls (`mobile.report_interval_s`,

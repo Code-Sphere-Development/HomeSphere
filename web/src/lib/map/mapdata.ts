@@ -11,7 +11,7 @@ import { initials, presenceEntries, presenceRows, type Live } from '$lib/widgets
  * device), nothing is calculated here.
  */
 
-/** A zone or the home as GET /map/config lists it. */
+/** A zone (Bereich with a location) as GET /map/config lists it, the primary one first. */
 export interface MapZone {
   id: string;
   name: string;
@@ -20,6 +20,8 @@ export interface MapZone {
   longitude: number;
   radius_m: number;
   is_home: boolean;
+  /** The primary Bereich: the home of the system. */
+  is_primary: boolean;
 }
 
 /** GET /map/config. */
@@ -56,7 +58,7 @@ export interface MapEntry {
   stale: boolean;
   /** The name of the phone (or device) the position comes from; "" without one. */
   deviceName: string;
-  /** The zone the core says it is in ("home", a zone id, "away") and its label. */
+  /** The zone the core says it is in ("home" = the primary zone, a zone id, "away") and its label. */
   zoneId: string | null;
   zoneLabel: string;
   /** When the zone capability last reported (ISO), for "seit …". */
@@ -168,12 +170,15 @@ function entry(key: string, kind: 'person' | 'device', name: string, l: Located 
   };
 }
 
-/** The colour of a zone: the accent for the home, otherwise stable per id. */
-export const zoneColor = (z: Pick<MapZone, 'id' | 'is_home'>): string => (z.id === 'home' ? 'var(--color-accent)' : tileColor(`z:${z.id}`));
+/** The colour of a zone: the accent for the primary zone, otherwise stable per id. */
+export const zoneColor = (z: Pick<MapZone, 'id' | 'is_primary'>): string => (z.is_primary ? 'var(--color-accent)' : tileColor(`z:${z.id}`));
 
-/** Entries (with a fresh or stale position) the core says are in the zone. */
-export function inZone(entries: MapEntry[], zoneId: string): MapEntry[] {
-  return entries.filter((e) => e.kind === 'person' && e.fix !== null && !e.stale && e.zoneId === zoneId);
+/**
+ * Entries (with a fresh or stale position) the core says are in the zone. The
+ * zone capability reports its own id for a zone and "home" for the primary one.
+ */
+export function inZone(entries: MapEntry[], zone: Pick<MapZone, 'id' | 'is_primary'>): MapEntry[] {
+  return entries.filter((e) => e.kind === 'person' && e.fix !== null && !e.stale && (e.zoneId === zone.id || (zone.is_primary && e.zoneId === 'home')));
 }
 
 /** How old a report is, rounded: ["now"], ["min", 2], ["hour", 3], ["day", 1]. */

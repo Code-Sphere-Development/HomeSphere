@@ -145,7 +145,9 @@
     "calendar_limit": "The limit of 20 sources or 50 calendars is reached.",
     "calendar_remote": "The calendar server did not answer.",
     "source_unavailable": "The source of this list cannot be reached. It is read-only for now.",
-    "plugin_unavailable": "The plugin cannot be reached."
+    "plugin_unavailable": "The plugin cannot be reached.",
+    "zone_primary_place": "The primary zone needs a location.",
+    "zone_primary_delete": "The primary zone cannot be deleted. Make another zone primary first."
   },
   "state": {
     "unknown": "unknown",
@@ -2121,8 +2123,7 @@
           "address": "Address (display only)",
           "latitude": "Latitude (degrees, north positive)",
           "longitude": "Longitude (degrees, east positive)",
-          "timezone": "Time zone (e.g. Europe/Berlin, empty = system)",
-          "radius_m": "Radius of home (metres, for the HomeSphere app)"
+          "timezone": "Time zone (e.g. Europe/Berlin, empty = system)"
         },
         "apps": {
           "platform_url": "Public address of the platform"
@@ -2642,9 +2643,17 @@
       "address": "Address",
       "place": "Location",
       "no_place": "no location",
-      "is_home": "Part of home",
+      "is_home": "Counts as home",
       "is_home_hint": "Anyone in this zone counts as at home.",
+      "is_home_primary_hint": "The primary zone always counts as home.",
       "home_badge": "Home",
+      "primary_badge": "Primary",
+      "is_primary": "Primary zone",
+      "is_primary_hint": "The home of this system: the HomeSphere app, the map and presence use it. Only one zone is primary; it always counts as home and needs a location.",
+      "is_primary_needs_place": "Set a location first.",
+      "is_primary_replaces": "\"{name}\" is primary so far and loses the mark (it keeps counting as home if it did).",
+      "delete_primary_blocked": "The primary zone cannot be deleted. Make another zone primary first.",
+      "remove_place_blocked": "A primary zone needs a location.",
       "coordinates": "Coordinates",
       "radius": "Radius",
       "radius_m": "Radius in metres",
@@ -2652,7 +2661,7 @@
       "radius_hint": "10 to 50000 metres.",
       "rooms": "Rooms",
       "devices": "Devices",
-      "intro": "A zone is a place such as the home, a parking lot or work. Rooms can be assigned to a zone; the location will later be used for presence and the map.",
+      "intro": "A zone is a place such as the home, a parking lot or work. Rooms can be assigned to a zone; the location is used for presence and the map. One zone can be made primary: that is the home.",
       "confirm_delete": "The zone \"{name}\" will be deleted. Its rooms and devices remain; the rooms are then in no zone.",
       "empty": "No zones yet.",
       "search": "Search address",

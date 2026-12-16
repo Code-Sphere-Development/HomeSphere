@@ -54,10 +54,10 @@
   const devs = $derived(entries.filter((e) => e.kind === 'device'));
   const zones = $derived(
     [...(mapConfig?.zones ?? [])].sort(
-      (a, b) => Number(b.id === 'home') - Number(a.id === 'home') || zoneName(a).localeCompare(zoneName(b), undefined, { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id)
+      (a, b) => Number(b.is_primary) - Number(a.is_primary) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id)
     )
   );
-  const zoneName = (z: MapZone) => (z.id === 'home' ? t('home') : z.name);
+  const zoneName = (z: MapZone) => z.name;
   const isAdmin = $derived($app.me?.is_admin === true && $app.me?.client?.kiosk !== true);
   const showList = $derived(config.show_list !== false);
   const enabled = $derived(mapConfig?.enabled !== false);
@@ -93,7 +93,7 @@
     const since = e.zoneId ? sinceText(e.since, at, host.t) : '';
     return [e.zoneLabel, since ? since : ago(e)].filter(Boolean).join(' · ');
   };
-  const peopleIn = (z: MapZone) => inZone(entries, z.id);
+  const peopleIn = (z: MapZone) => inZone(entries, z);
   const peopleText = (z: MapZone): string => {
     const n = peopleIn(z).length;
     return n === 0 ? t('nobody') : n === 1 ? t('people_one') : t('people_n', { n });
@@ -349,7 +349,7 @@
     if (!ready || fitted || !$deviceSource.loaded || !(mapConfig || configFailed)) return;
     untrack(() => {
       fitted = true;
-      const home = zones.find((z) => z.id === 'home') ?? zones.find((z) => z.is_home);
+      const home = zones.find((z) => z.is_primary) ?? zones.find((z) => z.is_home);
       if (config.start === 'home' && home) focusZone(home, false);
       else fitAll(false);
     });
@@ -476,7 +476,7 @@
               {#each zones as z (z.id)}
                 <li>
                   <button type="button" class="row" class:on={selectedZone?.id === z.id} aria-current={selectedZone?.id === z.id ? 'true' : undefined} onclick={() => pickZone(z)}>
-                    <span class="avatar zone" style:--marker={zoneColor(z)} aria-hidden="true"><Icon path={z.id === 'home' ? mdiHomeOutline : zoneIconPath(z.icon)} size="1.1em" /></span>
+                    <span class="avatar zone" style:--marker={zoneColor(z)} aria-hidden="true"><Icon path={z.is_primary && !z.icon ? mdiHomeOutline : zoneIconPath(z.icon)} size="1.1em" /></span>
                     <span class="who"><span class="name">{zoneName(z)}</span><span class="meta">{peopleText(z)}</span></span>
                   </button>
                 </li>
