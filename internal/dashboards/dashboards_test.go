@@ -27,7 +27,7 @@ func TestDefaultDashboardsCreatedOnce(t *testing.T) {
 		}
 	}
 	want := []string{"lighting/Beleuchtung/beleuchtung", "energy/Energie/energie", "todo/Aufgaben/aufgaben", "calendar/Kalender/kalender", "media/Medien/medien",
-		"security/Sicherheit/sicherheit", "climate/Raumklima/raumklima", "covers/Rollläden/rolllaeden", "health/Wartung/Health/wartung-health"}
+		"security/Sicherheit/sicherheit", "climate/Raumklima/raumklima", "covers/Rollläden/rolllaeden", "health/Wartung/Health/wartung-health", "map/Karte/karte"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
 	}
@@ -47,7 +47,7 @@ func TestDefaultDashboardsCreatedOnce(t *testing.T) {
 	if err := f.svc.EnsureDefaults(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if list, _ = f.svc.List(ctx); len(list) != 8 {
+	if list, _ = f.svc.List(ctx); len(list) != 9 {
 		t.Fatalf("deleted default came back: %d", len(list))
 	}
 }
@@ -115,7 +115,7 @@ func TestDeletedTemplateStillOffered(t *testing.T) {
 		ids = append(ids, tp.ID)
 		byID[tp.ID] = tp
 	}
-	wantIDs := []string{"lighting", "energy", "todo", "calendar", "media", "security", "climate", "covers", "health"}
+	wantIDs := []string{"lighting", "energy", "todo", "calendar", "media", "security", "climate", "covers", "health", "map"}
 	if len(ids) != len(wantIDs) {
 		t.Fatalf("templates %v", ids)
 	}
@@ -292,7 +292,7 @@ func ptr[T any](v T) *T { return &v }
 func TestCoversDashboardAddedOnceOnExistingInstall(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	if _, err := f.svc.db.ExecContext(ctx, `INSERT INTO dashboard_flags(name) VALUES (?), (?)`, flagDefaultsRun, "default_added:"+TemplateEnergy); err != nil {
+	if _, err := f.svc.db.ExecContext(ctx, `INSERT INTO dashboard_flags(name) VALUES (?), (?), (?)`, flagDefaultsRun, "default_added:"+TemplateEnergy, "default_added:"+TemplateMap); err != nil {
 		t.Fatal(err)
 	}
 	own := f.dash("Mein")

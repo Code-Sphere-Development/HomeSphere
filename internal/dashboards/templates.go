@@ -18,6 +18,7 @@ const (
 	TemplateClimate  = "climate"
 	TemplateCovers   = "covers"
 	TemplateHealth   = "health"
+	TemplateMap      = "map"
 )
 
 // Template is a standard dashboard. Title is the German default (the web UI
@@ -51,13 +52,14 @@ var templates = []Template{
 	{ID: TemplateCovers, Title: "Rollläden", Icon: "mdi:window-shutter", Available: true,
 		shows: set("cover", "shade", "blind", "curtain", "awning", "window_cover")},
 	{ID: TemplateHealth, Title: "Wartung/Health", Icon: "mdi:heart-pulse", Available: true},
+	{ID: TemplateMap, Title: "Karte", Icon: "mdi:map", Available: true},
 }
 
 // defaultTemplates are created on the first start. Installations that
 // started before a template was added get Aufgaben and Kalender from the
-// template picker; templates in lateDefaults (Energie, Rollläden) are created
+// template picker; templates in lateDefaults (Energie, Rollläden, Karte) are created
 // on them once.
-var defaultTemplates = []string{TemplateLighting, TemplateEnergy, TemplateTodo, TemplateCalendar, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateCovers, TemplateHealth}
+var defaultTemplates = []string{TemplateLighting, TemplateEnergy, TemplateTodo, TemplateCalendar, TemplateMedia, TemplateSecurity, TemplateClimate, TemplateCovers, TemplateHealth, TemplateMap}
 
 // followsViewer tells the templates whose dashboards follow each viewer's
 // rights on something besides devices (task lists, calendars) and are open

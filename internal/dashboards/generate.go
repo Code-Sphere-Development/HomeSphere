@@ -264,6 +264,8 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 		return withSubheader(generateTodo(lists, ff), subheaderFor(template, visible, lists))
 	case TemplateCalendar:
 		return withSubheader(generateCalendar(ff), subheaderFor(template, visible, lists))
+	case TemplateMap:
+		return generateMap(ff)
 	}
 	tpl, ok := LookupTemplate(template)
 	if !ok || !tpl.Available {

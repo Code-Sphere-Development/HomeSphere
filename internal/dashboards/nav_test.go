@@ -41,7 +41,7 @@ func TestNavigationResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"beleuchtung", "energie", "aufgaben", "kalender", "medien", "sicherheit", "raumklima", "rolllaeden", "wartung-health", "alpha", "zeta"}
+	want := []string{"beleuchtung", "energie", "aufgaben", "kalender", "medien", "sicherheit", "raumklima", "rolllaeden", "wartung-health", "karte", "alpha", "zeta"}
 	if !reflect.DeepEqual(navIDs(n), want) {
 		t.Fatalf("default order %v", navIDs(n))
 	}
