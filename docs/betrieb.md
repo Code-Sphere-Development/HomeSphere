@@ -882,7 +882,9 @@ bisherigen die Markierung (er zählt weiter als Zuhause, falls das gesetzt war).
 **Umstellung beim Update:** Früher war das Zuhause ein eigener Kreis aus den Standort-Einstellungen. Beim ersten Start
 nach dem Update (einmalig, Marker `mobile.home_migrated`) macht der Kern daraus einen Bereich: Gibt es schon einen
 primären, bleibt alles; sonst wird der Bereich primär (und „zählt als Zuhause“), dessen Kreis den Standort der
-Einstellungen enthält (mehrere: Zuhause-Bereiche zuerst, dann der nächste Mittelpunkt); gibt es keinen, entsteht der
+Einstellungen enthält (mehrere: Zuhause-Bereiche zuerst, dann der nächste Mittelpunkt); sein Radius wächst bei Bedarf so,
+dass er den alten Zuhause-Kreis ganz umfasst (Abstand der Mittelpunkte plus `location.radius_m`), damit niemand, der bisher
+zu Hause war, nach dem Update draußen steht; gibt es keinen, entsteht der
 Bereich „Zuhause“ mit Adresse und Radius aus den Einstellungen. Gespeicherte Zonen „home“ der Handys zeigen danach auf
 diesen Bereich; Anwesenheit und der gemeldete Zonenwert `home` ändern sich dabei nicht, es entsteht kein Ereignis.
 

@@ -12,6 +12,7 @@
   import DataTable from '$lib/components/admin/DataTable.svelte';
   import Dialog from '$lib/components/Dialog.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import Badge from '$lib/components/market/Badge.svelte';
   import AdminTabs from '$lib/components/hub/AdminTabs.svelte';
 
   /** Verwaltung › Räume › Bereiche: places like the flat, a parking lot or work; rooms are assigned to them. */
@@ -169,7 +170,7 @@
   <DataTable {columns} rows={zones} rowKey={(z) => z.id} defaultSort={{ key: 'name', dir: 'asc' }} caption={t('admin.zones.title')} empty={t('admin.zones.empty')}>
     {#snippet cell(z, col, text)}
       {#if col.key === 'name'}
-        <span class="name"><Icon path={zoneIconPath(z.icon)} size="1.1em" /> {text}{#if z.is_primary} <span class="badge" data-testid="primary-badge">{t('admin.zones.primary_badge')}</span>{:else if z.is_home} <span class="badge" data-testid="home-badge">{t('admin.zones.home_badge')}</span>{/if}</span>
+        <span class="name"><Icon path={zoneIconPath(z.icon)} size="1.1em" /> {text}{#if z.is_primary} <span data-testid="primary-badge"><Badge text={t('admin.zones.primary_badge')} tone="accent" /></span>{:else if z.is_home} <span data-testid="home-badge"><Badge text={t('admin.zones.home_badge')} /></span>{/if}</span>
       {:else}
         {text}
       {/if}
@@ -278,8 +279,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 2.75rem;
-    min-height: 2.75rem;
+    min-width: 2.25rem;
+    min-height: 2.25rem;
   }
   .check {
     min-height: 2.75rem;
