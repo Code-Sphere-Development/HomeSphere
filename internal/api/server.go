@@ -59,6 +59,7 @@ func RegisterSettings(s *settings.Service) {
 	s.Register(SettingTrustedProxies, []string{}, validTrustedProxies)
 	s.Register(SettingAllowedOrigins, []string{}, validOrigins)
 	s.Register(SettingLoginRatePerMinute, DefaultLoginRatePerMinute, settings.Positive)
+	s.Register(SettingEnergyPrice, 0.0, validEnergyPrice)
 }
 
 // validTrustedProxies accepts CIDR prefixes and single addresses.
@@ -444,6 +445,7 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/capabilities/{id}/history", s.capabilityHistory)
 		r.Get("/capabilities/{id}/statistics", s.capabilityStatistics)
 		r.Get("/energy/consumption", s.energyConsumption)
+		r.Get("/energy/power-trend", s.energyPowerTrend)
 		r.Get("/plugins", s.listPluginUIs)
 		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
