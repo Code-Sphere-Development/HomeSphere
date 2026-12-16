@@ -196,3 +196,36 @@ test('the create dialog has no fill-gaps switch', async () => {
   await fireEvent.click(screen.getByRole('button', { name: 'Dashboard anlegen' }));
   expect(screen.queryByRole('checkbox', { name: 'Platz auffüllen' })).toBeNull();
 });
+
+test('a dashboard is deleted from its edit dialog after a confirmation (the dialog closes, the request still names the dashboard)', async () => {
+  let deleted = '';
+  let list = [
+    { id: 'std', slug: 'beleuchtung', title: 'Beleuchtung', icon: '', nav_icon: null, show_in_sidebar: true, position: 1, template: 'lighting', created_at: '', access: [] },
+    { id: 'cov', slug: 'rolllaeden', title: 'Rollläden', icon: '', nav_icon: null, show_in_sidebar: true, position: 2, template: 'covers', created_at: '', access: [] }
+  ];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        deleted = url;
+        list = list.filter((d) => !url.endsWith('/' + d.id));
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/admin/dashboards')) return json({ dashboards: list });
+      if (url.endsWith('/dashboards/templates')) return json({ templates: [] });
+      if (url.endsWith('/admin/users')) return json({ users: [] });
+      if (url.endsWith('/admin/roles')) return json({ roles: [] });
+      return json({});
+    })
+  );
+  render(Page);
+  await screen.findByText('Rollläden');
+  await fireEvent.click(screen.getAllByRole('button', { name: 'Bearbeiten' })[1]);
+  await fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Löschen' }));
+  const dialogs = await screen.findAllByRole('dialog');
+  await fireEvent.click(within(dialogs[dialogs.length - 1]).getByRole('button', { name: 'Löschen' }));
+  await waitFor(() => expect(deleted).toBe('/api/v1/admin/dashboards/cov'));
+  await waitFor(() => expect(screen.queryByText('Rollläden')).toBeNull());
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});

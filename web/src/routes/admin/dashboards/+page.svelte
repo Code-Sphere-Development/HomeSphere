@@ -325,8 +325,11 @@
         <button
           type="button"
           class="danger"
-          onclick={() =>
-            confirm.ask(t('admin.dashboards.confirm_delete', { name: d.title }), async () => ((form = null), await remove(d)), t('admin.delete'))}
+          onclick={() => {
+            // The row now: `d` follows the form, and closing the dialog (form = null) would leave nothing to delete.
+            const row = d;
+            confirm.ask(t('admin.dashboards.confirm_delete', { name: row.title }), async () => ((form = null), await remove(row)), t('admin.delete'));
+          }}
         >
           {t('admin.delete')}
         </button>
