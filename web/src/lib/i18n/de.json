@@ -1141,7 +1141,8 @@
         "outlet": "Steckdose",
         "heating": "Heizung",
         "window": "Fenster",
-        "door": "Tür"
+        "door": "Tür",
+        "desk": "Schreibtisch"
       },
       "sensors": "Sensoren",
       "group_settings": "Einstellungen",

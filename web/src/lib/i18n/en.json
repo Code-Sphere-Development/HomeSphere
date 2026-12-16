@@ -1141,7 +1141,8 @@
         "outlet": "Outlet",
         "heating": "Heating",
         "window": "Window",
-        "door": "Door"
+        "door": "Door",
+        "desk": "Desk"
       },
       "sensors": "Sensors",
       "group_settings": "Settings",

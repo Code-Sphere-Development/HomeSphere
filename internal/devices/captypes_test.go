@@ -260,3 +260,17 @@ func TestIsMobileCategory(t *testing.T) {
 		}
 	}
 }
+
+// A desk reports as a cover; the device category "desk" shows it as a desk
+// (not as a roller shutter) and leaves its other capabilities alone.
+func TestCategoryDeskShowsCoverAsDesk(t *testing.T) {
+	if got := EffectiveDisplayType(Capability{Type: CapCover}, "desk"); got != "desk" {
+		t.Fatalf("cover on a desk: %q, want desk", got)
+	}
+	if got := EffectiveDisplayType(Capability{Type: CapSensor}, "desk"); got != DisplayType(CapSensor) {
+		t.Fatalf("sensor on a desk: %q, want sensor", got)
+	}
+	if got := EffectiveDisplayType(Capability{Type: CapCover, DisplayOverride: "blind"}, "desk"); got != "blind" {
+		t.Fatalf("override wins: %q", got)
+	}
+}

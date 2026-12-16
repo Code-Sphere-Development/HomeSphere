@@ -347,6 +347,7 @@ var categoryDisplay = map[string]DisplayType{
 	"heating": "heating",
 	"window":  "window",
 	"door":    "door",
+	"desk":    "desk", // a height-adjustable desk reports as a cover: shown as a desk, not as a roller shutter
 }
 
 // coverHintAlias maps the device classes of Home Assistant and ESPHome that
