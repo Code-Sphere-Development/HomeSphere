@@ -1205,9 +1205,16 @@ Verwaltung → Automationen. Es gibt zwei Arten von Regeln:
 
 Wichtig für den Betrieb:
 
-- **Besitzer:** Jede Regel läuft mit den Rechten ihres Besitzers, nie als System. Verliert der Besitzer das Recht auf ein
-  Gerät oder wird er deaktiviert oder gelöscht, lehnt die Regel die Aktion ab; das steht im Ablaufprotokoll und als
-  Gesundheitsproblem (`automation_owner_missing`, `automation_broken_reference`).
+- **Rechte:** Regeln haben keinen Besitzer. Sie können nur Administratoren anlegen und bearbeiten und laufen mit
+  **Systemrechten**: unabhängig von einem Benutzerkonto sehen und steuern sie alle Geräte (ein deaktiviertes Gerät
+  nimmt keine Befehle an), Aufgabenlisten und Kalender; auch Einstellungs-Fähigkeiten, die Benutzer nur mit
+  Administratorrecht bedienen dürfen (etwa „Kalibrieren“ am Zigbee-Gerät), kann eine Regel auslösen. Ein deaktiviertes, gelöschtes oder herabgestuftes Konto ändert
+  an einer Regel nichts. Was Regeln weiterhin begrenzt, sind ihre eigenen Schalter und Schutzmechanismen
+  (Freigabe für sicherheitsrelevante Geräte, PIN-Schutz, Prüfung der Verweise, Hin-und-her- und Fehlerschutz, siehe
+  unten). In den Protokollen (Befehle, Schalten von Regeln, Timer, MQTT) steht als Akteur „Automation <Name>“ mit der Art
+  „system“. Das Gesundheitsproblem `automation_owner_missing` gibt es nicht mehr. Ältere Regeln, die noch mit einem
+  Besitzer angelegt wurden, laufen nach dem Update unverändert weiter, jetzt ohne die Rechte ihres früheren Besitzers;
+  das Feld `owner_user_id` nehmen API und Import weiter an und ignorieren es.
 - **Sicherheitsrelevante Geräte** (Schlösser, Alarmanlagen u. Ä.) steuert nur eine Regel mit der Freigabe „Darf
   sicherheitsrelevante Geräte steuern“ (nur Administratoren können sie setzen). **PIN-geschützte Geräte steuert keine
   Automation, nie.**
@@ -1249,8 +1256,7 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   (`{"type":"automation","automation_ids":["…"],"enabled":false}` oder `"toggle":true`) schaltet andere Regeln wie der
   Schalter in der Liste; die Bedingung „Automation ist an“ (`{"type":"automation_active","automation_ids":["…"],"enabled":true}`,
   `enabled` fehlt = an) fragt den Schalter ab (eine pausierte Regel zählt nach ihrem Schalter). Beides gibt es nur für
-  Regeln von **Administratoren** (wie das Bearbeiten von Regeln): beim Speichern `owner_not_admin`, zur Laufzeit lehnt der
-  Lauf ab, wenn der Besitzer inzwischen kein aktiver Administrator mehr ist. Jede Änderung steht im Protokoll
+  jede Regel (Regeln laufen mit Systemrechten, siehe „Rechte“). Jede Änderung steht im Protokoll
   (`automation.enable` / `automation.disable`, Akteur „Automation <Name>“, Detail `by_automation`); Schalten auf den
   schon bestehenden Zustand ändert nichts. Ausschalten bricht laufende Läufe der Zielregel ab. **Schutz gegen Schleifen:**
   eine Regel schaltet sich nie selbst (beim Speichern `invalid_value`, zur Laufzeit abgelehnt mit Grund `self`), und eine
@@ -1267,8 +1273,8 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   **Sicherheit:** Es wird in einem Durchgang ersetzt, ein eingesetzter Wert (etwa ein Gerätename oder ein gemeldeter
   Text) wird nie noch einmal als Platzhalter gelesen und von Steuerzeichen befreit und auf 200 Zeichen gekürzt. Jeder
   Platzhalter, der etwas über ein Gerät zeigt, macht die Meldung zu einer Meldung über diese Fähigkeit: Sie geht nur an
-  Empfänger, die sie sehen dürfen. `{state:<ID>}` liest mit den Rechten des **Besitzers der Regel** und zeigt „?“, wo der
-  Besitzer die Fähigkeit nicht sehen darf (sie wird dann auch nicht als Bezug aufgenommen); die ID muss beim Speichern
+  Empfänger, die sie sehen dürfen. `{state:<ID>}` liest als System und zeigt „?“, wo die Fähigkeit nicht lesbar ist (etwa ein
+  deaktiviertes Gerät; sie wird dann auch nicht als Bezug aufgenommen); die ID muss beim Speichern
   existieren (`unknown_ref`). Die Platzhalter gelten auch für `ctx.notify` in Skripten. Im Editor stehen sie als Liste
   unter dem Text („Platzhalter“) und lassen sich einfügen.
 
@@ -1284,8 +1290,8 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   `finishes_at`) und ein Ereignis „abgelaufen“ (`finished`). **Aktion „Timer steuern“**
   (`{"type":"timer","timer_id":"…","action":"start|pause|cancel|finish","seconds":90}`, `seconds` nur bei `start`, 0/leer =
   Dauer des Timers): Starten auf einem aktiven Timer startet neu, auf einem pausierten setzt es mit der Restzeit fort (außer
-  mit `seconds`); „Abbrechen“ endet ohne Ablauf-Ereignis, „Beenden“ löst es sofort aus. Der Besitzer der Regel braucht auf
-  dem Timer **Steuern** (sonst `no_right`); die Aktion steht im Protokoll (`timer.<aktion>`, Akteur „Automation <Name>“).
+  mit `seconds`); „Abbrechen“ endet ohne Ablauf-Ereignis, „Beenden“ löst es sofort aus. Die Regel steuert den Timer
+  mit Systemrechten; die Aktion steht im Protokoll (`timer.<aktion>`, Akteur „Automation <Name>“).
   **Auslöser „Timer läuft ab“** (`{"type":"timer_finished","timer_id":"…"}`; kein „Warten auf“) und **Bedingung
   „Timer-Zustand“** (`{"type":"timer","timer_id":"…","to":"active"}`). **Neustart:** das Ende steht in der Datenbank; ein
   laufender Timer läuft weiter, ein pausierter behält die Restzeit, und einer, der bei ausgeschaltetem Kern ablief, meldet
@@ -1311,18 +1317,17 @@ Zusätzliche Bausteine der Automationen. Bestehende Regeln bleiben unverändert 
   `"area_id":"…"` **alle Lichter eines Raums**. Mit `area_id` statt `capability_id` kann auch die Aktion „Gerät steuern“
   alle Lichter eines Raums schalten (`turn_on`, `turn_off`, `toggle`, `set_brightness`, `set_color_temp`, `set_color`);
   Zielregeln einer Zustandsregel bleiben eine einzelne Fähigkeit. Räume zählen nur die Lichter selbst (keine Gruppen, keine
-  Steckdosen, deaktivierte Geräte nicht). Jedes Licht geht den normalen Befehlsweg: Rechte des Besitzers, erneute
+  Steckdosen, deaktivierte Geräte nicht). Jedes Licht geht den normalen Befehlsweg: erneute
   Sicherheits- und PIN-Prüfung, Handbefehl-Sperre, Hin-und-her-Erkennung und Protokoll (Schritte `actions[n].targets[i]`).
-  Lichter, die der Besitzer nicht sehen darf, werden übergangen, ohne dass das Protokoll sie nennt; solche, die er nur sehen
-  darf, erscheinen als „übersprungen“; findet sich gar kein Licht, ist der Schritt „übersprungen: kein Licht, das der
-  Besitzer steuern darf“ (`no_target`) und die Regel läuft weiter. Ein **nicht erreichbares** Licht eines Raums oder einer
+  Findet sich gar kein Licht, ist der Schritt „übersprungen: kein Licht, das die Regel steuern kann“ (`no_target`) und die
+  Regel läuft weiter. Ein **nicht erreichbares** Licht eines Raums oder einer
   Gruppe wird mit Hinweis (`unavailable`/`unknown`) übersprungen, die übrigen werden geschaltet; nur ein einzeln genanntes,
   nicht erreichbares Licht lässt den Schritt scheitern. Der Geräte-Befehlssatz (Plugins, SDK-Vertrag) bleibt
   unverändert: der Kern rechnet vor dem Senden auf `set_brightness` um.
 
 - **MQTT-Nachricht senden** (Aktion `mqtt_publish`; der Kern hat den MQTT-Broker eingebaut, Verwaltung → MQTT):
   `{"type":"mqtt_publish","topic":"magicmirror/licht","payload":"{device}: {value}","retain":true,"qos":1,"format":"text"}`.
-  Nur für Regeln von **Administratoren** (beim Speichern `owner_not_admin`, bei jedem Lauf geprüft) **mit der Freigabe
+  Nur **mit der Freigabe
   „Darf sicherheitsrelevante Geräte steuern“** (`allow_security`; sonst `security_not_allowed`, zur Laufzeit abgelehnt).
   Warum: Die Nachricht geht als der Kern selbst in den Broker, also **an den Zugriffsregeln der MQTT-Konten vorbei**, und eine
   MQTT-Nachricht kann Geräte steuern, die über die Befehlswege hinter PIN-Schutz oder Sicherheitsfreigabe liegen (etwa
@@ -1547,14 +1552,12 @@ Einstellbar je Liste (Verwaltung → Aufgaben → Liste):
   - für eine Fälligkeit, die verstrich, während der Kern aus war (kein Nachholen nach einem Neustart);
   - für eine Aufgabe, die erst angelegt oder geändert wurde, als sie schon fällig war (verhindert, dass eine Regel
     „fällig → Aufgabe anlegen, fällig heute“ sich selbst endlos auslöst); auch Rückgängig löst ihn nicht erneut aus;
-  - wenn der Besitzer der Regel die Liste nicht (mehr) sehen darf; das steht im Log.
 - **Auslöser „Aufgabe erledigt“** (`task_completed`): feuert beim Abhaken, optional gefiltert auf Liste, Aufgabe oder
   die Person, die dran war. Rückgängig löst ihn nicht aus.
 - **Aktion „Aufgabe anlegen“** (`task_create`): legt in einer Liste eine Aufgabe an (Titel, optional Notiz,
   Fälligkeit „heute“, „in N Tagen“ oder keine, zuständige Person).
-- Für die Auslöser braucht der Besitzer der Regel mindestens „Ansehen“, für die Aktion „Bearbeiten“; geprüft beim
-  Speichern und bei jeder Ausführung (sonst „abgelehnt“ im Ablaufprotokoll). Ein „Warten auf“ kann nicht auf einen
-  Aufgaben-Auslöser warten.
+- Regeln sehen und bearbeiten jede Aufgabenliste (Systemrechte); die Liste muss beim Speichern existieren. Eine von einer
+  Regel angelegte Aufgabe hat keinen Ersteller. Ein „Warten auf“ kann nicht auf einen Aufgaben-Auslöser warten.
 
 ### Datensicherung
 
@@ -1593,8 +1596,8 @@ nichts verändert, und HA-Automationen laufen dort weiter.
   Aktion „Automation ein-/ausschalten“, `condition: state` auf `automation.*` (`on`/`off`, ohne Attribut und Dauer) zur
   Bedingung „Automation ist an“. Das geht nur für HA-Automationen, die **schon übernommen** wurden (erst die Ziele
   übernehmen, dann die Regel, die sie schaltet); sonst eine Lücke `unknown_entity`. `turn_off` mit `stop_actions: false`,
-  `automation.trigger` und andere Daten fallen als Lücke weg. Der Besitzer der importierten Regel (der Importierende)
-  ist Administrator.
+  `automation.trigger` und andere Daten fallen als Lücke weg. Importierte Regeln haben keinen
+  Besitzer (sie laufen mit Systemrechten).
 - **Relative Helligkeit:** `light.turn_on` mit `brightness_step_pct` (oder `brightness_step`, 0 bis 255, auf Prozent
   umgerechnet) wird zur Aktion „Helligkeit ändern (relativ)“; Werte außerhalb von −100 bis 100, 0, die Kombination mit
   `brightness_pct` und Vorlagen fallen als Lücke weg. Ziele per `area_id` (Raum) bleiben eine Lücke (`target_scope`): HA-Räume
