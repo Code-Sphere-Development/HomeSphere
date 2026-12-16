@@ -797,7 +797,7 @@ func TestGenerateEnergy(t *testing.T) {
 		return [2]int{}
 	}
 	for typ, want := range map[string]map[FormFactor][2]int{
-		"energy_stats":     {FFPhone: {4, 3}, FFTablet: {8, 2}, FFDesktop: {12, 2}},
+		"energy_stats":     {FFPhone: {4, 4}, FFTablet: {8, 2}, FFDesktop: {12, 2}},
 		"energy_usage":     {FFPhone: {4, 5}, FFTablet: {8, 5}, FFDesktop: {8, 5}},
 		"power_list":       {FFPhone: {4, 2}, FFTablet: {8, 2}, FFDesktop: {4, 2}}, // one device: two rows are enough
 		"energy_by_device": {FFPhone: {4, 3}, FFTablet: {8, 3}, FFDesktop: {12, 3}},
@@ -855,7 +855,7 @@ func TestGenerateEnergyListsFollowTheirContent(t *testing.T) {
 		{1, FFDesktop, "energy_by_device", 3, ""},
 		// The diagram follows its rows (here 3 rooms: one without area): a wide screen needs less than a phone.
 		{3, FFDesktop, "energy_flow", 4, "at least four rows"},
-		{3, FFPhone, "energy_flow", 5, ""},
+		{3, FFPhone, "energy_flow", 4, ""},
 		{3, FFPhone, "energy_by_device", 4, "the period switch wraps on a phone"},
 		{12, FFDesktop, "energy_by_device", 4, "up to the size of the table"},
 	} {

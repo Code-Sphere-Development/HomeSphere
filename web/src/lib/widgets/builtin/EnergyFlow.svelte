@@ -84,7 +84,7 @@
   const total = $derived(groups.reduce((a, g) => a + g.value, 0));
   const devices = $derived(groups.reduce((a, g) => a + g.items.reduce((b, i) => b + (i.count ?? 1), 0), 0));
   const wide = $derived(boxW >= WIDE);
-  const layout = $derived(wide && groups.length > 0 ? flowLayout(groups, { width: boxW, sourceName: host.t('widgets.energy.flow_measured'), padRight: boxW < 720 ? 150 : 190 }) : null);
+  const layout = $derived(wide && groups.length > 0 ? flowLayout(groups, { width: boxW, sourceName: host.t('widgets.energy.flow_measured'), padRight: boxW < 640 ? 150 : boxW < 900 ? 190 : 230 }) : null);
   const modeName = (m: Mode) => host.t(m === 'now' ? 'widgets.energy.flow_now' : `widgets.energy.ranges.${m}`);
   const summary = $derived(host.t('widgets.energy.flow_summary', { range: modeName(mode), total: fmt(total), rooms: groups.filter((g) => !g.noRoom).length, devices }));
   const ready = $derived(mode === 'now' ? $energySource.loaded : periodData !== null);
@@ -126,7 +126,7 @@
                 <text x={n.x + n.w / 2} y={n.y - 5} text-anchor="middle" class="strong">{clip(n.name, 22)} <tspan class="muted">{fmt(n.value)}</tspan><title>{n.name}</title></text>
               {:else}
                 <rect x={n.x} y={n.y} width={n.w} height={Math.max(2, n.h)} rx="3" fill={n.color} />
-                <text x={n.x + n.w + 8} y={n.slotY + n.slotH / 2 + 4}>{clip(n.name, Math.floor(pad / 6.4) - 7)} <tspan class="muted">{fmt(n.value)}</tspan><title>{n.name}: {fmt(n.value)}</title></text>
+                <text x={n.x + n.w + 8} y={n.slotY + n.slotH / 2 + 4}>{clip(n.name, Math.floor(pad / 6.2) - fmt(n.value).length - 2)} <tspan class="muted">{fmt(n.value)}</tspan><title>{n.name}: {fmt(n.value)}</title></text>
               {/if}
             </g>
           {/each}
@@ -147,7 +147,7 @@
               <ul>
                 {#each g.items as it (it.id)}
                   <li>
-                    <span class="in" title={it.name}>{it.name}{#if it.other} <span class="muted">({host.t('widgets.energy.flow_others', { count: it.count ?? 0 })})</span>{/if}</span>
+                    <span class="in" title={it.name}>{it.name}{#if it.other}{' '}<span class="muted">({host.t('widgets.energy.flow_others', { count: it.count ?? 0 })})</span>{/if}</span>
                     <span class="iv">{fmt(it.value)}</span>
                     <span class="ib" aria-hidden="true"><span style:width="{(it.value / maxItem) * 100}%" style:background={g.color}></span></span>
                   </li>

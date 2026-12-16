@@ -74,11 +74,13 @@
   .head {
     min-width: 0;
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     gap: var(--space-2);
     margin: 0 0 var(--space-2);
   }
   .total {
+    white-space: nowrap;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }

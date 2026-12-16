@@ -475,7 +475,7 @@ var (
 	genEnergyByDevice = generated{"energy_by_device", tileSize{Size{4, 5}, Size{8, 5}, Size{12, 5}}}
 	// The figure cards above everything (two by two on a phone), and the
 	// distribution diagram over the full width; its height follows its rows.
-	genEnergyStats = generated{"energy_stats", tileSize{Size{4, 3}, Size{8, 2}, Size{12, 2}}}
+	genEnergyStats = generated{"energy_stats", tileSize{Size{4, 4}, Size{8, 2}, Size{12, 2}}}
 	genEnergyFlow  = generated{"energy_flow", tileSize{Size{4, 10}, Size{8, 7}, Size{12, 7}}}
 )
 
@@ -498,8 +498,8 @@ const (
 // chips and the note around it; per device row and per room (gap and label)
 // on a wide screen, per room block and device row on a phone.
 const (
-	flowBase, flowRow, flowRoom                = 174, 22, 24
-	flowPhoneBase, flowPhoneRoom, flowPhoneRow = 182, 56, 36
+	flowBase, flowRow, flowRoom                = 150, 22, 24
+	flowPhoneBase, flowPhoneRoom, flowPhoneRow = 160, 52, 33
 	maxFlowRows                                = 16
 )
 

@@ -67,7 +67,7 @@
         {/each}
         {#if rest.length > 0 && !open}
           <tr class="more">
-            <th scope="row" colspan="2">
+            <th scope="row">
               <button type="button" class="link" aria-expanded="false" onclick={() => (open = true)}>
                 <i class="dot grey" aria-hidden="true"></i>{host.t('widgets.energy.rank_more', { n: rest.length })}
               </button>

@@ -77,7 +77,7 @@
       {#if spark}
         <svg class="spark" viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true"><polyline points={spark} vector-effect="non-scaling-stroke" /></svg>
       {/if}
-      <p class="meta">{host.t('widgets.energy.stats.last_hour')}{#if peak > 0} · {host.t('widgets.energy.stats.peak', { value: formatPower(peak) })}{/if}</p>
+      <p class="meta">{host.t('widgets.energy.stats.last_hour')}{#if peak > 0}{' · '}{host.t('widgets.energy.stats.peak', { value: formatPower(peak) })}{/if}</p>
     </section>
   {/if}
   {#if hasMeter && dayData}
@@ -105,7 +105,7 @@
       <h3>{host.t('widgets.energy.stats.cost')}</h3>
       <p class="big">{formatMoney(todayCost)}</p>
       <p class="meta">
-        {host.t('widgets.energy.stats.cost_at', { price: formatPrice(price) })}{#if monthCost !== null} · {host.t('widgets.energy.stats.cost_month', { cost: formatMoney(monthCost) })}{/if}
+        {host.t('widgets.energy.stats.cost_at', { price: formatPrice(price) })}{#if monthCost !== null}{' · '}{host.t('widgets.energy.stats.cost_month', { cost: formatMoney(monthCost) })}{/if}
       </p>
     </section>
   {/if}
@@ -130,7 +130,7 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: flex-start;
     gap: var(--space-1);
     padding: var(--space-3);
     background: var(--color-surface-raised);
@@ -145,6 +145,7 @@
     color: var(--color-text-muted);
   }
   .big {
+    flex: none;
     margin: 0;
     font-size: var(--font-size-xl, 1.5rem);
     font-weight: 700;
@@ -172,6 +173,15 @@
   }
   .chg.down {
     color: var(--color-ok);
+  }
+  /* Two columns where the widget is narrow; an odd last card takes the full width. */
+  @container tile (max-width: 30rem) {
+    .stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .card:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
   }
   .spark {
     width: 100%;
