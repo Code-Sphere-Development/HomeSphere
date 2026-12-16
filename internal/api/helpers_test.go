@@ -33,6 +33,7 @@ import (
 	"smarthome/internal/helpers"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
+	"smarthome/internal/maptiles"
 	"smarthome/internal/mobile"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
@@ -191,6 +192,7 @@ func newEnv(t *testing.T, opts ...func(*Deps)) *env {
 	devices.RegisterSettings(st)
 	automations.RegisterSettings(st)
 	mobile.RegisterSettings(st)
+	maptiles.RegisterSettings(st)
 	bus := events.New()
 	ids := identity.NewService(db, bus)
 	ids.UseSettings(st)

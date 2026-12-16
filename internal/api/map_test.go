@@ -1,0 +1,192 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"smarthome/internal/maptiles"
+)
+
+// mapEnv starts the API with a map service whose tile server is a fake
+// (TLS on 127.0.0.1, trusted by the service's client); answer decides what
+// it sends, hits counts the requests that reached it.
+func mapEnv(t *testing.T, answer func(w http.ResponseWriter, r *http.Request)) (*env, *atomic.Int32, *httptest.Server) {
+	t.Helper()
+	hits := &atomic.Int32{}
+	tileSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		answer(w, r)
+	}))
+	t.Cleanup(tileSrv.Close)
+	e := newEnv(t, func(d *Deps) {
+		d.Tiles = &maptiles.Service{Settings: d.Settings, Dir: t.TempDir(), UserAgent: "HomeSphere/test",
+			Client: func() (*http.Client, error) { return tileSrv.Client(), nil }}
+	})
+	if err := e.settings.Set(context.Background(), maptiles.SettingTileURL, tileSrv.URL+"/tiles/{z}/{x}/{y}.png"); err != nil {
+		t.Fatal(err)
+	}
+	return e, hits, tileSrv
+}
+
+func okTile(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "image/png")
+	_, _ = w.Write(testPNG)
+}
+
+// TestMapTiles: a valid tile is fetched once and then served from the cache
+// with fixed headers; bad coordinates are 400 without a request to the tile
+// server; anonymous callers get 401; a failing tile server is a 502.
+func TestMapTiles(t *testing.T) {
+	var gotPath atomic.Value
+	e, hits, _ := mapEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		gotPath.Store(r.URL.Path)
+		okTile(w, r)
+	})
+	anna, _ := e.signedIn("anna", false)
+
+	r := anna.do("GET", "/api/v1/map/tiles/4/8/5.png", nil)
+	if r.status != 200 || string(r.raw) != string(testPNG) || r.header.Get("Content-Type") != "image/png" ||
+		r.header.Get("X-Content-Type-Options") != "nosniff" || !strings.HasPrefix(r.header.Get("Cache-Control"), "private, max-age=") {
+		t.Fatalf("tile: %d %v", r.status, r.header)
+	}
+	if gotPath.Load() != "/tiles/4/8/5.png" {
+		t.Fatalf("path at the tile server: %v", gotPath.Load())
+	}
+	// Another user, same tile: from the cache.
+	bob, _ := e.signedIn("bob", false)
+	if r := bob.do("GET", "/api/v1/map/tiles/4/8/5.png", nil); r.status != 200 || hits.Load() != 1 {
+		t.Fatalf("second: %d, hits %d", r.status, hits.Load())
+	}
+
+	for name, path := range map[string]string{
+		"zoom too deep": "/api/v1/map/tiles/20/0/0.png",
+		"x too large":   "/api/v1/map/tiles/2/4/0.png",
+		"y too large":   "/api/v1/map/tiles/2/0/4.png",
+		"negative":      "/api/v1/map/tiles/2/-1/0.png",
+		"text":          "/api/v1/map/tiles/a/b/c.png",
+		"no extension":  "/api/v1/map/tiles/2/1/1",
+		"other type":    "/api/v1/map/tiles/2/1/1.jpg",
+		"plus sign":     "/api/v1/map/tiles/2/+1/1.png",
+		"encoded dots":  "/api/v1/map/tiles/2/%2e%2e/1.png",
+		"float":         "/api/v1/map/tiles/2/1.5/1.png",
+	} {
+		before := hits.Load()
+		if r := anna.do("GET", path, nil); r.status != http.StatusBadRequest && r.status != http.StatusNotFound {
+			t.Errorf("%s: %d", name, r.status)
+		}
+		if hits.Load() != before {
+			t.Errorf("%s reached the tile server", name)
+		}
+	}
+	// Extra path parts never reach a handler.
+	if r := anna.do("GET", "/api/v1/map/tiles/2/1/1/extra.png", nil); r.status != http.StatusNotFound {
+		t.Errorf("extra part: %d", r.status)
+	}
+
+	anon := e.browser()
+	if r := anon.do("GET", "/api/v1/map/tiles/4/8/5.png", nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous: %d", r.status)
+	}
+	if r := anon.do("GET", "/api/v1/map/config", nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("anonymous config: %d", r.status)
+	}
+}
+
+func TestMapTilesUpstreamFailures(t *testing.T) {
+	var mode atomic.Value
+	mode.Store("html")
+	e, _, _ := mapEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case "html":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("<h1>hi</h1>"))
+		case "redirect":
+			http.Redirect(w, r, "https://elsewhere.example/x.png", http.StatusFound)
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})
+	anna, _ := e.signedIn("anna", false)
+	for _, m := range []string{"html", "redirect", "error"} {
+		mode.Store(m)
+		r := anna.do("GET", "/api/v1/map/tiles/3/1/1.png", nil)
+		if r.status != http.StatusBadGateway || strings.Contains(string(r.raw), "127.0.0.1") {
+			t.Errorf("%s: %d %s", m, r.status, r.raw)
+		}
+	}
+}
+
+func TestMapTilesOffAndSettings(t *testing.T) {
+	e, _, _ := mapEnv(t, okTile)
+	admin, _ := e.signedIn("admin", true)
+	anna, _ := e.signedIn("anna", false)
+	if r := admin.do("PATCH", "/api/v1/admin/settings", map[string]any{"map.tile_url": "http://insecure.example/{z}/{x}/{y}.png"}); r.status != 400 {
+		t.Fatalf("http template: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", "/api/v1/admin/settings", map[string]any{"map.tile_url": "https://tiles.example/{z}/{x}.png"}); r.status != 400 {
+		t.Fatalf("template without y: %d", r.status)
+	}
+	if r := anna.do("GET", "/api/v1/map/config", nil); r.status != 200 || r.body["enabled"] != true || r.body["attribution"] == "" || strings.Contains(string(r.raw), "tile_url") || strings.Contains(string(r.raw), "127.0.0.1") {
+		t.Fatalf("config: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", "/api/v1/admin/settings", map[string]any{"map.enabled": false}); r.status != 200 {
+		t.Fatalf("switch off: %d %s", r.status, r.raw)
+	}
+	if r := anna.do("GET", "/api/v1/map/tiles/3/1/1.png", nil); r.status != http.StatusNotFound {
+		t.Fatalf("off: %d", r.status)
+	}
+	if r := anna.do("GET", "/api/v1/map/config", nil); r.status != 200 || r.body["enabled"] != false {
+		t.Fatalf("config off: %d %s", r.status, r.raw)
+	}
+}
+
+// TestMapZonesRights: administrators get the zones and the home; a user only
+// when they may see a device with a location (their own phone); nobody gets
+// more than id, name, icon, centre and radius.
+func TestMapZonesRights(t *testing.T) {
+	e, _, _ := mapEnv(t, okTile)
+	e.setHome(50.9413, 6.9583)
+	admin, _ := e.signedIn("admin", true)
+	if r := admin.do("POST", "/api/v1/admin/zones", map[string]any{"name": "Arbeit", "address": "Geheimweg 1", "latitude": 50.95, "longitude": 6.97, "radius_m": 200}); r.status != http.StatusCreated {
+		t.Fatalf("zone: %d %s", r.status, r.raw)
+	}
+	admin.do("POST", "/api/v1/admin/zones", map[string]any{"name": "Ohne Ort"})
+
+	r := admin.do("GET", "/api/v1/map/config", nil)
+	zones := listOf(r, "zones")
+	if r.status != 200 || len(zones) != 2 || zones[0]["id"] != "home" || zones[0]["is_home"] != true || zones[1]["name"] != "Arbeit" || zones[1]["radius_m"] != float64(200) {
+		t.Fatalf("admin zones: %d %s", r.status, r.raw)
+	}
+	if strings.Contains(string(r.raw), "Geheimweg") || strings.Contains(string(r.raw), "Ohne Ort") {
+		t.Fatalf("admin data leaks: %s", r.raw)
+	}
+
+	anna, _ := e.signedIn("anna", false)
+	if r := anna.do("GET", "/api/v1/map/config", nil); r.status != 200 || len(listOf(r, "zones")) != 0 {
+		t.Fatalf("user without a located device: %s", r.raw)
+	}
+	e.registerApp(anna, "Annas iPhone", mobileApp1)
+	if r := anna.do("GET", "/api/v1/map/config", nil); r.status != 200 || len(listOf(r, "zones")) != 2 {
+		t.Fatalf("user with a located device: %s", r.raw)
+	}
+	// Bob does not see Anna's phone, so not the zones either.
+	bob, _ := e.signedIn("bob", false)
+	if r := bob.do("GET", "/api/v1/map/config", nil); r.status != 200 || len(listOf(r, "zones")) != 0 {
+		t.Fatalf("bob: %s", r.raw)
+	}
+}
+
+func TestMapWithoutService(t *testing.T) {
+	e := newEnv(t)
+	anna, _ := e.signedIn("anna", false)
+	if r := anna.do("GET", "/api/v1/map/config", nil); r.status != http.StatusNotFound {
+		t.Fatalf("config: %d", r.status)
+	}
+	if r := anna.do("GET", "/api/v1/map/tiles/1/0/0.png", nil); r.status != http.StatusNotFound {
+		t.Fatalf("tile: %d", r.status)
+	}
+}

@@ -36,6 +36,7 @@ import (
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
 	"smarthome/internal/market"
+	"smarthome/internal/maptiles"
 	"smarthome/internal/mobile"
 	"smarthome/internal/mqtt"
 	"smarthome/internal/notify"
@@ -76,6 +77,7 @@ var settingsRegistrars = []func(*settings.Service){
 	devices.RegisterSettings, plugins.RegisterSettings, history.RegisterSettings,
 	backup.RegisterSettings, mqtt.RegisterSettings, automations.RegisterSettings,
 	webpush.RegisterSettings, apps.RegisterSettings, tasks.RegisterSettings, mobile.RegisterSettings,
+	maptiles.RegisterSettings,
 }
 
 // newSettings returns the settings registry of db with all keys declared.
@@ -175,6 +177,8 @@ type App struct {
 	pluginGH *plugingh.Service
 	// geocoder looks up the home address at Nominatim.
 	geocoder *geocode.Service
+	// mapTiles fetches and caches the map tiles (Karte dashboard).
+	mapTiles *maptiles.Service
 	// appJobsCtx is the lifetime of the supervisor job follow-ups; Run
 	// cancels it (stopAppJobs) at shutdown.
 	appJobsCtx  context.Context
@@ -583,6 +587,7 @@ func New(cfg Config) (*App, error) {
 		WidgetGitHub:     a.widgetGH,
 		PluginGitHub:     a.pluginGH,
 		Geocoder:         a.geocoder,
+		Tiles:            a.mapTiles,
 		Streams:          a.streams,
 		Backup:           a.backup,
 		SelfUpdate:       a.selfUpdate,
@@ -661,6 +666,11 @@ func (a *App) newMarket(appSuper *appsup.Client, templates *dashboards.TemplateS
 	a.geocoder = &geocode.Service{Client: func() (*http.Client, error) {
 		return a.marketSources.PublicContentClient(), nil
 	}, UserAgent: "HomeSphere/" + version.Version}
+	// Map tiles: the same client; the User-Agent names the project and its
+	// page (the tile usage policy asks for it), nothing of the installation.
+	a.mapTiles = &maptiles.Service{Settings: a.settings, Dir: l.MapTiles(), Client: func() (*http.Client, error) {
+		return a.marketSources.PublicContentClient(), nil
+	}, UserAgent: "HomeSphere/" + version.Version + " (+https://github.com/Code-Sphere-Development/HomeSphere; self-hosted smart home, tile cache)"}
 	return nil
 }
 

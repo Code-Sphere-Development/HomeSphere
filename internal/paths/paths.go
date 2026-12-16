@@ -7,6 +7,7 @@
 //	<data>/core/smarthome.db*      core 0600
 //	<data>/core/secret.key         core 0600
 //	<data>/core/backups/           core 0700
+//	<data>/core/tiles/             core 0700: cache of map tiles
 //	<data>/core/update/            core 0700: update requests of the web interface
 //	<data>/core/widgets/<id>/      core 0700: uploaded widget packages
 //	<data>/core/restore-pending.db core 0600: a restore applied at the next start
@@ -67,6 +68,11 @@ func (l Layout) RestorePending() string { return filepath.Join(l.Core(), "restor
 func (l Layout) DashboardBackgrounds() string {
 	return filepath.Join(l.Core(), "dashboards", "backgrounds")
 }
+
+// MapTiles caches the map tiles of the Karte dashboard (internal/maptiles).
+// It is not part of backups (they hold the database only) and can be deleted
+// at any time.
+func (l Layout) MapTiles() string { return filepath.Join(l.Core(), "tiles") }
 
 // MarketStagingDir holds market plugins the core unpacked for the
 // launcher's install operation, one directory per plugin ID.

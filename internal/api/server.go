@@ -27,6 +27,7 @@ import (
 	"smarthome/internal/health"
 	"smarthome/internal/history"
 	"smarthome/internal/identity"
+	"smarthome/internal/maptiles"
 	"smarthome/internal/mobile"
 	"smarthome/internal/notify"
 	"smarthome/internal/notify/alexa"
@@ -213,6 +214,8 @@ type Deps struct {
 	// Geocoder looks up the home address (nil: POST /admin/location/geocode
 	// answers 404).
 	Geocoder Geocoder
+	// Tiles serves the map endpoints below /map (404 without it).
+	Tiles *maptiles.Service
 	// Apps routes app hostnames and adds the app origins to frame-src
 	// (nil: no apps).
 	Apps AppsRouter
@@ -446,6 +449,9 @@ func (s *server) apiRouter() http.Handler {
 		r.Get("/capabilities/{id}/statistics", s.capabilityStatistics)
 		r.Get("/energy/consumption", s.energyConsumption)
 		r.Get("/energy/power-trend", s.energyPowerTrend)
+		if s.deps.Tiles != nil {
+			s.mapRoutes(r)
+		}
 		r.Get("/plugins", s.listPluginUIs)
 		r.Get("/plugins/{id}/manifest-ui", s.manifestUI)
 		r.Post("/plugins/{id}/actions/{action}", s.pluginAction)
