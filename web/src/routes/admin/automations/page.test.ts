@@ -15,7 +15,6 @@ const rule = (id: string, extra: Record<string, unknown> = {}) => ({
   description: '',
   kind: 'event',
   enabled: true,
-  owner_user_id: 'u1',
   run_mode: 'single',
   queue_limit: 0,
   allow_security: false,
@@ -69,6 +68,16 @@ test('with rules the list is a table', async () => {
   render(Page);
   expect(await screen.findByRole('table', { name: 'Automationen' })).toBeTruthy();
   expect(screen.queryByText('Noch keine Automationen')).toBeNull();
+});
+
+test('the list has no owner column (rules have no owner)', async () => {
+  automations = [rule('r1', { owner_user_id: 'u1' })]; // an old core may still send it
+  render(Page);
+  const table = await screen.findByRole('table', { name: 'Automationen' });
+  const heads = within(table).getAllByRole('columnheader').map((h) => h.textContent!.trim());
+  expect(heads.join('|')).not.toMatch(/Besitzer/);
+  expect(heads.some((h) => h.startsWith('Name'))).toBe(true);
+  expect(heads).toEqual(expect.arrayContaining(['Art', 'Status']));
 });
 
 test('a template row has "Übernehmen" as its only button; edit and delete sit in the "⋯" menu and delete still asks first', async () => {

@@ -68,10 +68,8 @@ export class EditorEnv {
   notifyGroups = $state<{ id: string; name: string }[]>([]);
   notifyChannels = $state<string[]>([]);
   issues = $state<Issue[]>([]);
-  /** The person editing is an administrator (allow_security, platform health kinds). */
+  /** The person editing is an administrator (allow_security). */
   isAdmin = $state(false);
-  /** The rule's owner is an administrator: only then may it react to platform problems. */
-  ownerIsAdmin = $state(true);
   /** The rule may command security relevant capabilities. */
   allowSecurity = $state(false);
   /** The rule's kind and, for an event rule, the ids of its triggers (what a trigger condition can name). */
@@ -86,7 +84,7 @@ export class EditorEnv {
   triggerIds = $state<string[]>([]);
 
   /** Loads what rules refer to (devices, modes, persons, users, roles); throws on a failed request. */
-  /** Which reference lists could be loaded; a list that failed is not used to judge references or owners. */
+  /** Which reference lists could be loaded; a list that failed is not used to judge references. */
   loaded = $state({ caps: false, modes: false, persons: false, users: false, roles: false, taskLists: false, calendars: false, automations: false, timers: false, areas: false });
 
   /**
@@ -151,16 +149,6 @@ export class EditorEnv {
   /** The users a task can be assigned to (enabled), by display name. */
   get assignableUsers(): UserRef[] {
     return byName(this.users.filter((u) => !u.disabled), (u) => u.display_name);
-  }
-
-  /**
-   * Whether a user is an enabled administrator, as the core counts it; undefined
-   * while the users could not be loaded (then the core decides).
-   */
-  isEnabledAdmin(id: string | undefined): boolean | undefined {
-    if (!this.loaded.users) return undefined;
-    const u = this.users.find((x) => x.id === id);
-    return !!u && u.is_admin && !u.disabled;
   }
 
   /** Loads the open tasks of a list once (for the task filter); a failure leaves the list without tasks. */

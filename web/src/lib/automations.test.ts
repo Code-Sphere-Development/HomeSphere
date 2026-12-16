@@ -93,7 +93,6 @@ const waterLeakDefault = (): Automation => ({
   description: 'Kritische Meldung an Administratoren, sobald ein Wassermelder nass meldet.',
   kind: 'event',
   enabled: false,
-  owner_user_id: 'u-admin',
   run_mode: 'queued',
   queue_limit: 10,
   allow_security: false,
@@ -149,10 +148,11 @@ describe('round trip (CARRY 1)', () => {
   });
 
   test('creating sends kind and enabled, patching only the revision', () => {
-    const d = newDraft('event', 'u1');
+    const d = newDraft('event');
     d.name = ' Neu ';
     const body = savePayload(d, { isAdmin: false });
-    expect(body).toMatchObject({ name: 'Neu', kind: 'event', enabled: false, owner_user_id: 'u1' });
+    expect(body).toMatchObject({ name: 'Neu', kind: 'event', enabled: false });
+    expect(body).not.toHaveProperty('owner_user_id'); // rules have no owner
     expect(body).not.toHaveProperty('revision');
     expect(body).not.toHaveProperty('allow_security'); // only administrators see the switch
     expect(savePayload(draftOf(waterLeakDefault()), { isAdmin: true })).toMatchObject({ allow_security: false, revision: 3 });
@@ -169,7 +169,7 @@ describe('round trip (CARRY 1)', () => {
 
 describe('validation mirrors the core', () => {
   const draftWith = (triggers: unknown[], actions: unknown[] = [{ type: 'stop' }], conditions: unknown[] = []): Draft => {
-    const d = newDraft('event', 'u1');
+    const d = newDraft('event');
     d.name = 'Regel';
     d.definition = { version: 1, triggers, conditions, actions };
     return d;
@@ -280,11 +280,6 @@ describe('validation mirrors the core', () => {
     expect(blockingIssues(validateDraft(d, { refs: lookup }))).toEqual([]);
   });
 
-  test('unknown owner status (users not loaded) does not block', () => {
-    const d = draftWith([{ type: 'health', kind: 'plugin_down' }]);
-    expect(validateDraft(d, {}).map((i) => i.code)).toEqual([]);
-  });
-
   test('toggling enabled keeps pending edits pending', () => {
     const rule = waterLeakDefault();
     const d = draftOf(rule);
@@ -305,8 +300,7 @@ describe('validation mirrors the core', () => {
     d.run_mode = 'sometimes' as never;
     d.queue_limit = 0;
     d.override = { kind: 'minutes', value: 0 };
-    d.owner_user_id = '';
-    expect(codes(d)).toEqual(['missing_field@owner_user_id', 'invalid_value@run_mode', 'invalid_value@queue_limit', 'invalid_value@override.value']);
+    expect(codes(d)).toEqual(['invalid_value@run_mode', 'invalid_value@queue_limit', 'invalid_value@override.value']);
     d.override = { kind: 'until_time', value: '24:00' };
     expect(codes(d)).toContain('invalid_value@override.value');
     d.override = { kind: 'never' };
@@ -314,7 +308,7 @@ describe('validation mirrors the core', () => {
   });
 
   test('state rules', () => {
-    const d = newDraft('state', 'u1');
+    const d = newDraft('state');
     d.name = 'Zustand';
     expect(codes(d)).toEqual(['missing_field@condition.capability_id', 'missing_field@target.capability_id']);
     d.definition = { version: 1, condition: { type: 'mode', mode_id: 'm-night' }, target: { type: 'command', capability_id: 'c-lamp', name: 'turn_off' }, delay_seconds: -1 };
@@ -331,7 +325,7 @@ describe('validation mirrors the core', () => {
 
 describe('calendar trigger and condition', () => {
   const rule = (triggers: unknown[], conditions: unknown[] = []): Draft => {
-    const d = newDraft('event', 'u1');
+    const d = newDraft('event');
     d.name = 'Kalender';
     d.definition = { version: 1, triggers, conditions, actions: [{ type: 'stop' }] };
     return d;
@@ -394,7 +388,7 @@ describe('calendar trigger and condition', () => {
 
 describe('task triggers and the task action', () => {
   const rule = (triggers: unknown[], actions: unknown[] = [{ type: 'stop' }]): Draft => {
-    const d = newDraft('event', 'u1');
+    const d = newDraft('event');
     d.name = 'Aufgaben';
     d.definition = { version: 1, triggers, conditions: [], actions };
     return d;
@@ -440,11 +434,6 @@ describe('task triggers and the task action', () => {
     expect(validateDraft(rule([{ type: 'task_due', list_id: 'l-ghost' }]), { refs: lookup })).toEqual([]);
   });
 
-  test('the owner lacking the level on the list comes back from the core as an issue', () => {
-    const e = new ApiError('owner_no_right', 400, "actions[0].list_id: the rule's owner needs edit on task list \"l1\"");
-    expect(serverIssue(e)).toEqual({ code: 'owner_no_right', path: 'actions[0].list_id', detail: undefined });
-  });
-
   test('summaries', () => {
     const r: SummaryRefs = { ...refs, taskList: (id) => (id === 'l-bad' ? 'Bad' : undefined), task: (id) => (id === 't1' ? 'Waschbecken' : undefined) };
     const def = {
@@ -476,40 +465,40 @@ describe('task triggers and the task action', () => {
 
 describe('platform health triggers (CARRY 3)', () => {
   const rule = (trigger: Record<string, unknown>): Draft => {
-    const d = newDraft('event', 'u-anna');
+    const d = newDraft('event');
     d.name = 'Gesundheit';
     d.definition = { version: 1, triggers: [trigger], conditions: [], actions: [{ type: 'stop' }] };
     return d;
   };
 
-  test('platform kinds and plugin filters need an administrator as owner', () => {
+  test('platform kinds and plugin filters are open to every rule (rules run as the system)', () => {
     for (const kind of ['plugin_down', 'mass_outage', 'disk_low', 'automation_failing']) {
       expect(isPlatformHealthKind(kind)).toBe(true);
-      expect(validateDraft(rule({ type: 'health', kind }), { ownerIsAdmin: false }).map((i) => i.code)).toEqual(['owner_not_admin']);
-      expect(validateDraft(rule({ type: 'health', kind }), { ownerIsAdmin: true })).toEqual([]);
+      expect(validateDraft(rule({ type: 'health', kind }))).toEqual([]);
     }
-    expect(validateDraft(rule({ type: 'health', kind: 'battery_low', plugin_id: 'hue' }), { ownerIsAdmin: false }).map((i) => `${i.code}@${i.path}`)).toEqual([
-      'owner_not_admin@triggers[0].plugin_id'
-    ]);
+    expect(validateDraft(rule({ type: 'health', kind: 'battery_low', plugin_id: 'hue' }))).toEqual([]);
   });
 
-  test('device kinds are open to everyone', () => {
+  test('device kinds are valid too', () => {
     for (const kind of ['unavailable', 'unresponsive', 'stale', 'battery_low', 'signal_weak', 'command_unconfirmed']) {
       expect(isPlatformHealthKind(kind)).toBe(false);
-      expect(validateDraft(rule({ type: 'health', kind }), { ownerIsAdmin: false })).toEqual([]);
+      expect(validateDraft(rule({ type: 'health', kind }))).toEqual([]);
     }
   });
 
-  test('the choices offered depend on the owner', () => {
-    expect(healthKindChoices(false).some(isPlatformHealthKind)).toBe(false);
-    expect(healthKindChoices(true)).toContain('plugin_down');
-    expect(healthKindChoices(true)).toContain('battery_low');
+  test('every health kind is offered, device kinds first', () => {
+    const choices = healthKindChoices();
+    expect(choices).toContain('plugin_down');
+    expect(choices).toContain('battery_low');
+    expect(choices.findIndex(isPlatformHealthKind)).toBeGreaterThan(choices.lastIndexOf('battery_low'));
   });
 
-  test('a rejected save by the core comes back as an issue', () => {
-    const i = serverIssue(new ApiError('owner_not_admin', 400, 'triggers[0].kind: health kind "plugin_down" reports platform problems'));
-    expect(i).toEqual({ code: 'owner_not_admin', path: 'triggers[0].kind', detail: undefined });
+  test('a rejected save by the core comes back as an issue; unknown codes do not', () => {
+    const i = serverIssue(new ApiError('invalid_value', 400, 'triggers[0].kind: kind is invalid'));
+    expect(i).toEqual({ code: 'invalid_value', path: 'triggers[0].kind', detail: undefined });
     expect(serverIssue(new ApiError('conflict', 409))).toBeNull();
+    // The codes of the time before rules lost their owner are no issues any more.
+    expect(serverIssue(new ApiError('owner_not_admin', 400, 'triggers[0].kind: x'))).toBeNull();
   });
 });
 
@@ -650,7 +639,9 @@ describe('trace labels (CARRY 2)', () => {
 
   test('every validation code of the core has a message in both languages', () => {
     const codes = [...readFileSync(resolve(goDir, 'model.go'), 'utf8').matchAll(/^\s*(?:const\s+)?Code\w+\s*=\s*"([a-z_]+)"/gm)].map((m) => m[1]);
-    expect(codes).toContain('owner_not_admin');
+    expect(codes).toContain('pin_protected');
+    expect(codes).not.toContain('owner_not_admin');
+    expect(codes).not.toContain('owner_no_right');
     for (const c of codes) {
       expect((de.automations.errors as Record<string, string>)[c], c).toBeTruthy();
       expect((en.automations.errors as Record<string, string>)[c], c).toBeTruthy();

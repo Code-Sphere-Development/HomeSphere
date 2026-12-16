@@ -77,7 +77,6 @@
   const allLocal = $derived(
     draft
       ? validateDraft(draft, {
-          ownerIsAdmin: env.ownerIsAdmin,
           // A list that could not be loaded must not make references look unknown.
           refs: {
             capability: env.loaded.caps ? (cid) => env.cap(cid) : undefined,
@@ -101,9 +100,6 @@
   });
   $effect(() => {
     env.isAdmin = !!me?.is_admin;
-    const owner = draft?.owner_user_id;
-    // Unknown (users not loaded): do not block, the core decides.
-    env.ownerIsAdmin = owner === me?.id ? !!me?.is_admin : (env.isEnabledAdmin(owner) ?? true);
     env.allowSecurity = draft?.allow_security ?? false;
     env.ruleKind = draft?.kind ?? 'event';
     env.ruleId = draft?.id ?? '';
@@ -139,7 +135,7 @@
     }
     if (isNew) {
       const kind: RuleKind = page.url.searchParams.get('kind') === 'state' ? 'state' : 'event';
-      const d = newDraft(kind, me?.id ?? '');
+      const d = newDraft(kind);
       draft = d;
       baseline = JSON.stringify(d);
       stored = null;
@@ -257,7 +253,7 @@
     draft.override = kind === 'minutes' ? { kind, value: 60 } : kind === 'until_time' ? { kind, value: '22:00' } : kind === 'until_mode' ? { kind, value: env.modes[0]?.id ?? '' } : { kind };
   }
   const advancedOpen = $derived(
-    !!draft && (draft.description !== '' || draft.run_mode !== 'queued' || draft.allow_security || baseIssues(['override', 'run_mode', 'queue_limit', 'description', 'owner_user_id']).length > 0)
+    !!draft && (draft.description !== '' || draft.run_mode !== 'queued' || draft.allow_security || baseIssues(['override', 'run_mode', 'queue_limit', 'description']).length > 0)
   );
 </script>
 
@@ -341,14 +337,6 @@
           <textarea rows="2" bind:value={draft.description} maxlength="2000"></textarea>
         </label>
         <div class="ae-grid">
-          <label class="field">
-            <span>{t('automations.fields.owner')}</span>
-            <select bind:value={draft.owner_user_id}>
-              {#each [...env.users].sort((a, b) => a.display_name.localeCompare(b.display_name)) as u (u.id)}<option value={u.id}>{u.display_name}</option>{/each}
-            </select>
-            <span class="meta">{t('automations.owner_hint')}</span>
-            {#each baseIssues(['owner_user_id']) as i (i.code)}<span class={i.warning ? 'meta warn' : 'error'} role={i.warning ? undefined : 'alert'}>{issueMessage(i)}</span>{/each}
-          </label>
           <label class="field">
             <span>{t('automations.fields.run_mode')}</span>
             <select bind:value={draft.run_mode}>

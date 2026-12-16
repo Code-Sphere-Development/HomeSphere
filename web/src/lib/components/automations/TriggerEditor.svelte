@@ -51,7 +51,7 @@
   const listId = `ev-names-${uid}`;
   const at = (f: string) => issuesAt(env.issues, path, f);
   const mode = $derived(env.modes.find((m) => m.id === node.mode_id));
-  const kinds = $derived(healthKindChoices(env.ownerIsAdmin));
+  const kinds = $derived(healthKindChoices());
   const kind = $derived(str(node, 'kind'));
   const events = $derived(strings(node, 'events').join(', '));
   const knownEvents = ['press', 'double_press', 'triple_press', 'long_press', 'long_release'];
@@ -214,26 +214,19 @@
         <optgroup label={t('automations.health_device')}>
           {#each kinds.filter((k) => !isPlatformHealthKind(k)) as k (k)}<option value={k}>{healthKindLabel(k)}</option>{/each}
         </optgroup>
-        {#if env.ownerIsAdmin}
-          <optgroup label={t('automations.health_platform')}>
-            {#each kinds.filter(isPlatformHealthKind) as k (k)}<option value={k}>{healthKindLabel(k)}</option>{/each}
-          </optgroup>
-        {:else if kind && isPlatformHealthKind(kind)}
-          <option value={kind}>{healthKindLabel(kind)}</option>
-        {/if}
+        <optgroup label={t('automations.health_platform')}>
+          {#each kinds.filter(isPlatformHealthKind) as k (k)}<option value={k}>{healthKindLabel(k)}</option>{/each}
+        </optgroup>
       </select>
     </Field>
-    {#if !env.ownerIsAdmin}<p class="meta">{t('automations.health_admin_only')}</p>{/if}
     <DurationInput bind:seconds={() => num(node, 'for_seconds'), setFor} label={t('automations.fields.for_trigger')} hint={t('automations.health_for_hint')} issues={at('for_seconds')} />
     <details class="ae-adv" open={!!node.capability_id || !!node.plugin_id}>
       <summary>{t('automations.health_filter')}</summary>
       <div class="ae-grid">
         <CapabilityPicker bind:value={() => str(node, 'capability_id'), (v) => { if (v) node.capability_id = v; else delete node.capability_id; }} optional label={t('automations.fields.capability_id')} issues={at('capability_id')} />
-        {#if env.ownerIsAdmin}
-          <Field label={t('automations.fields.plugin_id')} issues={at('plugin_id')}>
-            <input value={str(node, 'plugin_id')} oninput={(e) => { const v = e.currentTarget.value.trim(); if (v) node.plugin_id = v; else delete node.plugin_id; }} autocomplete="off" />
-          </Field>
-        {/if}
+        <Field label={t('automations.fields.plugin_id')} issues={at('plugin_id')}>
+          <input value={str(node, 'plugin_id')} oninput={(e) => { const v = e.currentTarget.value.trim(); if (v) node.plugin_id = v; else delete node.plugin_id; }} autocomplete="off" />
+        </Field>
       </div>
     </details>
   {:else if isTask}

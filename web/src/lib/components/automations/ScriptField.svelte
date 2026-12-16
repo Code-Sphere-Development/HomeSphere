@@ -3,7 +3,7 @@
   import { issueMessage, type Issue } from '$lib/automations';
 
   /**
-   * A script (JavaScript, run by the core with the rule's owner as actor): a code
+   * A script (JavaScript, run by the core as the system): a code
    * field with line numbers. The core compiles the script on saving; its error
    * (with the line) is shown right below the field.
    */

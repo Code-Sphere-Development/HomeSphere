@@ -81,7 +81,6 @@
     status = 'all';
     kind = 'all';
   };
-  const ownerName = (a: Automation) => env.users.find((u) => u.id === a.owner_user_id)?.display_name ?? '';
   const statusText = (a: Automation) =>
     pausedOf(a)
       ? t('automations.status.paused')
@@ -101,8 +100,7 @@
       { key: 'name', label: t('automations.fields.name'), sortable: true, value: (a: Automation) => a.name },
       { key: 'kind', label: t('automations.fields.kind'), sortable: true, value: (a: Automation) => t(`automations.kinds.${a.kind}`) },
       { key: 'status', label: t('automations.status.title'), sortable: true, value: statusText },
-      { key: 'last_run', label: t('automations.status.last_run'), sortable: true, value: lastRunText, sortValue: (a: Automation) => a.last_run_at ?? '' },
-      { key: 'owner', label: t('automations.fields.owner'), sortable: true, value: ownerName }
+      { key: 'last_run', label: t('automations.status.last_run'), sortable: true, value: lastRunText, sortValue: (a: Automation) => a.last_run_at ?? '' }
     ];
   });
 

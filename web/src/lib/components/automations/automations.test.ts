@@ -127,7 +127,7 @@ describe('task triggers and the task action', () => {
     await fireEvent.change(list, { target: { value: 'l-kueche' } });
     await fireEvent.change(person, { target: { value: '' } });
     expect(json()).toEqual({ type: 'task_completed', list_id: 'l-kueche' });
-    expect(screen.getByText(/mindestens das Recht Ansehen/)).toBeTruthy();
+    expect(screen.getByText(/Feuert beim Abhaken/)).toBeTruthy();
   });
 
   test('a stored filter on a list that no longer exists is shown, not dropped', () => {
@@ -157,7 +157,7 @@ describe('task triggers and the task action', () => {
     await fireEvent.input(screen.getByLabelText('Notiz'), { target: { value: '' } });
     expect(json()).toEqual({ type: 'task_create', list_id: 'l-kueche', title: 'Müll rausbringen' });
     expect(screen.queryByLabelText('Tage')).toBeNull();
-    expect(screen.getByText(/das Recht Bearbeiten/)).toBeTruthy();
+    expect(screen.getByText(/keinen Ersteller/)).toBeTruthy();
   });
 
   test('clearing and retyping the day count keeps "in N days" (at least 1)', async () => {
@@ -272,32 +272,15 @@ describe('round trip through the editors (CARRY 1)', () => {
   });
 });
 
-describe('platform health kinds are for administrators (CARRY 3)', () => {
-  const kinds = () => [];
-
-  test('a rule of an administrator may pick platform problems', () => {
-    render(Harness, { kind: 'trigger', initial: { type: 'health', kind: 'battery_low' }, ownerIsAdmin: true });
-    const labels = screen.getAllByRole('combobox').flatMap((s) => opts(s).map((o) => (o as HTMLOptionElement).value));
-    expect(labels).toContain('plugin_down');
-    expect(labels).toContain('mass_outage');
-  });
-
-  test('a rule of someone else offers device problems only and says why', () => {
-    render(Harness, { kind: 'trigger', initial: { type: 'health', kind: 'battery_low' }, ownerIsAdmin: false });
+describe('platform health kinds are open to every rule', () => {
+  test('device and platform problems are offered, and the plugin filter is there', () => {
+    render(Harness, { kind: 'trigger', initial: { type: 'health', kind: 'battery_low' } });
     const values = screen.getAllByRole('combobox').flatMap((s) => opts(s).map((o) => (o as HTMLOptionElement).value));
     expect(values).toContain('battery_low');
-    expect(values).not.toContain('plugin_down');
-    expect(values).not.toContain('mass_outage');
-    expect(screen.getByText(/nur Regeln von Administratoren/)).toBeTruthy();
-    expect(screen.queryByLabelText('Plugin (optional)')).toBeNull();
-    void kinds;
-  });
-
-  test('an existing platform kind stays visible so it can be corrected', () => {
-    render(Harness, { kind: 'trigger', initial: { type: 'health', kind: 'plugin_down' }, ownerIsAdmin: false });
-    const values = screen.getAllByRole('combobox').flatMap((s) => opts(s).map((o) => (o as HTMLOptionElement).value));
     expect(values).toContain('plugin_down');
-    expect(values).not.toContain('disk_low');
+    expect(values).toContain('mass_outage');
+    expect(screen.queryByText(/nur Regeln von Administratoren/)).toBeNull();
+    expect(screen.getByLabelText('Plugin (optional)')).toBeTruthy();
   });
 });
 

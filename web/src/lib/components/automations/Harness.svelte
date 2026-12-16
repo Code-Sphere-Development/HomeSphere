@@ -10,7 +10,6 @@
     kind,
     initial,
     caps = [],
-    ownerIsAdmin = true,
     persons = [],
     users = [{ id: 'u1', display_name: 'Anna', is_admin: false, disabled: false }],
     taskLists = [],
@@ -25,7 +24,6 @@
     kind: 'trigger' | 'condition' | 'action';
     initial: Node;
     caps?: CapRef[];
-    ownerIsAdmin?: boolean;
     persons?: PersonRef[];
     users?: UserRef[];
     taskLists?: TaskListRef[];
@@ -42,7 +40,6 @@
   // svelte-ignore state_referenced_locally
   env.caps = caps;
   // svelte-ignore state_referenced_locally
-  env.ownerIsAdmin = ownerIsAdmin;
   // svelte-ignore state_referenced_locally
   env.users = users;
   // svelte-ignore state_referenced_locally

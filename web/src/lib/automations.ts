@@ -37,7 +37,6 @@ export interface Automation {
   description: string;
   kind: RuleKind;
   enabled: boolean;
-  owner_user_id: string;
   run_mode: RunMode;
   queue_limit: number;
   allow_security: boolean;
@@ -85,7 +84,6 @@ export interface Draft {
   description: string;
   kind: RuleKind;
   enabled: boolean;
-  owner_user_id: string;
   run_mode: RunMode;
   queue_limit: number;
   allow_security: boolean;
@@ -180,12 +178,12 @@ export const PLATFORM_HEALTH_KINDS = [
   'supervisor_unreachable'
 ];
 
-/** Whether a health kind reports platform problems (only for rules of administrators). */
+/** Whether a health kind reports platform problems (not a device's own). */
 export const isPlatformHealthKind = (kind: string): boolean => !DEVICE_HEALTH_KINDS.includes(kind);
 
-/** The health kinds a rule of this owner may react to, device kinds first. */
-export function healthKindChoices(ownerIsAdmin: boolean): string[] {
-  return ownerIsAdmin ? [...DEVICE_HEALTH_KINDS, ...PLATFORM_HEALTH_KINDS] : [...DEVICE_HEALTH_KINDS];
+/** The health kinds a rule may react to (rules run as the system), device kinds first. */
+export function healthKindChoices(): string[] {
+  return [...DEVICE_HEALTH_KINDS, ...PLATFORM_HEALTH_KINDS];
 }
 
 // --- Values of nodes -------------------------------------------------------
@@ -311,7 +309,7 @@ export const emptyStateDefinition = (): Definition => ({
 });
 
 /** A draft for a new rule of a kind. */
-export function newDraft(kind: RuleKind, owner: string): Draft {
+export function newDraft(kind: RuleKind): Draft {
   return {
     id: '',
     revision: 0,
@@ -319,7 +317,6 @@ export function newDraft(kind: RuleKind, owner: string): Draft {
     description: '',
     kind,
     enabled: false,
-    owner_user_id: owner,
     run_mode: 'queued',
     queue_limit: DEFAULT_QUEUE_LIMIT,
     allow_security: false,
@@ -337,7 +334,6 @@ export function draftOf(a: Automation): Draft {
     description: a.description,
     kind: a.kind,
     enabled: a.enabled,
-    owner_user_id: a.owner_user_id,
     run_mode: a.run_mode,
     queue_limit: a.queue_limit,
     allow_security: a.allow_security,
@@ -356,7 +352,6 @@ export function savePayload(d: Draft, opts: { isAdmin: boolean }): Record<string
   const body: Record<string, unknown> = {
     name: d.name.trim(),
     description: d.description,
-    owner_user_id: d.owner_user_id,
     run_mode: d.run_mode,
     queue_limit: d.queue_limit,
     override: d.override,
@@ -553,9 +548,7 @@ export type IssueCode =
   | 'too_deep'
   | 'too_many'
   | 'security_not_allowed'
-  | 'pin_protected'
-  | 'owner_not_admin'
-  | 'owner_no_right';
+  | 'pin_protected';
 
 export const ISSUE_CODES: IssueCode[] = [
   'unknown_type',
@@ -565,9 +558,7 @@ export const ISSUE_CODES: IssueCode[] = [
   'too_deep',
   'too_many',
   'security_not_allowed',
-  'pin_protected',
-  'owner_not_admin',
-  'owner_no_right'
+  'pin_protected'
 ];
 
 /** A validation finding: the core's code, the path of the node ("actions[2].then[0].name") and an optional detail (the core's own text). */
@@ -585,9 +576,9 @@ export interface RefLookup {
   personExists?: (id: string) => boolean;
   /** Whether a user exists (task nodes name users; a helper person id of an older rule stays valid). */
   userExists?: (id: string) => boolean;
-  /** Whether a task list exists (the owner's level on it is the core's to judge). */
+  /** Whether a task list exists. */
   taskListExists?: (id: string) => boolean;
-  /** Whether a calendar exists (the owner's level on it is the core's to judge). */
+  /** Whether a calendar exists. */
   calendarExists?: (id: string) => boolean;
   /** Whether a rule exists (for the automation action and condition). */
   automationExists?: (id: string) => boolean;
@@ -599,8 +590,6 @@ export interface RefLookup {
 
 export interface ValidateOpts {
   refs?: RefLookup;
-  /** Whether the rule's owner is an administrator (platform health triggers need one). */
-  ownerIsAdmin?: boolean;
 }
 
 /** The most times of day one time trigger lists (as in the core). */
@@ -623,7 +612,6 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   const bad = (code: IssueCode, path: string, detail?: string) => out.push({ code, path, detail });
   const warn = (code: IssueCode, path: string) => out.push({ code, path, warning: true });
   const refs = o.refs ?? {};
-  const ownerIsAdmin = o.ownerIsAdmin ?? true;
   let nodes = 0;
   // The ids of the event rule's triggers (null in a state rule, which has none).
   let triggerIds: Set<string> | null = null;
@@ -632,7 +620,6 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   if (!name) bad('missing_field', 'name');
   else if ([...name].length > 100) bad('invalid_value', 'name');
   if ([...d.description].length > 2000) bad('invalid_value', 'description');
-  if (!d.owner_user_id) bad('missing_field', 'owner_user_id');
   if (!['single', 'restart', 'queued', 'parallel'].includes(d.run_mode)) bad('invalid_value', 'run_mode');
   if (!Number.isInteger(d.queue_limit) || d.queue_limit < 1 || d.queue_limit > MAX_QUEUE_LIMIT) bad('invalid_value', 'queue_limit');
   override(d.override);
@@ -678,9 +665,6 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
   const modeRef = (id: unknown, path: string) => {
     if (blank(id)) return bad('missing_field', path);
     if (typeof id === 'string' && refs.modeExists && !refs.modeExists(id)) bad('unknown_ref', path);
-  };
-  const adminOwner = (path: string) => {
-    if (!ownerIsAdmin) bad('owner_not_admin', path);
   };
   const weekdayList = (n: Node, path: string) =>
     strings(n, 'weekdays').forEach((w, i) => {
@@ -742,8 +726,6 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       }
       case 'health':
         if (!str(n, 'kind')) bad('missing_field', `${path}.kind`);
-        else if (isPlatformHealthKind(str(n, 'kind'))) adminOwner(`${path}.kind`);
-        if (str(n, 'plugin_id')) adminOwner(`${path}.plugin_id`);
         if (str(n, 'capability_id')) capRef(n.capability_id, `${path}.capability_id`);
         forSeconds(n, path);
         if (num(n, 'for_seconds') > 0 && UNRESOLVED_HEALTH_KINDS.includes(str(n, 'kind'))) bad('invalid_value', `${path}.for_seconds`);
@@ -808,7 +790,7 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
     }
   }
 
-  /** The rules a switching node names: they exist, an action never names the rule itself, and the owner is an administrator. */
+  /** The rules a switching node names: they exist and an action never names the rule itself. */
   function automationTargets(n: Node, path: string, isAction: boolean) {
     const ids = strings(n, 'automation_ids');
     if (ids.length === 0) return bad('missing_field', `${path}.automation_ids`);
@@ -818,7 +800,6 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
       if (!id || ids.indexOf(id) !== i || (isAction && id === d.id)) bad('invalid_value', p);
       else if (refs.automationExists && !refs.automationExists(id)) bad('unknown_ref', p);
     });
-    adminOwner(path);
   }
 
   function forSeconds(n: Node, path: string) {
@@ -991,7 +972,6 @@ export function validateDraft(d: Draft, o: ValidateOpts = {}): Issue[] {
         taskCreate(n, path);
         break;
       case 'mqtt_publish': {
-        adminOwner(path);
         // Like a security relevant command: a message can steer a device behind a plugin.
         if (!d.allow_security) bad('security_not_allowed', path);
         const topic = str(n, 'topic');
@@ -1624,7 +1604,6 @@ export function dryRun(d: Draft, trigger: TriggerInfo | null): Promise<Trace> {
   return request<Trace>('POST', `${base}/dry-run`, {
     name: d.name.trim() || 'dry-run',
     kind: d.kind,
-    owner_user_id: d.owner_user_id,
     run_mode: d.run_mode,
     queue_limit: d.queue_limit,
     allow_security: d.allow_security,

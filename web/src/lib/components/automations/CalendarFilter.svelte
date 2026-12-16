@@ -6,7 +6,7 @@
 
   /**
    * The filters shared by the calendar trigger and condition: the calendars
-   * (none chosen: all the rule's owner may see) and a part of the title
+   * (none chosen: all calendars) and a part of the title
    * (case-insensitive). The calendars are listed by name.
    */
   let { node = $bindable(), path }: { node: Node; path: string } = $props();

@@ -47,7 +47,7 @@ const refs: SummaryRefs = {
 const lookup = { capability: (id: string) => CAPS.find((c) => c.id === id), modeExists: () => true, personExists: () => true };
 
 const rule = (triggers: unknown[], conditions: unknown[] = [], actions: unknown[] = [{ type: 'stop' }]): Draft => {
-  const d = newDraft('event', 'u1');
+  const d = newDraft('event');
   d.name = 'Baustein';
   d.definition = { version: 1, triggers, conditions, actions };
   return d;
@@ -79,7 +79,7 @@ describe('trigger ids and the trigger condition', () => {
   });
 
   test('a state rule has no triggers to ask for', () => {
-    const d = newDraft('state', 'u1');
+    const d = newDraft('state');
     d.name = 'Zustand';
     d.definition = { version: 1, condition: { type: 'trigger', ids: ['a'] }, target: { type: 'command', capability_id: 'c-lamp', name: 'turn_off' }, else_target: null, delay_seconds: 0 };
     expect(codes(d)).toEqual(['invalid_value@condition']);
@@ -119,10 +119,9 @@ describe('switching automations', () => {
     expect(codes(d, known)).toEqual(['invalid_value@actions[0].automation_ids[0]']);
   });
 
-  test('only for rules of administrators', () => {
+  test('valid for every rule (rules run as the system)', () => {
     const d = rule([{ type: 'interval', minutes: 5 }], [{ type: 'automation_active', automation_ids: ['r1'] }], [sw({ enabled: false })]);
-    const issues = validateDraft(d, { refs: { ...lookup, ...known }, ownerIsAdmin: false }).map((i) => `${i.code}@${i.path}`);
-    expect(issues).toEqual(['owner_not_admin@conditions[0]', 'owner_not_admin@actions[0]']);
+    expect(validateDraft(d, { refs: { ...lookup, ...known } })).toEqual([]);
   });
 
   test('summaries name the rules', () => {
@@ -257,7 +256,7 @@ describe('relative brightness and room targets', () => {
   });
 
   test('the target of a state rule is one capability', () => {
-    const d = newDraft('state', 'u1');
+    const d = newDraft('state');
     d.name = 'Zustand';
     d.definition = { version: 1, condition: { type: 'mode', mode_id: 'm-night' }, target: { type: 'command', area_id: 'room1', name: 'turn_off' }, else_target: null, delay_seconds: 0 };
     expect(validateDraft(d, { refs: { ...lookup, ...known } }).map((i) => `${i.code}@${i.path}`)).toEqual(['invalid_value@target.area_id']);
@@ -275,10 +274,10 @@ describe('relative brightness and room targets', () => {
 describe('MQTT publish', () => {
   const trig = [{ type: 'interval', minutes: 5 }];
   const mqtt = (extra: Record<string, unknown>) => ({ type: 'mqtt_publish', topic: 'home/light', payload: 'on', ...extra });
-  const at = (a: unknown, opts: { ownerIsAdmin?: boolean; allowSecurity?: boolean } = {}) => {
+  const at = (a: unknown, opts: { allowSecurity?: boolean } = {}) => {
     const d = rule(trig, [], [a]);
     d.allow_security = opts.allowSecurity ?? true;
-    return validateDraft(d, { refs: lookup, ownerIsAdmin: opts.ownerIsAdmin }).map((i) => `${i.code}@${i.path}`);
+    return validateDraft(d, { refs: lookup }).map((i) => `${i.code}@${i.path}`);
   };
 
   test('valid messages', () => {
@@ -308,8 +307,7 @@ describe('MQTT publish', () => {
     expect(at(mqtt({ format: 'text', payload: '{"t": {value}}' }))).toEqual([]);
   });
 
-  test('only for rules of administrators, and only with the security permission', () => {
-    expect(at(mqtt({}), { ownerIsAdmin: false })).toEqual(['owner_not_admin@actions[0]']);
+  test('only with the security permission', () => {
     expect(at(mqtt({}), { allowSecurity: false })).toEqual(['security_not_allowed@actions[0]']);
   });
 

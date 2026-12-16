@@ -43,6 +43,5 @@ test.each(['app_unreachable', 'supervisor_unreachable'])('health kind %s has tex
   expect((de.health.kinds as Record<string, string>)[kind]).toBeTruthy();
   expect((en.health.kinds as Record<string, string>)[kind]).toBeTruthy();
   expect(PLATFORM_HEALTH_KINDS).toContain(kind);
-  expect(healthKindChoices(true)).toContain(kind);
-  expect(healthKindChoices(false)).not.toContain(kind);
+  expect(healthKindChoices()).toContain(kind);
 });
