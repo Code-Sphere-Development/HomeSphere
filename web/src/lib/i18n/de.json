@@ -2147,7 +2147,7 @@
         },
         "map": {
           "enabled": "Aus: das Karten-Dashboard und das Karten-Widget zeigen keine Kacheln mehr; Personen und Zonen bleiben in der Liste.",
-          "tile_url": "Nur https. Die Kacheln holt die Plattform selbst und speichert sie 7 Tage; die Oberfläche lädt nie von fremden Servern. Standard: tile.openstreetmap.org (Nutzungsregeln beachten, keine Massenabrufe).",
+          "tile_url": "Nur https. Beim Standardwert (tile.openstreetmap.org) zeigt die Karte die Vektorkarte von OpenStreetMap, im Browser gezeichnet und in den Farben von Home Assistant; die Bildkacheln dienen dann nur als Rückfall (etwa ohne WebGL 2). Eine andere Adresse schaltet die Vektorkarte ab: die Karte zeigt dann genau diesen Kachelserver als Bildkarte, ohne Anpassung der Farben. Die Plattform holt Kacheln, Schriften und Symbole selbst und speichert sie (Kacheln 7 Tage); die Oberfläche lädt nie von fremden Servern. Nutzungsregeln des Anbieters beachten, keine Massenabrufe.",
           "attribution": "Muss zum gewählten Kartenanbieter passen."
         },
         "plugin_locale": "Sprache für Gerätenamen und Meldungen der Plugins. Beim Wechsel starten die Plugins neu; Namen, die du selbst vergeben hast, bleiben.",

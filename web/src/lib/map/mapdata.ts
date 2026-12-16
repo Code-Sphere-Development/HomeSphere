@@ -25,7 +25,9 @@ export interface MapZone {
 /** GET /map/config. */
 export interface MapConfig {
   enabled: boolean;
-  /** Tile address template of the core's own proxy. */
+  /** The vector map is on (the image tiles are then its fallback). */
+  vector?: boolean;
+  /** Address template of the core's image tile proxy. */
   tiles: string;
   attribution: string;
   max_zoom: number;

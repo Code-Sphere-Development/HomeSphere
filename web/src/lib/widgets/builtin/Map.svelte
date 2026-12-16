@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { mdiCellphone, mdiClose, mdiFitToScreenOutline, mdiHomeOutline, mdiMinus, mdiPlus } from '@mdi/js';
-  import type { Circle, LayerGroup, LeafletKeyboardEvent, Map as LMap, Marker, TileLayer } from 'leaflet';
+  import type { Circle, LayerGroup, LeafletKeyboardEvent, Map as LMap, Marker } from 'leaflet';
   import { request } from '$lib/api';
   import { now } from '$lib/calendar/store.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import { createCapabilityWatcher } from '$lib/live';
   import { app } from '$lib/stores/app';
   import { states } from '$lib/ws';
+  import { addBaseMap, isDark, watchDark, type BaseMap, type BaseMode } from '$lib/map/basemap';
+  import { locale } from '$lib/i18n';
   import { loadLeaflet, type Leaflet } from '$lib/map/leaflet';
   import { ageParts, boundsOf, inZone, mapEntries, sameFix, zoneColor, type MapConfig, type MapEntry, type MapZone } from '$lib/map/mapdata';
   import { markerElement, zoneLabelElement } from '$lib/map/mapdom';
@@ -19,8 +21,9 @@
 
   /**
    * `map` (Karte): where the people and devices with a location are and where
-   * the zones are, on an OpenStreetMap map (the tiles come through the core's
-   * own tile proxy, never from another server). Left (above on phones) a list
+   * the zones are, on an OpenStreetMap map (a vector map drawn in the browser,
+   * or image tiles as the fallback; both come through the core's own tile
+   * proxy, never from another server). Left (above on phones) a list
    * of people, devices and zones: it is the text alternative of the map, a
    * tap flies to the place and opens its details. Only locations of
    * capabilities the viewer may see are shown (the device list is already
@@ -103,8 +106,10 @@
   let ready = $state(false);
   let loadFailed = $state(false);
   let tileProblem = $state(false);
-  let tiles: TileLayer | null = null;
-  let tilesFor = '';
+  let base: BaseMap | null = null;
+  let baseFor = '';
+  let baseMode = $state<BaseMode>('vector');
+  let dark = $state(false);
   let fitted = false;
   const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -125,6 +130,7 @@
   onMount(() => {
     let disposed = false;
     let ro: ResizeObserver | null = null;
+    let stopTheme: (() => void) | null = null;
     loadLeaflet()
       .then((lib) => {
         if (disposed || !canvas) return;
@@ -149,12 +155,18 @@
         map = m;
         ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => map?.invalidateSize({ animate: false }));
         ro?.observe(canvas);
+        dark = isDark();
+        stopTheme = watchDark((d) => (dark = d));
         ready = true;
       })
       .catch(() => (loadFailed = true));
     return () => {
       disposed = true;
       ro?.disconnect();
+      stopTheme?.();
+      base?.remove();
+      base = null;
+      baseFor = '';
       map?.remove();
       map = null;
       markers.clear();
@@ -163,28 +175,35 @@
     };
   });
 
-  // The tile layer follows the config (address, on/off).
+  // The background follows the config: vector map or image tiles, on or off.
   $effect(() => {
     if (!ready || !map || !L) return;
-    const url = mapConfig && mapConfig.enabled ? mapConfig.tiles : '';
+    const on = mapConfig !== null && mapConfig.enabled;
+    const key = on ? `${mapConfig?.vector === true}|${mapConfig?.tiles}` : '';
     untrack(() => {
-      if (url === tilesFor) return;
-      tilesFor = url;
-      tiles?.remove();
-      tiles = null;
+      if (key === baseFor) return;
+      baseFor = key;
+      base?.remove();
+      base = null;
       tileProblem = false;
-      if (!url || !map || !L) return;
-      let failed = 0;
-      tiles = L.tileLayer(url, { maxZoom: 19, updateWhenZooming: false, keepBuffer: 1, detectRetina: false });
-      tiles.on('tileerror', () => {
-        if (++failed >= 2) tileProblem = true;
+      if (!on || !map || !L || !mapConfig) return;
+      baseMode = mapConfig.vector === true ? 'vector' : 'raster';
+      base = addBaseMap(L, map, {
+        vector: mapConfig.vector === true,
+        rasterUrl: mapConfig.tiles,
+        dark,
+        language: $locale,
+        reducedMotion: reduced(),
+        onMode: (m) => (baseMode = m),
+        onTileProblem: (p) => (tileProblem = p)
       });
-      tiles.on('tileload', () => {
-        failed = 0;
-        tileProblem = false;
-      });
-      tiles.addTo(map);
     });
+  });
+  // Theme and label language of the vector map.
+  $effect(() => {
+    const d = dark;
+    const lang = $locale;
+    untrack(() => base?.setLook(d, lang));
   });
 
   // Layers on and off.
@@ -473,7 +492,7 @@
   {/if}
 
   <div class="stage">
-    <div class="canvas" bind:this={canvas} role="region" aria-label={t('map_label')}></div>
+    <div class="canvas" class:dim={baseMode === 'raster' && mapConfig?.vector === true} bind:this={canvas} role="region" aria-label={t('map_label')}></div>
 
     <div class="zoom" role="group" aria-label={t('zoom')}>
       <button type="button" aria-label={t('zoom_in')} title={t('zoom_in')} onclick={() => map?.zoomIn()}><Icon path={mdiPlus} /></button>
@@ -929,13 +948,16 @@
     outline: 2px solid var(--color-focus);
     outline-offset: -2px;
   }
-  /* Dark theme: tiles darkened (the markers and controls come from the tokens). */
-  :global(:root[data-theme='dark']) .canvas :global(.leaflet-tile-pane) {
-    filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9);
+  /* Dark theme, image tiles as the fallback of the vector map: darkened on the
+     tile layer only (the markers and controls come from the tokens). The vector
+     map has a dark palette of its own, an image map of the administrator's own
+     tile server is shown as it is. */
+  :global(:root[data-theme='dark']) .canvas.dim :global(.leaflet-tile-pane) {
+    filter: invert(1) grayscale(1) sepia(0.5) hue-rotate(190deg) saturate(1.2) brightness(0.62) contrast(1.15);
   }
   @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme='light'])) .canvas :global(.leaflet-tile-pane) {
-      filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.9);
+    :global(:root:not([data-theme='light'])) .canvas.dim :global(.leaflet-tile-pane) {
+      filter: invert(1) grayscale(1) sepia(0.5) hue-rotate(190deg) saturate(1.2) brightness(0.62) contrast(1.15);
     }
   }
   @media (prefers-reduced-motion: reduce) {

@@ -2147,7 +2147,7 @@
         },
         "map": {
           "enabled": "Off: the Map dashboard and widget show no tiles any more; people and zones stay in the list.",
-          "tile_url": "https only. The platform fetches the tiles itself and keeps them for 7 days; the interface never loads from other servers. Default: tile.openstreetmap.org (observe its usage policy, no bulk downloads).",
+          "tile_url": "https only. With the default value (tile.openstreetmap.org) the map shows the OpenStreetMap vector map, drawn in the browser in the colours of Home Assistant; the image tiles are then only the fallback (for example without WebGL 2). Another address turns the vector map off: the map then shows exactly that tile server as an image map, with no colour adjustment. The platform fetches tiles, fonts and symbols itself and keeps them (tiles for 7 days); the interface never loads from other servers. Observe the provider's usage policy, no bulk downloads.",
           "attribution": "Must match the chosen map provider."
         },
         "plugin_locale": "Language for device names and messages of the plugins. Changing it restarts the plugins; names you set yourself are kept.",
