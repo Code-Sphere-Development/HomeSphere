@@ -3,26 +3,26 @@
   import { request } from '$lib/api';
   import { Act } from '$lib/admin/act.svelte';
   import { Confirmer } from '$lib/admin/confirm.svelte';
-  import { label } from '$lib/admin/format';
-  import { groupMemberChoices, roomMembers, selectionKind } from '$lib/admin/groupmembers';
-  import { displayTypesFor, listAreasWithFloors, listDevices, type AdminArea, type AdminDevice, type Group } from '$lib/admin/types';
-  import { t } from '$lib/i18n';
+  import { capabilityTypes, groupKinds, groupMemberChoices, kindsKey, type GroupValues } from '$lib/admin/groupmembers';
+  import { listAreasWithFloors, listDevices, type AdminArea, type AdminDevice, type Group } from '$lib/admin/types';
+  import { integrationResolver } from '$lib/integrations';
+  import { locale, t } from '$lib/i18n';
   import { errorMessage } from '$lib/errors';
+  import { app } from '$lib/stores/app';
+  import type { LocalizedText } from '$lib/plugins';
   import ConfirmHost from '$lib/components/admin/ConfirmHost.svelte';
   import DataTable from '$lib/components/admin/DataTable.svelte';
-  import Dialog from '$lib/components/Dialog.svelte';
-  import AreaOptions from '$lib/components/AreaOptions.svelte';
-  import GroupMemberPicker from '$lib/components/admin/GroupMemberPicker.svelte';
+  import GroupDialog from '$lib/components/admin/GroupDialog.svelte';
   import { areaRanker, type Floor } from '$lib/floors';
 
   let groups = $state<Group[]>([]);
   let devices = $state<AdminDevice[]>([]);
   let areas = $state<AdminArea[]>([]);
   let floors = $state<Floor[]>([]);
+  let plugins = $state<{ id: string; name: LocalizedText; logo_url?: string }[]>([]);
   let loaded = $state(false);
   let loadError = $state('');
-  let form = $state<null | { id: string; name: string; area_id: string; display_type: string; member_ids: string[] }>(null);
-  let fromArea = $state('');
+  let form = $state<null | GroupValues>(null);
   const act = new Act();
   const confirm = new Confirmer();
 
@@ -32,6 +32,9 @@
       groups = g.groups;
       ({ areas, floors } = a);
       devices = await listDevices();
+      plugins = await request<{ plugins: { id: string; name: LocalizedText; logo_url?: string }[] }>('GET', '/admin/plugins')
+        .then((r) => r.plugins)
+        .catch(() => []);
       loadError = '';
     } catch (e) {
       loadError = errorMessage(e);
@@ -40,48 +43,34 @@
   }
   onMount(load);
 
-  // Members are capabilities (lights, switches, other groups), not devices.
+  // Members are capabilities (lights, switches, windows, doors, other groups), not devices.
   const editing = $derived(form?.id ? (groups.find((g) => g.id === form?.id) ?? null) : null);
+  const integrationOf = $derived(integrationResolver($app.plugins, plugins, $locale));
   const choices = $derived(
-    groupMemberChoices(devices, groups, editing, areaRanker(areas, floors), (id) => areas.find((a) => a.id === id)?.name ?? '') // by room (floor), then name
+    groupMemberChoices(devices, groups, editing, areaRanker(areas, floors), (id) => areas.find((a) => a.id === id)?.name ?? '', (id) => integrationOf(id).name) // by room (floor), then name
   );
-  // "Darstellen als": the light/switch kinds for a switchable group; window or door for a contact group (windows, doors).
-  const kind = $derived(selectionKind(choices, form?.member_ids ?? []));
-  const groupTypes = $derived(kind === 'contact' ? ['window', 'door'] : displayTypesFor('switch'));
-  $effect(() => {
-    if (form && form.display_type &&!groupTypes.includes(form.display_type)) form.display_type = '';
-  });
+  const typeOf = $derived(capabilityTypes(devices));
   const areaName = (g: Group) => areas.find((a) => a.id === g.area_id)?.name ?? '';
+  const kindLabel = (g: Group) => t(`admin.groups.kinds.${kindsKey(groupKinds(g, typeOf))}`);
 
-  const columns = [
+  const columns = $derived([
     { key: 'name', label: t('admin.groups.name'), sortable: true },
     { key: 'area', label: t('admin.devices.area'), sortable: true, value: (g: Group) => areaName(g) || t('devices.no_area') },
-    { key: 'type', label: t('admin.devices.display_as'), sortable: true, value: (g: Group) => (g.display_override ? label('display_types', g.display_override) : '') },
+    { key: 'kind', label: t('admin.groups.kind'), sortable: true, value: kindLabel },
     { key: 'members', label: t('admin.groups.members'), sortable: true, value: (g: Group) => g.member_ids.length }
-  ];
+  ]);
 
   const openCreate = () => {
     act.error = '';
-    fromArea = '';
     form = { id: '', name: '', area_id: '', display_type: '', member_ids: [] };
   };
   const openEdit = (g: Group) => {
     act.error = '';
-    fromArea = '';
     form = { id: g.id, name: g.name, area_id: g.area_id ?? '', display_type: g.display_override, member_ids: [...g.member_ids] };
   };
-  // Preselects the lights (or switches) of a room; added to the members already chosen.
-  function takeFromArea(type: 'light' | 'switch') {
-    if (!form || !fromArea) return;
-    form.member_ids = [...new Set([...form.member_ids, ...roomMembers(devices, fromArea, type)])];
-    if (!form.name) form.name = `${areas.find((a) => a.id === fromArea)?.name ?? ''} ${t(type === 'light' ? 'admin.groups.suffix_light' : 'admin.groups.suffix_switch')}`.trim();
-    if (!form.area_id) form.area_id = fromArea;
-  }
 
-  async function save(e: Event) {
-    e.preventDefault();
-    const f = form;
-    if (!f || f.member_ids.length === 0) return;
+  async function save(f: GroupValues) {
+    if (f.member_ids.length === 0) return;
     const ok = await act.run(() =>
       f.id
         ? request('PATCH', `/admin/groups/${encodeURIComponent(f.id)}`, { name: f.name, area_id: f.area_id || null, display_type: f.display_type, member_ids: f.member_ids })
@@ -118,64 +107,9 @@
 {/if}
 
 {#if form}
-  <Dialog title={form.id ? t('admin.groups.edit') : t('admin.groups.create')} oncancel={() => (form = null)} wide>
-    <form id="group-form" onsubmit={save}>
-      <label class="field"><span>{t('admin.groups.name')}</span><input bind:value={form.name} required /></label>
-      <label class="field">
-        <span>{t('admin.devices.area')}</span>
-        <select bind:value={form.area_id}>
-          <option value="">{t('devices.no_area')}</option>
-          <AreaOptions {areas} {floors} />
-        </select>
-      </label>
-      <label class="field">
-        <span>{t('admin.devices.display_as')}</span>
-        <select bind:value={form.display_type}>
-          <option value="">{t('admin.groups.display_auto')}</option>
-          {#each groupTypes as d (d)}<option value={d}>{label('display_types', d)}</option>{/each}
-        </select>
-      </label>
-      <div class="field from-area">
-        <label for="group-from-area">{t('admin.groups.from_area')}</label>
-        <div class="row">
-          <select id="group-from-area" bind:value={fromArea}>
-            <option value="">{t('admin.groups.from_area_choose')}</option>
-            <AreaOptions {areas} {floors} />
-          </select>
-          <button type="button" class="secondary" disabled={!fromArea} onclick={() => takeFromArea('light')}>{t('admin.groups.take_lights')}</button>
-          <button type="button" class="secondary" disabled={!fromArea} onclick={() => takeFromArea('switch')}>{t('admin.groups.take_switches')}</button>
-        </div>
-      </div>
-      <fieldset class="members">
-        <legend>{t('admin.groups.members')}</legend>
-        <GroupMemberPicker {choices} bind:selected={form.member_ids} {areas} {floors} />
-      </fieldset>
-      {#if act.error}<p class="error" role="alert">{act.error}</p>{/if}
-    </form>
-    {#snippet footer()}
-      <button type="button" class="secondary" onclick={() => (form = null)}>{t('common.cancel')}</button>
-      <button type="submit" form="group-form" disabled={act.busy || (form?.member_ids.length ?? 0) === 0} aria-describedby={form?.member_ids.length === 0 ? 'group-members-hint' : undefined}>{t('common.save')}</button>
-    {/snippet}
-  </Dialog>
+  {#key form}
+    <GroupDialog initial={form} {choices} {areas} {floors} busy={act.busy} error={act.error} onsave={save} oncancel={() => (form = null)} />
+  {/key}
 {/if}
 
 <ConfirmHost c={confirm} />
-
-<style>
-  .from-area .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-  }
-  .members {
-    border: 0;
-    padding: 0;
-    margin: 0;
-    min-width: 0;
-  }
-  .members legend {
-    padding: 0;
-    margin-block-end: var(--space-2);
-    font-weight: 600;
-  }
-</style>

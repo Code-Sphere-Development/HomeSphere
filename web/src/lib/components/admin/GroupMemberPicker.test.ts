@@ -1,58 +1,108 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, test } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { locale } from '$lib/i18n';
-import type { MemberDevice } from '$lib/admin/groupmembers';
+import type { MemberDevice, MemberKind } from '$lib/admin/groupmembers';
 import GroupMemberPicker from './GroupMemberPicker.svelte';
 
-const dev = (id: string, name: string, area: string | null, cid: string): MemberDevice => ({
+const dev = (id: string, name: string, area: string | null, cid: string, integration = 'Zigbee'): MemberDevice => ({
   id,
   name,
   area_id: area,
-  area_name: area ? area.toUpperCase() : '',
+  area_name: area ?? '',
   is_group: false,
+  integration,
   options: [{ id: cid, name: '', type: 'light' }]
 });
-const choices = [dev('d1', 'Stehlampe', 'wz', 'c1'), dev('d2', 'Deckenlampe', 'wz', 'c2'), dev('d3', 'Spiegel', 'bad', 'c3')];
+const choices = [
+  dev('d1', 'Stehlampe Wohnzimmer', 'Wohnzimmer', 'c1'),
+  dev('d2', 'Deckenlampe', 'Wohnzimmer', 'c2', 'Tuya'),
+  dev('d3', 'Spiegel', 'Bad', 'c3'),
+  { ...dev('g1', 'Alle unten', null, 'gc1', ''), is_group: true, options: [{ id: 'gc1', name: '', type: 'light', members: 2 }] },
+  { ...dev('d4', 'Steckdose', 'Bad', 'c4'), options: [{ id: 'c4', name: '', type: 'switch' }] }
+];
 
 beforeEach(() => {
   cleanup();
   locale.set('de');
 });
 
-const open = (selected: string[]) => render(GroupMemberPicker, { choices, selected, areas: [], floors: [] });
+const open = (selected: string[], kinds: MemberKind[] = ['light']) => render(GroupMemberPicker, { choices, kinds, selected });
+const box = (name: string | RegExp) => screen.getByRole('checkbox', { name }) as HTMLInputElement;
 
-test('search filters the list and reports the hits', async () => {
+test('only the entries of the kind are listed, with a count and a search for that kind', () => {
   open([]);
-  expect(screen.getAllByRole('checkbox')).toHaveLength(4); // three devices + "only selected"
-  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'spiegel' } });
-  expect(screen.getByLabelText('Spiegel')).toBeTruthy();
-  expect(screen.queryByLabelText('Stehlampe')).toBeNull();
-  expect(screen.getByText('1 Treffer')).toBeTruthy();
-  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'nichts' } });
+  expect(screen.getByRole('searchbox', { name: 'Lichter suchen …' })).toBeTruthy();
+  expect(screen.queryByRole('checkbox', { name: 'Steckdose' })).toBeNull();
+  expect(screen.getByText('4 Lichter in 3 Räumen')).toBeTruthy();
+});
+
+test('second line: integration, for a group its member count; the name loses its room', () => {
+  open([]);
+  expect(screen.getByTitle('Stehlampe Wohnzimmer').textContent).toBe('Stehlampe');
+  expect(screen.getAllByText('Zigbee').length).toBeGreaterThan(0);
+  expect(screen.getByText('Tuya')).toBeTruthy();
+  expect(screen.getByText('Gruppe · 2 Mitglieder')).toBeTruthy();
+});
+
+test('search finds devices and rooms, keeps the focus and reports the hits', async () => {
+  open([]);
+  const search = screen.getByRole('searchbox');
+  search.focus();
+  await fireEvent.input(search, { target: { value: 'spiegel' } });
+  expect(box('Spiegel')).toBeTruthy();
+  expect(screen.queryByRole('checkbox', { name: 'Deckenlampe' })).toBeNull();
+  expect(screen.getByText('1 Licht in 1 Raum')).toBeTruthy();
+  expect(document.activeElement).toBe(search);
+  await fireEvent.input(search, { target: { value: 'wohnzimmer' } }); // the room name
+  expect(box('Deckenlampe')).toBeTruthy();
+  expect(screen.queryByRole('checkbox', { name: 'Spiegel' })).toBeNull();
+  await fireEvent.input(search, { target: { value: 'nichts' } });
   expect(screen.getByText('Keine Treffer')).toBeTruthy();
   await fireEvent.click(screen.getByRole('button', { name: 'Filter zurücksetzen' }));
-  expect(screen.getByLabelText('Stehlampe')).toBeTruthy();
+  expect(box('Spiegel')).toBeTruthy();
 });
 
-test('a chip removes its member, an unknown id stays removable', async () => {
-  open(['c1', 'gone']);
-  expect(screen.getByText('Ausgewählt (2)')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Unbekannt (gone) entfernen' })).toBeTruthy();
-  await fireEvent.click(screen.getByRole('button', { name: 'Stehlampe entfernen' }));
-  expect(screen.queryByRole('button', { name: 'Stehlampe entfernen' })).toBeNull();
-  expect(screen.getByText('Ausgewählt (1)')).toBeTruthy();
-  await fireEvent.click(screen.getByRole('button', { name: 'Alle entfernen' }));
-  expect(screen.getByText('Ausgewählt (0)')).toBeTruthy();
+test('the room checkbox selects all visible entries of the room and is half checked in between', async () => {
+  open([]);
+  const room = () => screen.getByRole('checkbox', { name: 'Alle Lichter in Wohnzimmer' }) as HTMLInputElement;
+  expect(room().checked).toBe(false);
+  await fireEvent.click(box('Deckenlampe'));
+  expect(room().checked).toBe(false);
+  expect(room().indeterminate).toBe(true);
+  expect(screen.getByText('1 von 2')).toBeTruthy();
+  await fireEvent.click(room());
+  expect(box('Stehlampe').checked).toBe(true);
+  expect(room().checked).toBe(true);
+  expect(room().indeterminate).toBe(false);
+  await fireEvent.click(room());
+  expect(box('Stehlampe').checked).toBe(false);
+  expect(box('Deckenlampe').checked).toBe(false);
 });
 
-test('"Alle wählen" of a room acts on its visible entries only', async () => {
+test('the room checkbox acts on the visible entries only; a room is a group with a name', async () => {
   open([]);
   await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'decken' } });
-  await fireEvent.click(screen.getByRole('button', { name: 'Alle in WZ wählen' }));
-  expect(screen.getByText('Ausgewählt (1)')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Deckenlampe entfernen' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Alle in WZ abwählen' })).toBeTruthy();
+  await fireEvent.click(screen.getByRole('checkbox', { name: 'Alle Lichter in Wohnzimmer' }));
+  expect(box('Deckenlampe').checked).toBe(true);
+  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: '' } });
+  expect(box('Stehlampe').checked).toBe(false);
+  const group = screen.getByRole('group', { name: 'Wohnzimmer' });
+  expect(within(group).getAllByRole('checkbox')).toHaveLength(3);
+});
+
+test('"Nur ausgewählte" shows the selection only', async () => {
+  open(['c3']);
+  await fireEvent.click(screen.getByRole('checkbox', { name: 'Nur ausgewählte' }));
+  expect(box('Spiegel')).toBeTruthy();
+  expect(screen.queryByRole('checkbox', { name: 'Deckenlampe' })).toBeNull();
+});
+
+test('a group of lights and switches lists both and says so', () => {
+  open([], ['light', 'switch']);
+  expect(screen.getByRole('searchbox', { name: 'Lichter & Schalter suchen …' })).toBeTruthy();
+  expect(box('Steckdose')).toBeTruthy();
+  expect(box('Spiegel')).toBeTruthy();
 });
 
 test('Enter in the search field does not submit the form', () => {
@@ -60,12 +110,4 @@ test('Enter in the search field does not submit the form', () => {
   const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
   screen.getByRole('searchbox').dispatchEvent(ev);
   expect(ev.defaultPrevented).toBe(true);
-});
-
-test('room count covers all entries of the room, even when filtered', async () => {
-  open(['c1']);
-  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'decken' } });
-  expect(screen.getByText('1 von 2 gewählt')).toBeTruthy();
-  await fireEvent.click(screen.getByRole('button', { name: 'Alle in WZ wählen' }));
-  expect(screen.getByText('2 von 2 gewählt')).toBeTruthy();
 });

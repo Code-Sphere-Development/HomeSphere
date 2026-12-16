@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { filterMemberChoices, groupChoicesByRoom, groupMemberChoices, memberLabels, NO_AREA, roomMembers, selectionKind, type MemberDevice } from './groupmembers';
+import { capabilityTypes, filterMemberChoices, groupChoicesByRoom, groupKinds, groupMemberChoices, kindsKey, kindsOf, memberLabels, roomSummary, type MemberDevice } from './groupmembers';
 import type { AdminCapability, AdminDevice, Group } from './types';
 
 const cap = (id: string, type: string, name = id) => ({ id, type, name }) as AdminCapability;
@@ -35,24 +35,13 @@ test('other groups are choices, but not the edited group nor groups containing i
   expect(ids(groups[0])).toEqual(['gc3', 'c1']); // not itself, not "Alle" (contains it)
 });
 
-test('roomMembers takes the lights of one room, no groups, no other types', () => {
-  const devices = [
-    dev('d1', 'Stehlampe', 'wz', [cap('c1', 'light')]),
-    dev('d2', 'Deckenlampe', 'wz', [cap('c2', 'light'), cap('c2t', 'sensor')]),
-    dev('d3', 'Dose', 'wz', [cap('c3', 'switch')]),
-    dev('d4', 'Bad-Licht', 'bad', [cap('c4', 'light')]),
-    dev('gx', 'Gruppe', 'wz', [cap('gc1', 'light')], true)
-  ];
-  expect(roomMembers(devices, 'wz', 'light')).toEqual(['c1', 'c2']);
-  expect(roomMembers(devices, 'wz', 'switch')).toEqual(['c3']);
-});
-
 const md = (id: string, name: string, area: string | null, options: [string, string, string][], is_group = false): MemberDevice => ({
   id,
   name,
   area_id: area,
   area_name: area ? area.toUpperCase() : '',
   is_group,
+  integration: '',
   options: options.map(([oid, oname, type]) => ({ id: oid, name: oname, type }))
 });
 const sample = [
@@ -61,7 +50,7 @@ const sample = [
   md('d3', 'Spiegel', 'bad', [['c3', '', 'light']]),
   md('g1', 'Alles unten', null, [['gc1', '', 'light']], true)
 ];
-const none = { query: '', area: '', kind: '', onlySelected: false, selected: new Set<string>() };
+const none = { query: '', kinds: [] as ('light' | 'switch' | 'contact')[], onlySelected: false, selected: new Set<string>() };
 const ids = (ds: MemberDevice[]) => ds.flatMap((d) => d.options.map((o) => o.id));
 
 test('search: several words must all match, ignoring case and accents, also the room name', () => {
@@ -79,15 +68,11 @@ test('a device with several options keeps only the matching ones', () => {
   expect(out[0].options.map((o) => o.id)).toEqual(['c2a']);
 });
 
-test('room filter, including without a room', () => {
-  expect(ids(filterMemberChoices(sample, { ...none, area: 'bad' }))).toEqual(['c3']);
-  expect(ids(filterMemberChoices(sample, { ...none, area: NO_AREA }))).toEqual(['gc1']);
-});
-
-test('kind filter: light and switch exclude groups, group means is_group', () => {
-  expect(ids(filterMemberChoices(sample, { ...none, kind: 'light' }))).toEqual(['c1', 'c3']);
-  expect(ids(filterMemberChoices(sample, { ...none, kind: 'switch' }))).toEqual(['c2a', 'c2b']);
-  expect(ids(filterMemberChoices(sample, { ...none, kind: 'group' }))).toEqual(['gc1']);
+test('kinds: light, switch and contact narrow by type, groups by their derived type', () => {
+  expect(ids(filterMemberChoices(sample, { ...none, kinds: ['light'] }))).toEqual(['c1', 'c3', 'gc1']);
+  expect(ids(filterMemberChoices(sample, { ...none, kinds: ['switch'] }))).toEqual(['c2a', 'c2b']);
+  expect(ids(filterMemberChoices(sample, { ...none, kinds: ['light', 'switch'] }))).toEqual(['c1', 'c2a', 'c2b', 'c3', 'gc1']);
+  expect(ids(filterMemberChoices(sample, { ...none, kinds: ['contact'] }))).toEqual([]);
 });
 
 test('only selected', () => {
@@ -119,24 +104,60 @@ test('a device in a room that no longer exists counts as without room', () => {
   const out = groupMemberChoices(devices, [], null, rank, (a) => (a === 'bad' ? 'Bad' : ''));
   expect(out.map((d) => [d.id, d.area_id])).toEqual([['d2', 'bad'], ['d1', null]]);
   expect(groupChoicesByRoom(out).map((r) => r.area_id)).toEqual(['bad', null]);
-  expect(filterMemberChoices(out, { query: '', area: NO_AREA, kind: '', onlySelected: false, selected: new Set() }).map((d) => d.id)).toEqual(['d1']);
 });
 
+const dcap = (id: string, type: string, display_type: string) => ({ id, type, name: id, display_type }) as AdminCapability;
+const contacts = [
+  dev('d1', 'Fenster Bad', 'bad', [dcap('w1', 'binary_sensor', 'window')]),
+  dev('d2', 'Haustür', 'bad', [dcap('t1', 'binary_sensor', 'door')]),
+  dev('d3', 'Bewegung', 'bad', [dcap('m1', 'binary_sensor', 'motion')]),
+  dev('d4', 'Lampe', 'bad', [dcap('l1', 'light', 'light')]),
+  dev('g1', 'Alle Fenster', null, [dcap('gc1', 'binary_sensor', 'window')], true)
+];
+
 test('windows and doors are choices, other binary sensors are not; contact groups count as contacts', () => {
-  const dcap = (id: string, type: string, display_type: string) => ({ id, type, name: id, display_type }) as AdminCapability;
-  const devices = [
-    dev('d1', 'Fenster Bad', 'bad', [dcap('w1', 'binary_sensor', 'window')]),
-    dev('d2', 'Haustür', 'bad', [dcap('t1', 'binary_sensor', 'door')]),
-    dev('d3', 'Bewegung', 'bad', [dcap('m1', 'binary_sensor', 'motion')]),
-    dev('d4', 'Lampe', 'bad', [dcap('l1', 'light', 'light')]),
-    dev('g1', 'Alle Fenster', null, [dcap('gc1', 'binary_sensor', 'window')], true)
-  ];
-  const out = groupMemberChoices(devices, [], null, rank, () => '');
+  const out = groupMemberChoices(contacts, [], null, rank, () => '');
   expect(out.flatMap((d) => d.options.map((o) => o.id)).sort()).toEqual(['gc1', 'l1', 't1', 'w1']);
-  expect(selectionKind(out, [])).toBe('');
-  expect(selectionKind(out, ['l1'])).toBe('switch');
-  expect(selectionKind(out, ['gc1'])).toBe('contact');
-  expect(selectionKind(out, ['w1', 't1'])).toBe('contact');
-  const f = { query: '', area: '', kind: 'contact', onlySelected: false, selected: new Set<string>() };
-  expect(filterMemberChoices(out, f).flatMap((d) => d.options.map((o) => o.id)).sort()).toEqual(['t1', 'w1']);
+  expect(kindsOf(out, [])).toEqual([]);
+  expect(kindsOf(out, ['l1'])).toEqual(['light']);
+  expect(kindsOf(out, ['gc1'])).toEqual(['contact']);
+  expect(kindsOf(out, ['w1', 't1'])).toEqual(['contact']);
+  expect(kindsOf(out, ['l1', 'unknown'])).toEqual(['light']);
+  const f = { ...none, kinds: ['contact' as const] };
+  expect(filterMemberChoices(out, f).flatMap((d) => d.options.map((o) => o.id)).sort()).toEqual(['gc1', 't1', 'w1']);
+});
+
+test('kindsKey names a set of kinds; a mixed light and switch group keeps both', () => {
+  expect(kindsKey([])).toBe('light');
+  expect(kindsKey(['light'])).toBe('light');
+  expect(kindsKey(['switch'])).toBe('switch');
+  expect(kindsKey(['light', 'switch'])).toBe('light_switch');
+  expect(kindsKey(['contact'])).toBe('contact');
+});
+
+test('groupKinds: the kinds of the members of a group, for the table', () => {
+  const types = capabilityTypes([dev('a', 'A', null, [cap('l1', 'light'), cap('s1', 'switch'), cap('w1', 'binary_sensor')])]);
+  const g = (member_ids: string[]) => ({ id: 'g', name: 'g', area_id: null, capability_id: 'gc', display_override: '', member_ids }) as Group;
+  expect(groupKinds(g(['l1']), types)).toEqual(['light']);
+  expect(groupKinds(g(['s1', 'l1']), types)).toEqual(['light', 'switch']);
+  expect(groupKinds(g(['w1']), types)).toEqual(['contact']);
+});
+
+test('groups: integration of a device, member count of a nested group', () => {
+  const devices = [
+    { ...dev('d1', 'Lampe', null, [cap('c1', 'light')]), sources: [{ plugin_id: 'zigbee' }, { plugin_id: 'zigbee' }] } as unknown as AdminDevice,
+    dev('g1', 'Unten', null, [cap('gc1', 'light')], true)
+  ];
+  const out = groupMemberChoices(devices, [grp('g1', 'gc1', ['c1', 'c1'])], null, rank, () => '', (id) => id.toUpperCase());
+  expect(out.map((d) => d.integration)).toEqual(['ZIGBEE', '']);
+  expect(out[1].options[0].members).toBe(2);
+});
+
+test('roomSummary counts the selection per room in list order, without a room last', () => {
+  expect(roomSummary(sample, ['c1', 'c2a', 'c3', 'gc1', 'zzz'])).toEqual([
+    { area_id: 'kueche', area_name: 'KUECHE', count: 2 },
+    { area_id: 'bad', area_name: 'BAD', count: 1 },
+    { area_id: null, area_name: '', count: 1 }
+  ]);
+  expect(roomSummary(sample, [])).toEqual([]);
 });

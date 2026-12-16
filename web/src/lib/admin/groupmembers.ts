@@ -8,6 +8,8 @@ export interface MemberOption {
   name: string;
   /** The capability type (light, switch, binary_sensor for a window/door contact or a contact group). */
   type: string;
+  /** Groups only: how many members it has. */
+  members?: number;
 }
 
 export interface MemberDevice {
@@ -17,7 +19,18 @@ export interface MemberDevice {
   /** Empty = no room. */
   area_name: string;
   is_group: boolean;
+  /** The integration(s) behind the device ('' for a group). */
+  integration: string;
   options: MemberOption[];
+}
+
+/** The fields of the group dialog (what is sent when saving). */
+export interface GroupValues {
+  id: string;
+  name: string;
+  area_id: string;
+  display_type: string;
+  member_ids: string[];
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -30,18 +43,32 @@ const OPENING_DISPLAY = new Set(['window', 'door']);
 const isOpening = (c: { type: string; display_type?: string }) => c.type === 'binary_sensor' && OPENING_DISPLAY.has(c.display_type ?? '');
 
 /**
- * A group holds either switchable members (lights, switches) or read-only
- * contacts (windows, doors), never both. A group capability of type
- * binary_sensor is a contact group.
+ * What a group is made of. A group holds switchable members (lights,
+ * switches; the core lets both mix) or read-only contacts (windows, doors),
+ * never both. A group capability takes the type of its members.
  */
-export type MemberKind = 'switch' | 'contact';
-export const optionKind = (o: { type: string }): MemberKind => (o.type === 'binary_sensor' ? 'contact' : 'switch');
+export type MemberKind = 'light' | 'switch' | 'contact';
+export const KIND_ORDER: MemberKind[] = ['light', 'switch', 'contact'];
+export const optionKind = (o: { type: string }): MemberKind => (o.type === 'binary_sensor' ? 'contact' : o.type === 'light' ? 'light' : 'switch');
 
-/** The kind the selection already has ('' while it is empty); the other kind cannot be added. */
-export function selectionKind(choices: MemberDevice[], selected: string[]): MemberKind | '' {
-  const ids = new Set(selected);
-  for (const d of choices) for (const o of d.options) if (ids.has(o.id)) return optionKind(o);
-  return '';
+/** The kinds of the given capability ids among the choices, in KIND_ORDER (unknown ids count for nothing). */
+export function kindsOf(choices: MemberDevice[], ids: string[]): MemberKind[] {
+  const wanted = new Set(ids);
+  const found = new Set<MemberKind>();
+  for (const d of choices) for (const o of d.options) if (wanted.has(o.id)) found.add(optionKind(o));
+  return KIND_ORDER.filter((k) => found.has(k));
+}
+
+/** The label key of a set of kinds: light, switch, light_switch (an existing mixed group) or contact. */
+export const kindsKey = (kinds: MemberKind[]): string => (kinds.includes('contact') ? 'contact' : kinds.includes('light') && kinds.includes('switch') ? 'light_switch' : (kinds[0] ?? 'light'));
+
+/** capability id -> type, over all devices (also groups and disabled ones). */
+export const capabilityTypes = (devices: AdminDevice[]): Map<string, string> => new Map(devices.flatMap((d) => d.capabilities.map((c) => [c.id, c.type] as const)));
+
+/** The kinds of the members of a group, for the table. */
+export function groupKinds(g: Group, typeOf: Map<string, string>): MemberKind[] {
+  const found = new Set(g.member_ids.map((id) => optionKind({ type: typeOf.get(id) ?? 'switch' })));
+  return KIND_ORDER.filter((k) => found.has(k));
 }
 
 /**
@@ -51,7 +78,7 @@ export function selectionKind(choices: MemberDevice[], selected: string[]): Memb
  * (areaRank: the position of the room in the room order, rooms without
  * one last) and then device name.
  */
-export function groupMemberChoices(devices: AdminDevice[], groups: Group[], editing: Group | null, areaRank: (areaId: string | null) => number, areaName: (areaId: string | null) => string): MemberDevice[] {
+export function groupMemberChoices(devices: AdminDevice[], groups: Group[], editing: Group | null, areaRank: (areaId: string | null) => number, areaName: (areaId: string | null) => string, sourceName: (pluginId: string) => string = (id) => id): MemberDevice[] {
   const membersOf = new Map(groups.map((g) => [g.capability_id, g.member_ids]));
   // Does group capability `from` contain `target`, directly or through other groups?
   const reaches = (from: string, target: string, seen = new Set<string>()): boolean => {
@@ -74,36 +101,19 @@ export function groupMemberChoices(devices: AdminDevice[], groups: Group[], edit
       area_id: d.area_id && areaName(d.area_id) ? d.area_id : null,
       area_name: d.area_id ? areaName(d.area_id) : '',
       is_group: d.is_group,
+      integration: [...new Set((d.sources ?? []).map((x) => sourceName(x.plugin_id)))].join(', '),
       rank: areaRank(d.area_id),
-      options: caps.map((c) => ({ id: c.id, name: caps.length === 1 ? '' : c.name, type: c.type })).sort((a, b) => collator.compare(a.name, b.name))
+      options: caps.map((c) => ({ id: c.id, name: caps.length === 1 ? '' : c.name, type: c.type, ...(d.is_group ? { members: membersOf.get(c.id)?.length ?? 0 } : {}) })).sort((a, b) => collator.compare(a.name, b.name))
     });
   }
   out.sort((a, b) => a.rank - b.rank || collator.compare(a.name, b.name));
   return out.map(({ rank: _rank, ...d }) => d);
 }
 
-/**
- * The capabilities of the given type (light or switch) of the devices in a
- * room, for "take over from room". Groups and disabled devices are skipped;
- * only a convenience: the members stay an explicit, editable selection.
- */
-export function roomMembers(devices: AdminDevice[], areaId: string, type: 'light' | 'switch'): string[] {
-  const out: string[] = [];
-  for (const d of devices) {
-    if (d.area_id !== areaId || d.is_group || d.disabled) continue;
-    for (const c of d.capabilities) if (c.type === type) out.push(c.id);
-  }
-  return out;
-}
-
-export const NO_AREA = '__none__';
-
 export interface MemberFilter {
   query: string;
-  /** '' = all rooms, NO_AREA = without a room, else a room id. */
-  area: string;
-  /** '' = all, 'light' | 'switch' | 'contact' (windows and doors; not groups), 'group'. */
-  kind: string;
+  /** Only options of these kinds; empty = all. */
+  kinds: MemberKind[];
   onlySelected: boolean;
   selected: Set<string>;
 }
@@ -122,12 +132,9 @@ export function filterMemberChoices(choices: MemberDevice[], f: MemberFilter): M
   const words = fold(f.query).split(/\s+/).filter(Boolean);
   const out: MemberDevice[] = [];
   for (const d of choices) {
-    if (f.area === NO_AREA ? d.area_id !== null : f.area !== '' && d.area_id !== f.area) continue;
-    if (f.kind === 'group' && !d.is_group) continue;
     const hay = fold(`${d.name} ${d.area_name}`);
     const options = d.options.filter((o) => {
-      if ((f.kind === 'light' || f.kind === 'switch') && (d.is_group || o.type !== f.kind)) return false;
-      if (f.kind === 'contact' && (d.is_group || o.type !== 'binary_sensor')) return false;
+      if (f.kinds.length > 0 && !f.kinds.includes(optionKind(o))) return false;
       if (f.onlySelected && !f.selected.has(o.id)) return false;
       if (words.length === 0) return true;
       const h = `${hay} ${fold(o.name)}`;
@@ -176,4 +183,19 @@ export function memberLabels(choices: MemberDevice[], ids: string[]): MemberLabe
   for (const d of choices) for (const o of d.options) known.set(o.id, o.name ? `${d.name} · ${o.name}` : d.name);
   const out = ids.map((id) => ({ id, label: known.get(id) ?? id, known: known.has(id) }));
   return out.sort((a, b) => collator.compare(a.label, b.label));
+}
+
+export interface RoomCount {
+  area_id: string | null;
+  /** '' = without a room. */
+  area_name: string;
+  count: number;
+}
+
+/** How many of the selected ids sit in which room (rooms in list order, without a room last; rooms without a pick are left out). */
+export function roomSummary(choices: MemberDevice[], ids: string[]): RoomCount[] {
+  const wanted = new Set(ids);
+  return groupChoicesByRoom(choices)
+    .map((r) => ({ area_id: r.area_id, area_name: r.area_name, count: r.devices.reduce((n, d) => n + d.options.filter((o) => wanted.has(o.id)).length, 0) }))
+    .filter((r) => r.count > 0);
 }
