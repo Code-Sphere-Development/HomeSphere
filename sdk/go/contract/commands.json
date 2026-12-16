@@ -291,6 +291,17 @@
       },
       {
         "name": "return_home"
+      },
+      {
+        "name": "clean_rooms",
+        "params": [
+          {
+            "name": "rooms",
+            "kind": "text",
+            "min": 0,
+            "max": 1000
+          }
+        ]
       }
     ]
   },

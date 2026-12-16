@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -109,7 +110,7 @@ var commandTable = map[CapType][]CommandSpec{
 	CapCover:   {cmd("open"), cmd("close"), cmd("stop"), cmd("set_position", percent("value"))},
 	CapClimate: {cmd("set_mode", str("mode")), cmd("set_target_temperature", num("value"))},
 	CapFan:     {cmd("turn_on"), cmd("turn_off"), cmd("set_percentage", percent("value"))},
-	CapVacuum:  {cmd("start"), cmd("stop"), cmd("pause"), cmd("return_home")},
+	CapVacuum:  {cmd("start"), cmd("stop"), cmd("pause"), cmd("return_home"), cmd("clean_rooms", text("rooms"))},
 	CapAlarm:   {cmd("arm_home"), cmd("arm_away"), cmd("arm_night"), cmd("disarm")},
 	CapNumber:  {cmd("set_value", num("value"))},
 	CapSelect:  {cmd("select_option", str("option"))},
@@ -131,9 +132,11 @@ var commandTable = map[CapType][]CommandSpec{
 // springs open) needs "unlatch": true; "unlock" then only unbolts. A media
 // player's mute, select_source, shuffle, repeat, play_media and send_key
 // must be listed in its attribute "supported_commands" (the basic
-// commands are always offered).
+// commands are always offered). A vacuum's clean_rooms is offered only when
+// it reports rooms (attribute "rooms": a list of {id, name}).
 var optionalCommands = map[CapType]map[string]func(attrs map[string]any) bool{
-	CapLock: {"open": func(a map[string]any) bool { return a["unlatch"] == true }},
+	CapLock:   {"open": func(a map[string]any) bool { return a["unlatch"] == true }},
+	CapVacuum: {"clean_rooms": hasRooms},
 	CapMediaPlayer: {
 		"mute":          supportsListed("mute"),
 		"select_source": supportsListed("select_source"),
@@ -142,6 +145,35 @@ var optionalCommands = map[CapType]map[string]func(attrs map[string]any) bool{
 		"play_media":    supportsListed("play_media"),
 		"send_key":      supportsListed("send_key"),
 	},
+}
+
+// RoomIDPattern is what the id of one of a vacuum's rooms may look like;
+// clean_rooms takes the chosen ids joined by commas.
+const RoomIDPattern = `[A-Za-z0-9_.:-]{1,64}`
+
+var roomIDRE = regexp.MustCompile(`^` + RoomIDPattern + `$`)
+
+// hasRooms reports whether a vacuum's attributes list at least one room
+// (an object with a usable "id" and a non-empty "name").
+func hasRooms(a map[string]any) bool {
+	arr, _ := a["rooms"].([]any)
+	for _, e := range arr {
+		m, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		id := ""
+		switch v := m["id"].(type) {
+		case string:
+			id = v
+		case float64:
+			id = strconv.FormatFloat(v, 'f', -1, 64)
+		}
+		if name, _ := m["name"].(string); roomIDRE.MatchString(id) && strings.TrimSpace(name) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func supportsListed(name string) func(map[string]any) bool {
@@ -244,6 +276,9 @@ func CommandsFor(t CapType, attrs json.RawMessage) []CommandSpec {
 				continue
 			}
 			c.Params[0].MinLen, c.Params[0].MaxLen, c.Params[0].Pattern = minLen, maxLen, pattern
+		case t == CapVacuum && c.Name == "clean_rooms":
+			// One or more room ids, joined by commas.
+			c.Params[0].Pattern = RoomIDPattern + `(?:,` + RoomIDPattern + `)*`
 		case t == CapMediaPlayer && c.Name == "send_key":
 			// Only the keys the device declares; without a list any key name.
 			c.Params[0].Enum = stringList(a["keys"])

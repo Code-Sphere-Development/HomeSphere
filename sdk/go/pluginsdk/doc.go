@@ -167,7 +167,17 @@
 // identifier (cleaning, docked, returning, paused, idle, charging, error or
 // the device's own, e.g. washing_paused). The core has texts for the common
 // identifiers; texts for the others go into "value_labels" like for a text
-// sensor.
+// sensor. The operation (details dialog, large dashboard card) also uses
+// capabilities of the same device found by their keys: "battery" (a sensor
+// in percent), "charging" (binary_sensor), "error" (sensor, identifier with
+// value_labels; "no_error" or "none" means none), "cleaning_time" (min) and
+// "cleaned_area" (m²) (sensors), "locate" (a button), and the selects
+// "suction", "water_volume", "cleaning_mode" and "mop_pad_humidity" (shown as
+// segments); sensors whose key ends in "_life" are listed as wear parts.
+// A robot that can clean single rooms reports them in the vacuum's attribute
+// "rooms" (a list of {"id": "<A-Za-z0-9_.:->, "name": "Kitchen"}); the core
+// then offers the command clean_rooms {rooms: "<id>,<id>"} (the chosen ids
+// joined by commas).
 //
 // A binary_sensor with DisplayHint "presence" is a person: on = at home or
 // online, off = away or offline.
