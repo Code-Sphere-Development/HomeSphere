@@ -760,9 +760,10 @@ func TestGenerateEnergy(t *testing.T) {
 			chips  []string
 			full   bool // every widget spans the whole width
 		}{
-			{"both", both, []string{"energy_usage", "power_list", "energy_by_device"}, []string{"info_power", "info_energy"}, false},
-			{"meter only", onlyMeter, []string{"energy_usage", "energy_by_device"}, []string{"info_energy"}, false},
-			{"power only", onlyPower, []string{"power_list"}, []string{"info_power"}, true},
+			// The four figure cards replace the two chips: the subheader stays empty.
+			{"both", both, []string{"energy_stats", "energy_usage", "power_list", "energy_flow", "energy_by_device"}, []string{}, false},
+			{"meter only", onlyMeter, []string{"energy_stats", "energy_usage", "energy_flow", "energy_by_device"}, []string{}, false},
+			{"power only", onlyPower, []string{"energy_stats", "power_list", "energy_flow"}, []string{}, true},
 		}
 		for _, c := range cases {
 			l := Generate("energy", c.vis, nil, ff)
@@ -796,6 +797,7 @@ func TestGenerateEnergy(t *testing.T) {
 		return [2]int{}
 	}
 	for typ, want := range map[string]map[FormFactor][2]int{
+		"energy_stats":     {FFPhone: {4, 3}, FFTablet: {8, 2}, FFDesktop: {12, 2}},
 		"energy_usage":     {FFPhone: {4, 5}, FFTablet: {8, 5}, FFDesktop: {8, 5}},
 		"power_list":       {FFPhone: {4, 2}, FFTablet: {8, 2}, FFDesktop: {4, 2}}, // one device: two rows are enough
 		"energy_by_device": {FFPhone: {4, 3}, FFTablet: {8, 3}, FFDesktop: {12, 3}},
@@ -806,10 +808,17 @@ func TestGenerateEnergy(t *testing.T) {
 			}
 		}
 	}
-	// Desktop: chart and power side by side, the table below.
+	// Desktop: the figures on top, chart and power side by side, the diagram and the ranking below, each over the full width.
 	d := Generate("energy", both, nil, FFDesktop).Tabs[0].Sections[0].Widgets
-	if *d[0].Y != *d[1].Y || *d[2].Y <= *d[0].Y {
+	if *d[1].Y != *d[2].Y || *d[1].Y <= *d[0].Y || *d[3].Y <= *d[1].Y || *d[4].Y <= *d[3].Y || d[3].W != 12 || d[4].W != 12 {
 		t.Errorf("desktop placement: %+v", d)
+	}
+	// Phone: everything in one column, in the order of the page.
+	p := Generate("energy", both, nil, FFPhone).Tabs[0].Sections[0].Widgets
+	for i := 1; i < len(p); i++ {
+		if *p[i].Y < *p[i-1].Y+p[i-1].H {
+			t.Errorf("phone stacking: %+v", p)
+		}
 	}
 }
 
@@ -842,7 +851,11 @@ func TestGenerateEnergyListsFollowTheirContent(t *testing.T) {
 		{3, FFDesktop, "power_list", 3, ""},
 		{10, FFDesktop, "power_list", 5, "up to the size of the table"},
 		{10, FFTablet, "power_list", 4, "up to the size of the table"},
-		{3, FFDesktop, "energy_by_device", 3, ""},
+		{3, FFDesktop, "energy_by_device", 4, "the share bar and the price note"},
+		{1, FFDesktop, "energy_by_device", 3, ""},
+		// The diagram follows its rows (here 3 rooms: one without area): a wide screen needs less than a phone.
+		{3, FFDesktop, "energy_flow", 4, "at least four rows"},
+		{3, FFPhone, "energy_flow", 5, ""},
 		{3, FFPhone, "energy_by_device", 4, "the period switch wraps on a phone"},
 		{12, FFDesktop, "energy_by_device", 4, "up to the size of the table"},
 	} {
@@ -931,6 +944,40 @@ func TestGenerateLightingLightsOffAction(t *testing.T) {
 			if c.Type == "lights_off" {
 				t.Errorf("%s: lights_off chip", tpl)
 			}
+		}
+	}
+}
+
+// The diagram's height follows the devices and rooms; it may be taller than the lists.
+func TestGenerateEnergyFlowFollowsRoomsAndDevices(t *testing.T) {
+	rooms := []*devices.Area{{ID: "a1", Name: "Wohnzimmer"}, {ID: "a2", Name: "Küche"}, {ID: "a3", Name: "Flur"}}
+	var vis []devices.DeviceView
+	for i := 0; i < 13; i++ {
+		id := strconv.Itoa(i)
+		d := devView("d"+id, "Steckdose "+id, nil, energyCap("p"+id, "W", policy.LevelView), energyCap("e"+id, "kWh", policy.LevelView))
+		if i < 12 {
+			d.Area = rooms[i%3]
+		}
+		vis = append(vis, d)
+	}
+	if n, r := energyShape(vis); n != 13 || r != 4 { // three rooms and one device without a room
+		t.Fatalf("shape %d devices in %d rooms", n, r)
+	}
+	h := func(ff FormFactor) int {
+		for _, w := range Generate("energy", vis, nil, ff).Tabs[0].Sections[0].Widgets {
+			if w.Type == "energy_flow" {
+				return w.H
+			}
+		}
+		t.Fatal("no energy_flow")
+		return 0
+	}
+	if d, p := h(FFDesktop), h(FFPhone); d < 7 || d > maxFlowRows || p <= d || p > maxFlowRows {
+		t.Errorf("flow heights: desktop %d, phone %d", d, p)
+	}
+	for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+		if err := Validate(Generate("energy", vis, nil, ff), Columns(ff), BuiltinCatalog(), noRefs{}); err != nil {
+			t.Errorf("%s: %v", ff, err)
 		}
 	}
 }

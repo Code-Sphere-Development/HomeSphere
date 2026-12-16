@@ -453,13 +453,7 @@ func subheaderFor(template string, visible []devices.DeviceView, lists []TaskLis
 			add("info_tasks", SubWidget{}, nil)
 		}
 	case TemplateEnergy:
-		power, meter := energySources(visible)
-		if power {
-			add("info_power", SubWidget{}, nil)
-		}
-		if meter {
-			add("info_energy", SubWidget{}, nil)
-		}
+		// No chips: the figures are the widget energy_stats on top of the page.
 	case TemplateHealth:
 		add("info_health", SubWidget{}, nil)
 	case TemplateCalendar:
@@ -478,7 +472,11 @@ func subheaderFor(template string, visible []devices.DeviceView, lists []TaskLis
 var (
 	genEnergyUsage    = generated{"energy_usage", tileSize{Size{4, 5}, Size{8, 5}, Size{8, 5}}}
 	genPowerList      = generated{"power_list", tileSize{Size{4, 4}, Size{8, 4}, Size{4, 5}}}
-	genEnergyByDevice = generated{"energy_by_device", tileSize{Size{4, 5}, Size{8, 5}, Size{12, 4}}}
+	genEnergyByDevice = generated{"energy_by_device", tileSize{Size{4, 5}, Size{8, 5}, Size{12, 5}}}
+	// The figure cards above everything (two by two on a phone), and the
+	// distribution diagram over the full width; its height follows its rows.
+	genEnergyStats = generated{"energy_stats", tileSize{Size{4, 3}, Size{8, 2}, Size{12, 2}}}
+	genEnergyFlow  = generated{"energy_flow", tileSize{Size{4, 10}, Size{8, 7}, Size{12, 7}}}
 )
 
 // Estimated heights (px) of the rows of the two lists and of what stands
@@ -493,7 +491,16 @@ const (
 	maxListRows               = 6
 	// Below 11 rem the table of devices drops its period switch (EnergyByDevice.svelte): three rows.
 	minPowerRows, minByDeviceRows = 2, 3
-	byDeviceTop                   = 8 // devices with a row of their own; the rest is "Sonstige" (EnergyByDevice.svelte)
+	byDeviceTop                   = 4 // devices with a row of their own; the rest folds into "n weitere" (EnergyByDevice.svelte)
+)
+
+// The distribution diagram: head with the period switch, the sum, the room
+// chips and the note around it; per device row and per room (gap and label)
+// on a wide screen, per room block and device row on a phone.
+const (
+	flowBase, flowRow, flowRoom                = 174, 22, 24
+	flowPhoneBase, flowPhoneRoom, flowPhoneRow = 182, 56, 36
+	maxFlowRows                                = 16
 )
 
 // rowsHeight is the number of grid rows (at least minRows) that hold px of
@@ -501,6 +508,37 @@ const (
 func rowsHeight(px, minRows int) int {
 	h := (px + gridGapPx + gridRowPx + gridGapPx - 1) / (gridRowPx + gridGapPx)
 	return min(max(h, minRows), maxListRows)
+}
+
+// energyShape counts the devices with power or an energy counter and the
+// rooms they stand in (devices without a room count as one more room): what
+// the height of the distribution diagram follows.
+func energyShape(visible []devices.DeviceView) (devs, rooms int) {
+	seen := map[string]bool{}
+	for _, d := range visible {
+		if d.IsGroup {
+			continue
+		}
+		var measures bool
+		for _, c := range d.Capabilities {
+			if c.Level < policy.LevelView {
+				continue
+			}
+			if kind, _ := devices.EnergyOf(c); kind == devices.EnergyPower || kind == devices.EnergyMeter {
+				measures = true
+			}
+		}
+		if !measures {
+			continue
+		}
+		devs++
+		id := ""
+		if d.Area != nil {
+			id = d.Area.ID
+		}
+		seen[id] = true
+	}
+	return devs, len(seen)
 }
 
 // energySources tells whether the viewer sees a device with power (W/kW)
@@ -564,22 +602,32 @@ func generateEnergy(visible []devices.DeviceView, ff FormFactor) LayoutV2 {
 		}
 		ws = append(ws, w)
 	}
+	if power || meter {
+		add(genEnergyStats, true, 0)
+	}
 	if meter {
 		add(genEnergyUsage, !power, 0)
 	}
 	if power {
 		add(genPowerList, !meter, rowsHeight(powerBase+powerRow*nPower, minPowerRows))
 	}
-	if meter {
-		rows := min(nMeter, byDeviceTop)
-		if nMeter > byDeviceTop {
-			rows++
+	if power || meter {
+		nDev, nRoom := energyShape(visible)
+		px := flowBase + flowRow*nDev + flowRoom*nRoom
+		if ff == FFPhone {
+			px = flowPhoneBase + flowPhoneRoom*nRoom + flowPhoneRow*nDev
 		}
-		px := byDeviceBase + byDeviceRow*rows
+		// Taller than the lists' limit if the diagram needs it.
+		h := (px + gridGapPx + gridRowPx + gridGapPx - 1) / (gridRowPx + gridGapPx)
+		ws = append(ws, WidgetV2{ID: "w" + strconv.Itoa(len(ws)+1), Type: genEnergyFlow.typ, W: cols, H: min(maxFlowRows, max(h, 4))})
+	}
+	if meter {
+		rows := min(nMeter, byDeviceTop+1)
+		px := byDeviceBase + byDeviceRow*rows + 22 + 20 // the share bar and the price note
 		if ff == FFPhone {
 			px += byDevicePhoneExtra
 		}
-		add(genEnergyByDevice, false, rowsHeight(px, minByDeviceRows))
+		add(genEnergyByDevice, true, rowsHeight(px, minByDeviceRows))
 	}
 	secs := []SectionV2{}
 	if len(ws) > 0 {
