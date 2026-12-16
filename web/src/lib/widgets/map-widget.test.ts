@@ -35,11 +35,11 @@ vi.mock('$lib/ws', () => ({
 const fake = vi.hoisted(() => {
   const state = {
     maps: [] as Array<Record<string, unknown>>,
-    markers: [] as Array<{ latlng: [number, number]; opts: Record<string, any>; setLatLng: ReturnType<typeof vi.fn>; handlers: Record<string, () => void>; el: HTMLElement; obj?: unknown }>,
+    markers: [] as Array<{ latlng: [number, number]; opts: Record<string, any>; setLatLng: ReturnType<typeof vi.fn>; handlers: Record<string, (ev?: any) => void>; el: HTMLElement; obj?: unknown }>,
     circles: [] as Array<{ latlng: [number, number]; opts: Record<string, any>; tooltip?: HTMLElement }>,
     layers: new Set<unknown>(),
     /** Markers that are in a layer group right now (the creation log also holds those replaced by newer data). */
-    live(): Array<{ latlng: [number, number]; opts: Record<string, any>; setLatLng: ReturnType<typeof vi.fn>; handlers: Record<string, () => void> }> {
+    live(): Array<{ latlng: [number, number]; opts: Record<string, any>; setLatLng: ReturnType<typeof vi.fn>; handlers: Record<string, (ev?: any) => void> }> {
       return this.markers.filter((m) => this.layers.has(m.obj));
     },
     tiles: [] as Array<{ url: string }>,
@@ -76,9 +76,9 @@ const fake = vi.hoisted(() => {
     layerGroup: group,
     divIcon: (o: Record<string, unknown>) => o,
     marker(latlng: [number, number], opts: Record<string, any>) {
-      const rec: (typeof state.markers)[number] = { latlng, opts, handlers: {} as Record<string, () => void>, el: document.createElement('div'), setLatLng: vi.fn((l: [number, number]) => { rec.latlng = l; }) };
+      const rec: (typeof state.markers)[number] = { latlng, opts, handlers: {} as Record<string, (ev?: any) => void>, el: document.createElement('div'), setLatLng: vi.fn((l: [number, number]) => { rec.latlng = l; }) };
       state.markers.push(rec);
-      const obj = { on: (e: string, fn: () => void) => { rec.handlers[e] = fn; }, setLatLng: rec.setLatLng, setIcon() {}, getElement: () => rec.el, options: opts };
+      const obj = { on: (e: string, fn: (ev?: any) => void) => { rec.handlers[e] = fn; }, setLatLng: rec.setLatLng, setIcon() {}, getElement: () => rec.el, options: opts };
       rec.obj = obj;
       return obj;
     },
@@ -232,6 +232,21 @@ test('markers: people and zones are drawn once; a tap on a row flies there, mark
   // Activating the marker itself (tap, Enter) opens the details, too.
   fake.state.live()[0].handlers.click();
   await waitFor(() => expect(container.querySelector('.info')!.textContent).toContain('Anna Berger'));
+  // Keyboard: Escape closes, Enter and Space on the focused marker open it again (Leaflet only does this for popups).
+  await fireEvent.keyDown(container.querySelector('.map-widget')!, { key: 'Escape' });
+  expect(container.querySelector('.info')).toBeNull();
+  const press = (keyCode: number) => {
+    const preventDefault = vi.fn();
+    fake.state.live()[0].handlers.keypress({ originalEvent: { keyCode, preventDefault } });
+    return preventDefault;
+  };
+  expect(press(65)).not.toHaveBeenCalled(); // another key: nothing
+  expect(container.querySelector('.info')).toBeNull();
+  expect(press(13)).toHaveBeenCalled();
+  await waitFor(() => expect(container.querySelector('.info')).toBeTruthy());
+  await fireEvent.keyDown(container.querySelector('.map-widget')!, { key: 'Escape' });
+  press(32);
+  await waitFor(() => expect(container.querySelector('.info')).toBeTruthy());
 });
 
 test('a zone row zooms to the circle and lists who is in it', async () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { mdiCellphone, mdiClose, mdiFitToScreenOutline, mdiHomeOutline, mdiMinus, mdiPlus } from '@mdi/js';
-  import type { Circle, LayerGroup, Map as LMap, Marker, TileLayer } from 'leaflet';
+  import type { Circle, LayerGroup, LeafletKeyboardEvent, Map as LMap, Marker, TileLayer } from 'leaflet';
   import { request } from '$lib/api';
   import { now } from '$lib/calendar/store.svelte';
   import Icon from '$lib/components/Icon.svelte';
@@ -271,6 +271,14 @@
             zIndexOffset: e.kind === 'person' ? 1000 : 0
           });
           marker.on('click', () => choose(e.key));
+          // Leaflet turns Enter into a click only for popups: a marker without one gets the keys here (Enter, Space).
+          marker.on('keypress', (ev: LeafletKeyboardEvent) => {
+            const code = ev.originalEvent.keyCode;
+            if (code === 13 || code === 32) {
+              ev.originalEvent.preventDefault();
+              choose(e.key);
+            }
+          });
           const ring = e.fix.accuracy ? lib.circle([e.fix.lat, e.fix.lon], { radius: e.fix.accuracy, interactive: false, className: 'hs-accuracy' }) : null;
           groups[group]?.addLayer(marker);
           if (ring) groups[group]?.addLayer(ring);
@@ -503,9 +511,9 @@
           <dl>
             {#if e.deviceName && e.deviceName !== e.name}<div><dt>{t('device')}</dt><dd>{e.deviceName}</dd></div>{/if}
             {#if e.zoneLabel && !e.stale}
-              <div><dt>{t('zone')}</dt><dd>{e.zoneLabel}{#if e.since} · {sinceText(e.since, at, host.t)}{/if}</dd></div>
+              <div><dt>{t('zone')}</dt><dd>{[e.zoneLabel, sinceText(e.since, at, host.t)].filter(Boolean).join(' · ')}</dd></div>
             {/if}
-            <div><dt>{t('reported')}</dt><dd>{ago(e)}{#if e.stale} · {t('stale')}{/if}</dd></div>
+            <div><dt>{t('reported')}</dt><dd>{e.stale ? `${ago(e)} · ${t('stale')}` : ago(e)}</dd></div>
             {#if e.fix?.accuracy != null}<div><dt>{t('accuracy')}</dt><dd>{t('accuracy_value', { m: Math.round(e.fix.accuracy) })}</dd></div>{/if}
           </dl>
         {:else if selectedZone}
@@ -542,36 +550,6 @@
   .map-widget.with-list {
     grid-template-rows: min(24rem, 60%) minmax(0, 1fr);
   }
-  /* Small tile: the map alone. */
-  @container tile (max-height: 28rem) and (max-width: 39.99rem) {
-    .map-widget.with-list {
-      grid-template-rows: minmax(0, 1fr);
-    }
-    .list {
-      display: none;
-    }
-  }
-  /* Wide tile: list on the left, map on the right. */
-  @container tile (min-width: 40rem) {
-    .map-widget.with-list {
-      grid-template-columns: 19rem minmax(0, 1fr);
-      grid-template-rows: minmax(0, 1fr);
-    }
-    .list {
-      order: 0;
-      border-right: 1px solid var(--color-border);
-      border-top: 0;
-    }
-  }
-  /* The list is below the map on narrow tiles: it comes second in the DOM order of a column. */
-  .stage {
-    order: -1;
-  }
-  @container tile (min-width: 40rem) {
-    .stage {
-      order: 1;
-    }
-  }
   .stage {
     position: relative;
     min-width: 0;
@@ -586,7 +564,6 @@
     z-index: 0;
   }
   .list {
-    order: 2;
     min-height: 0;
     overflow: auto;
     padding: var(--space-3);
@@ -851,6 +828,34 @@
   }
   .attribution a {
     color: inherit;
+  }
+
+  /* Narrow tile (phone): the map comes first (on top), the list below. */
+  .stage {
+    order: -1;
+  }
+  /* Small tile: the map alone. */
+  @container tile (max-height: 28rem) and (max-width: 39.99rem) {
+    .map-widget.with-list {
+      grid-template-rows: minmax(0, 1fr);
+    }
+    .list {
+      display: none;
+    }
+  }
+  /* Wide tile: list on the left, map on the right. */
+  @container tile (min-width: 40rem) {
+    .map-widget.with-list {
+      grid-template-columns: 19rem minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr);
+    }
+    .stage {
+      order: 1;
+    }
+    .list {
+      border-right: 1px solid var(--color-border);
+      border-top: 0;
+    }
   }
 
   /* Leaflet's own elements are created outside Svelte. */
