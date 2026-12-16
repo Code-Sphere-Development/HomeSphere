@@ -35,3 +35,16 @@ describe('stripRoom', () => {
     expect(stripRoom('Lampe Bad', null)).toBe('Lampe Bad');
   });
 });
+
+describe('names that join the room with something else', () => {
+  it('stay whole: no dangling "und Essen"', () => {
+    expect(stripRoom('Küche und Essen', 'Küche')).toBe('Küche und Essen');
+    expect(stripRoom('Essen und Küche', 'Küche')).toBe('Essen und Küche');
+    expect(stripRoom('Küche & Flur', 'Küche')).toBe('Küche & Flur');
+    expect(stripRoom('Bad / WC', 'Bad')).toBe('Bad / WC');
+  });
+  it('ordinary names still lose the room', () => {
+    expect(stripRoom('Küche Unterbauleuchte', 'Küche')).toBe('Unterbauleuchte');
+    expect(stripRoom('Undine Küche', 'Küche')).toBe('Undine');
+  });
+});

@@ -4,6 +4,9 @@ import { getContext, setContext } from 'svelte';
 const SEP = /[\s–—\-·:]/;
 const LEADING = /^[\s–—\-·:]+/;
 const TRAILING = /[\s–—\-·:]+$/;
+/** A rest that only hangs on the room (Küche und Essen in Küche would leave 'und Essen'): the name names more than the room and stays whole. */
+const JOINS_START = /^(und|oder|and|or|mit|with|[&+/,])(\s|$)/i;
+const JOINS_END = /(^|\s)(und|oder|and|or|mit|with|[&+/,])$/i;
 
 /**
  * The name without the room it stands under: "Klimasensor Wohnzimmer" in the
@@ -23,11 +26,11 @@ export function stripRoom(name: string, room: string | null | undefined): string
   if (ln.length !== n.length || lr.length !== r.length) return name;
   if (ln.endsWith(lr) && (ln.length === lr.length || SEP.test(ln[ln.length - lr.length - 1]))) {
     const rest = n.slice(0, n.length - r.length).replace(TRAILING, '');
-    return rest || name;
+    return rest && !JOINS_END.test(rest) ? rest : name;
   }
   if (ln.startsWith(lr) && ln.length > lr.length && SEP.test(ln[lr.length])) {
     const rest = n.slice(r.length).replace(LEADING, '');
-    return rest || name;
+    return rest && !JOINS_START.test(rest) ? rest : name;
   }
   return name;
 }
