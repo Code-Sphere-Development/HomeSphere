@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { lightLikeGroup } from '$lib/devices';
   import type { WidgetProps } from '../contract';
   import Light from './Light.svelte';
   import Tile from './Tile.svelte';
@@ -10,7 +11,8 @@
    */
   let props: WidgetProps = $props();
 
-  const light = $derived(props.bound[0]?.cap.type === 'light');
+  // Also a group typed switch that still dims or colours its lights (mixed members).
+  const light = $derived(!!props.bound[0] && lightLikeGroup(props.bound[0].cap));
 </script>
 
 {#if light}

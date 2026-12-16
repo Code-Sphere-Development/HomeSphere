@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, test } from 'vitest';
-import { formatEvent } from './devices';
+import { formatEvent, lightLikeGroup } from './devices';
 import { locale, t } from './i18n';
 
 beforeEach(() => locale.set('de'));
@@ -38,4 +38,15 @@ test('formatEvent names a lock event with how the lock was operated', () => {
 test('formatEvent counts the detents of a wheel event', () => {
   expect(formatEvent({ reported: { event: 'rotate_cw', seq: 2, steps: 3 }, reported_at: at }, t)).toBe('Zuletzt: Rechts gedreht · 3 Schritte, 10:31');
   expect(formatEvent({ reported: { event: 'rotate_ccw', seq: 3, steps: 1 }, reported_at: at }, t)).toBe('Zuletzt: Links gedreht, 10:31');
+});
+
+test('a group is operated like a light when it is one or when it offers brightness or colour', () => {
+  expect(lightLikeGroup({ type: 'light', commands: ['turn_on', 'turn_off', 'toggle'] })).toBe(true);
+  // mixed members: typed switch by the core, but the lights in it dim (the group "Ambiente")
+  expect(lightLikeGroup({ type: 'switch', commands: ['turn_on', 'turn_off', 'toggle', 'set_brightness', 'set_color_temp', 'set_color'] })).toBe(true);
+  expect(lightLikeGroup({ type: 'switch', commands: ['turn_on', 'turn_off', 'toggle', 'set_color'] })).toBe(true);
+  // plain switches and contact groups stay what they are
+  expect(lightLikeGroup({ type: 'switch', commands: ['turn_on', 'turn_off', 'toggle'] })).toBe(false);
+  expect(lightLikeGroup({ type: 'switch' })).toBe(false);
+  expect(lightLikeGroup({ type: 'binary_sensor', commands: [] })).toBe(false);
 });

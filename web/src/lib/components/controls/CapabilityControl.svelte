@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Component } from 'svelte';
   import type { CapPart } from '$lib/admin/capParts';
-  import { currentState, type Capability } from '$lib/devices';
+  import { currentState, lightLikeGroup, type Capability } from '$lib/devices';
   import { t } from '$lib/i18n';
   import { appIcons } from '$lib/icons';
   import { states } from '$lib/ws';
@@ -94,7 +94,7 @@
   const disabled = $derived(locked || unavailable || flow.busy);
   const pending = $derived(current.pending || flow.pending);
   // A contact group (type binary_sensor) only reports: the sensor's control, with the count.
-  const Control = $derived(isGroup && cap.type !== 'binary_sensor' ? (cap.type === 'light' ? LightControl : SwitchControl) : (controls[cap.type] ?? GenericControl));
+  const Control = $derived(isGroup && cap.type !== 'binary_sensor' ? (lightLikeGroup(cap) ? LightControl : SwitchControl) : (controls[cap.type] ?? GenericControl));
   // Only what the server offers is ever shown or sent.
   const commands = $derived(cap.commands ?? []);
 

@@ -149,3 +149,16 @@ export function formatEvent(
   const counted = steps > 1 ? ` · ${t('events.steps', { n: steps })}` : '';
   return t(time ? 'events.last' : 'events.last_no_time', { event: (label === key ? name : label) + via + counted, time });
 }
+
+/** The commands only lights take (a group offers them when a member it reaches does). */
+const LIGHT_COMMANDS = ['set_brightness', 'set_color_temp', 'set_color'];
+
+/**
+ * Whether a group capability is operated like a light: its type is light, or
+ * it offers brightness or colour because members take them. A group whose
+ * members are not all shown as lights is typed switch by the core, yet it
+ * still dims and colours the lights in it.
+ */
+export function lightLikeGroup(cap: { type: string; commands?: string[] | null }): boolean {
+  return cap.type === 'light' || (cap.type === 'switch' && (cap.commands ?? []).some((c) => LIGHT_COMMANDS.includes(c)));
+}
