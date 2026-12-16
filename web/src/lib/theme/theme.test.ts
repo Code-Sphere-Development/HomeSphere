@@ -80,7 +80,16 @@ const pairs: [string, string][] = [
   ['--color-text', '--color-accent-soft'],
   ['--color-text-muted', '--color-accent-soft'],
   ['--color-text', '--color-on-soft'],
-  ['--color-text-muted', '--color-on-soft']
+  ['--color-text-muted', '--color-on-soft'],
+  ['--color-accent', '--color-bg'],
+  ['--color-accent', '--color-surface-raised'],
+  ['--color-accent', '--color-accent-soft'],
+  ['--color-ok', '--color-bg'],
+  ['--color-warn', '--color-bg'],
+  ['--color-problem', '--color-bg'],
+  ['--color-ok', '--color-surface-raised'],
+  ['--color-warn', '--color-surface-raised'],
+  ['--color-problem', '--color-surface-raised']
 ];
 
 describe.each([
@@ -93,6 +102,34 @@ describe.each([
 
   test.each(['--color-warn', '--color-problem', '--color-accent'])('%s as text on surface meets AA', (fg) => {
     expect(contrast(theme[fg], theme['--color-surface'])).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe.each([
+  ['light', light],
+  ['dark', dark]
+])('%s theme: one colour for "on"', (name, theme) => {
+  const blue = (hex: string) => {
+    const [r, , b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return b - r;
+  };
+  test('"on" and the accent are the same blue (no amber, no petrol)', () => {
+    expect(theme['--color-on']).toBe(theme['--color-accent']);
+    expect(theme['--color-on-text']).toBe(theme['--color-accent-text']);
+    expect(theme['--color-on-soft']).toBe(theme['--color-accent-soft']);
+    expect(blue(theme['--color-on'])).toBeGreaterThan(60);
+  });
+  test('the focus ring differs from the accent and holds 3:1 on the page and on cards', () => {
+    expect(theme['--color-focus']).not.toBe(theme['--color-accent']);
+    expect(contrast(theme['--color-focus'], theme['--color-bg'])).toBeGreaterThanOrEqual(3);
+    expect(contrast(theme['--color-focus'], theme['--color-surface-raised'])).toBeGreaterThanOrEqual(3);
+  });
+  test('the "on" border of a tile is defined (3:1 on a dark card; light cards rely on fill and text)', () => {
+    expect(theme['--color-on-border']).toMatch(/^#[0-9a-f]{6}$/i);
+    if (name === 'dark') expect(contrast(theme['--color-on-border'], theme['--color-surface-raised'])).toBeGreaterThanOrEqual(3);
+  });
+  test('warn, problem and ok are not blue', () => {
+    for (const n of ['--color-warn', '--color-problem', '--color-ok']) expect(blue(theme[n]), n).toBeLessThan(60);
   });
 });
 
@@ -143,7 +180,7 @@ test('every binding token is defined', () => {
     ...['bg', 'surface', 'surface-raised', 'text', 'text-muted', 'accent', 'accent-text', 'on', 'on-text'].map(
       (n) => `--color-${n}`
     ),
-    ...['warn', 'problem', 'border', 'focus'].map((n) => `--color-${n}`),
+    ...['warn', 'problem', 'border', 'focus', 'on-soft', 'on-border', 'accent-soft'].map((n) => `--color-${n}`),
     ...[1, 2, 3, 4, 5, 6].map((n) => `--space-${n}`),
     ...['s', 'm', 'l'].map((n) => `--radius-${n}`),
     '--shadow-1',

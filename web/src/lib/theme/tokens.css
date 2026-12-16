@@ -2,10 +2,13 @@
  * Design tokens: the only colours, spacings, radii, shadows and type sizes
  * components use. The names are binding (plugins and widgets rely on them).
  *
- * Look: warm paper greys, ink-dark text, a deep petrol accent for
- * interaction, and a warm amber for "on" (light/power), so an active tile
- * reads like a lit lamp. Colour never carries a state alone; the tile shows
- * the state as text and fill as well.
+ * Look: cool, slightly blue-grey neutrals, near-black ink text and ONE blue
+ * for everything interactive and everything "on" (--color-accent and
+ * --color-on are the same hue; an active tile, switch, slider fill and the
+ * current navigation entry all read alike). Warn (orange), problem (red)
+ * and ok (green) stay semantic and never share the blue. The focus ring is
+ * the text colour, so it stays visible on the blue. Colour never carries a
+ * state alone; the tile shows the state as text and fill as well.
  *
  * Surfaces: page (bg) < panel (surface: sidebar, inner wells) < card
  * (surface-raised: a fine contour plus a very soft shadow, --shadow-1).
@@ -22,27 +25,28 @@
 :root {
   color-scheme: light;
 
-  --color-bg: #edece8;
-  --color-surface: #f8f7f4;
+  --color-bg: #f1f3f6;
+  --color-surface: #f8f9fb;
   --color-surface-raised: #ffffff;
   /* behind media (camera image): below the page */
-  --color-surface-sunken: #e4e2dd;
-  --color-text: #1b1a17;
-  --color-text-muted: #57544e;
-  --color-accent: #0c625c;
+  --color-surface-sunken: #e4e8ee;
+  --color-text: #161a20;
+  --color-text-muted: #4c5664;
+  --color-accent: #1f5fd1;
   --color-accent-text: #ffffff;
-  --color-on: #f3c457;
-  --color-on-text: #2a1e00;
+  --color-on: #1f5fd1;
+  --color-on-text: #ffffff;
   --color-warn: #8f4f00;
   --color-ok: #1f7a3d;
   --color-problem: #b3261e;
-  --color-border: #d6d3cc;
+  --color-border: #d5dae2;
   /* hairlines inside cards and between list rows */
-  --color-border-subtle: #e6e3dd;
+  --color-border-subtle: #e4e8ee;
   /* tints behind text: current navigation entry, "on" tile */
-  --color-accent-soft: #dcebe8;
-  --color-on-soft: #fbefd0;
-  --color-focus: #1d5fd6;
+  --color-accent-soft: #dfe9fb;
+  --color-on-soft: #dfe9fb;
+  --color-on-border: #8fb1ec;
+  --color-focus: #161a20;
   /* icon tiles of the Verwaltung and settings lists: a colour per area, a
      white symbol on it (>= 3:1); design only, they carry no state */
   --color-tile-blue: #2563d0;
@@ -72,8 +76,8 @@
   --radius-l: 0.875rem;
 
   /* a contour ring, a close shadow and a wide, very faint one */
-  --shadow-1: 0 0 0 1px rgb(40 34 24 / 0.07), 0 1px 2px rgb(40 34 24 / 0.05), 0 4px 14px rgb(40 34 24 / 0.04);
-  --shadow-2: 0 0 0 1px rgb(40 34 24 / 0.06), 0 10px 30px rgb(40 34 24 / 0.16), 0 2px 6px rgb(40 34 24 / 0.08);
+  --shadow-1: 0 0 0 1px rgb(22 26 32 / 0.07), 0 1px 2px rgb(22 26 32 / 0.05), 0 4px 14px rgb(22 26 32 / 0.04);
+  --shadow-2: 0 0 0 1px rgb(22 26 32 / 0.06), 0 10px 30px rgb(22 26 32 / 0.16), 0 2px 6px rgb(22 26 32 / 0.08);
   /* The contour of tiles and chips on the dashboard (a theme may lift it: see dark). */
   --shadow-tile: var(--shadow-1);
 
@@ -110,24 +114,25 @@
   color-scheme: dark;
   --dash-card-mix: 86%;
 
-  --color-bg: #131518;
-  --color-surface: #1b1e22;
-  --color-surface-raised: #24282d;
-  --color-surface-sunken: #0f1114;
-  --color-text: #eceae5;
-  --color-text-muted: #a6a39c;
-  --color-accent: #5cc4b8;
-  --color-accent-text: #062421;
-  --color-on: #eeb54a;
-  --color-on-text: #231800;
+  --color-bg: #101318;
+  --color-surface: #171b22;
+  --color-surface-raised: #1f242c;
+  --color-surface-sunken: #0b0e12;
+  --color-text: #e9edf3;
+  --color-text-muted: #9aa5b4;
+  --color-accent: #6ea2ff;
+  --color-accent-text: #06142e;
+  --color-on: #6ea2ff;
+  --color-on-text: #06142e;
   --color-warn: #f0a640;
   --color-ok: #6fd08c;
   --color-problem: #ff8b82;
-  --color-border: #343a41;
-  --color-border-subtle: #2a2f35;
-  --color-accent-soft: #1b3533;
-  --color-on-soft: #3a2e14;
-  --color-focus: #8cb6ff;
+  --color-border: #313843;
+  --color-border-subtle: #272d37;
+  --color-accent-soft: #1c2c4a;
+  --color-on-soft: #1c2c4a;
+  --color-on-border: #4a74bd;
+  --color-focus: #e9edf3;
   --color-tile-blue: #3b74e0;
   --color-tile-green: #2f9446;
   --color-tile-violet: #8659d8;
@@ -163,24 +168,25 @@
     color-scheme: dark;
     --dash-card-mix: 86%;
 
-    --color-bg: #131518;
-    --color-surface: #1b1e22;
-    --color-surface-raised: #24282d;
-    --color-surface-sunken: #0f1114;
-    --color-text: #eceae5;
-    --color-text-muted: #a6a39c;
-    --color-accent: #5cc4b8;
-    --color-accent-text: #062421;
-    --color-on: #eeb54a;
-    --color-on-text: #231800;
+    --color-bg: #101318;
+    --color-surface: #171b22;
+    --color-surface-raised: #1f242c;
+    --color-surface-sunken: #0b0e12;
+    --color-text: #e9edf3;
+    --color-text-muted: #9aa5b4;
+    --color-accent: #6ea2ff;
+    --color-accent-text: #06142e;
+    --color-on: #6ea2ff;
+    --color-on-text: #06142e;
     --color-warn: #f0a640;
     --color-ok: #6fd08c;
     --color-problem: #ff8b82;
-    --color-border: #343a41;
-    --color-border-subtle: #2a2f35;
-    --color-accent-soft: #1b3533;
-    --color-on-soft: #3a2e14;
-    --color-focus: #8cb6ff;
+    --color-border: #313843;
+    --color-border-subtle: #272d37;
+    --color-accent-soft: #1c2c4a;
+    --color-on-soft: #1c2c4a;
+    --color-on-border: #4a74bd;
+    --color-focus: #e9edf3;
     --color-tile-blue: #3b74e0;
     --color-tile-green: #2f9446;
     --color-tile-violet: #8659d8;
