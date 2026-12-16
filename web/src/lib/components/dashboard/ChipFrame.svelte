@@ -106,6 +106,7 @@
 <li
   class="chip"
   class:dimmed
+  class:conditional
   class:dragging
   class:drop-before={drop === 'before'}
   class:drop-after={drop === 'after'}
@@ -158,10 +159,13 @@
     opacity: 0.45;
   }
   /* Edit mode: a conditional chip is marked like a conditional tile. */
+  .chip.conditional.editing {
+    padding-top: 1.1rem;
+  }
   .cond-badge {
     position: absolute;
-    top: -0.45rem;
-    inset-inline-end: var(--space-2);
+    top: 0;
+    inset-inline-start: var(--space-2);
     padding: 0 var(--space-2);
     border-radius: 999px;
     background: var(--color-accent-soft);
