@@ -39,4 +39,10 @@ export interface ControlProps {
   history?: boolean;
   /** The name of the device (the details dialog's media head: "<device> · <source>"). */
   deviceName?: string;
+  /** No control for this viewer (read-only dashboard or only view rights): the control shows its values without operating. */
+  readOnly?: boolean;
+  /** The other capabilities of the device (the details dialog of a desk shows its height and stored positions next to the cover). */
+  siblings?: Capability[];
+  /** The options of the widget the details were opened from (the desk's picked capabilities and position names). */
+  widgetConfig?: Record<string, unknown>;
 }

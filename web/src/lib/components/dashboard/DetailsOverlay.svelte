@@ -24,8 +24,9 @@
     cap,
     device,
     readOnly = false,
+    widgetConfig,
     onclose
-  }: { cap: Capability; device: Device; readOnly?: boolean; onclose: () => void } = $props();
+  }: { cap: Capability; device: Device; readOnly?: boolean; widgetConfig?: Record<string, unknown>; onclose: () => void } = $props();
 
   const devName = $derived(displayName(device.name));
   const title = $derived(device.capabilities.length > 1 && cap.name ? `${devName} · ${cap.name}` : devName);
@@ -66,7 +67,16 @@
 <Dialog {title} titleContent={isAdmin ? titleContent : undefined} oncancel={onclose} wide closable sheet>
   {#if subtitle}<p class="meta area">{subtitle}</p>{/if}
   {#if reason}<p class="reason" role="status">{t('tile.unavailable')}: {reason}</p>{/if}
-  <CapabilityControl {cap} {readOnly} isGroup={device.is_group} detail {history} deviceName={device.name} />
+  <CapabilityControl
+    {cap}
+    {readOnly}
+    isGroup={device.is_group}
+    detail
+    {history}
+    deviceName={device.name}
+    siblings={device.capabilities}
+    {widgetConfig}
+  />
 </Dialog>
 
 <style>

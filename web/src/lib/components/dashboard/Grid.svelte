@@ -230,6 +230,16 @@
 
   // The details overlay: only for a capability one of the widgets is bound to.
   let details = $state<{ capId: string; readOnly: boolean } | null>(null);
+  // The options of a desk widget (its picked capabilities and position names) also apply in its details dialog.
+  const detailsConfig = $derived.by(() => {
+    if (!details) return undefined;
+    for (const s of tab.sections) {
+      for (const w of s.widgets) {
+        if (w.type === 'desk' && resolved.get(w.id)?.bound.some((x) => x.cap.id === details!.capId)) return w.config;
+      }
+    }
+    return undefined;
+  });
   const detailsRef = $derived.by(() => {
     if (!details) return undefined;
     for (const r of resolved.values()) {
@@ -287,6 +297,7 @@
     cap={detailsRef.cap}
     device={detailsRef.device}
     readOnly={details.readOnly}
+    widgetConfig={detailsConfig}
     onclose={() => (details = null)}
   />
 {/if}

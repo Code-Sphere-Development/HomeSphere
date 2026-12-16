@@ -115,7 +115,7 @@
             value={draft[f.name] as string}
             onchange={(e) => (draft[f.name] = e.currentTarget.value)}
             aria-invalid={errors[f.name] ? 'true' : undefined}>
-            {#if !f.required}<option value=""></option>{/if}
+            {#if !f.required}<option value="">{f.emptyLabel ?? ''}</option>{/if}
             {#each f.enumValues as e, i (e)}<option value={String(e)}>{f.enumLabels[i]}</option>{/each}
           </select>
         {:else if f.kind === 'password'}

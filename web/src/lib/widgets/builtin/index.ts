@@ -11,6 +11,7 @@ import Climate from './Climate.svelte';
 import Clock from './Clock.svelte';
 import Cover from './Cover.svelte';
 import DeviceValues from './DeviceValues.svelte';
+import Desk from './Desk.svelte';
 import EnergyByDevice from './EnergyByDevice.svelte';
 import EnergyUsage from './EnergyUsage.svelte';
 import Graph from './Graph.svelte';
@@ -63,6 +64,7 @@ const builtins: Record<string, Meta> = {
   light: { title: { de: 'Licht', en: 'Light' }, icon: 'mdi:lightbulb', component: Light },
   climate: { title: { de: 'Klima', en: 'Climate' }, icon: 'mdi:thermostat', component: Climate },
   cover: { title: { de: 'Rollladen', en: 'Cover' }, icon: 'mdi:window-shutter', component: Cover },
+  desk: { title: { de: 'Schreibtisch', en: 'Desk' }, icon: 'mdi:desk', component: Desk },
   lock: { title: { de: 'Schloss', en: 'Lock' }, icon: 'mdi:lock', component: Lock },
   media: { title: { de: 'Medien', en: 'Media' }, icon: 'mdi:television-play', component: Media },
   media_remote: { title: { de: 'Fernbedienung', en: 'Remote control' }, icon: 'mdi:remote', component: MediaRemote },

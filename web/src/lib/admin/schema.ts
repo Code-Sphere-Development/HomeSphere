@@ -29,6 +29,8 @@ export interface Field {
   def?: string | number | boolean;
   /** For an array of strings whose items name a choice set (format): the values to tick, with labels. */
   options?: Choice[];
+  /** Text of the empty choice of an optional choice field ("x-empty-label": a translation key), e.g. "Automatisch"; default: blank. */
+  emptyLabel?: string;
   /** Heading of the group of fields this one belongs to ("x-group": a key under editor.config_group). */
   group?: string;
   /** Array whose order matters ("x-ordered": true): the form lets you move entries. */
@@ -125,6 +127,7 @@ function fieldOf(name: string, p: unknown, required: boolean, tr: Translations, 
   base.description = typeof p.description === 'string' ? p.description : '';
   if (COMPLEX.some((k) => k in p)) return base;
   if (typeof p['x-group'] === 'string') base.group = p['x-group'];
+  if (typeof p['x-empty-label'] === 'string') base.emptyLabel = lookup(p['x-empty-label'], tr) ?? '';
   const d = p.default;
   if (typeof d === 'string' || typeof d === 'number' || typeof d === 'boolean') base.def = d;
   const num = (k: string) => (typeof p[k] === 'number' ? (p[k] as number) : undefined);

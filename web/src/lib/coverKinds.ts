@@ -42,9 +42,9 @@ export function coverCommandLabel(t: Translate, displayType: string | null | und
   return command === 'open' || command === 'close' || command === 'stop' ? coverWord(t, displayType, command) : t(`commands.${command}`);
 }
 
-/** Whether a cover reports to be moving: "opening" or "closing" (Home Assistant and ESPHome name it state or current_operation). */
+/** Whether a cover reports to be moving: "opening" or "closing" (Home Assistant and ESPHome name it state, current_operation or operation). */
 export function coverMotion(reported: unknown): 'opening' | 'closing' | undefined {
-  for (const key of ['state', 'current_operation']) {
+  for (const key of ['state', 'current_operation', 'operation']) {
     const v = str(reported, key);
     if (v === 'opening' || v === 'closing') return v;
   }

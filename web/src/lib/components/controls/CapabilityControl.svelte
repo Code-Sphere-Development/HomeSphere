@@ -44,7 +44,9 @@
     showStatus = true,
     detail = false,
     history = false,
-    deviceName
+    deviceName,
+    siblings,
+    widgetConfig
   }: {
     cap: Capability;
     readOnly?: boolean;
@@ -55,6 +57,8 @@
     detail?: boolean;
     history?: boolean;
     deviceName?: string;
+    siblings?: Capability[];
+    widgetConfig?: Record<string, unknown>;
   } = $props();
 
   const controls: Record<string, Component<ControlProps>> = {
@@ -132,7 +136,7 @@
 
   <!-- Compact and unavailable: only the badge above ("nicht verfügbar") stands for the control; the flow's errors and dialogs below stay. -->
   {#if !(compact && unavailable && showStatus)}
-    <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} {part} {detail} {history} {deviceName} />
+    <Control {cap} {current} {disabled} {isGroup} {commands} {run} {compact} {part} {detail} {history} {deviceName} readOnly={locked} {siblings} {widgetConfig} />
   {/if}
 
   {#if flow.error}<p class="error" role="alert">{flow.error}</p>{/if}
