@@ -3228,7 +3228,25 @@
     "loading_failed": "Die Mitteilungen konnten nicht geladen werden.",
     "action_failed": "Die Änderung konnte nicht gespeichert werden. Bitte versuche es erneut.",
     "ack_failed": "Die Bestätigung ist fehlgeschlagen – die kritische Meldung wird weiter wiederholt. Bitte erneut bestätigen.",
-    "open_tasks": "Zu den Aufgaben"
+    "open_tasks": "Zu den Aufgaben",
+    "menu": "Aktionen für Mitteilungen",
+    "settings": "Einstellungen für Mitteilungen",
+    "filter": "Anzeigen",
+    "tab_unread": "Ungelesen",
+    "tab_all": "Alle",
+    "today": "Heute",
+    "yesterday": "Gestern",
+    "all_done": "Alles erledigt",
+    "none_unread": "Keine ungelesenen Mitteilungen.",
+    "show_all": "Alle anzeigen",
+    "pinned": "Bleibt oben, bis bestätigt",
+    "pinned_title": "Kritische Meldungen, noch nicht bestätigt",
+    "open_device": "Gerät öffnen",
+    "open_health": "Zur Wartung",
+    "open_target": "Öffnen",
+    "unread_state": "ungelesen",
+    "expand": "Voller Text",
+    "load_older": "Ältere laden"
   },
   "automations": {
     "fields": {

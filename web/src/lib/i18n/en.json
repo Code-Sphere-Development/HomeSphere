@@ -3228,7 +3228,25 @@
     "loading_failed": "Notifications could not be loaded.",
     "action_failed": "The change could not be saved. Please try again.",
     "ack_failed": "Acknowledging failed – the critical message keeps repeating. Please acknowledge again.",
-    "open_tasks": "Go to tasks"
+    "open_tasks": "Go to tasks",
+    "menu": "Actions for notifications",
+    "settings": "Notification settings",
+    "filter": "Show",
+    "tab_unread": "Unread",
+    "tab_all": "All",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "all_done": "All done",
+    "none_unread": "No unread notifications.",
+    "show_all": "Show all",
+    "pinned": "Stays on top until acknowledged",
+    "pinned_title": "Critical alerts, not yet acknowledged",
+    "open_device": "Open device",
+    "open_health": "Go to maintenance",
+    "open_target": "Open",
+    "unread_state": "unread",
+    "expand": "Full text",
+    "load_older": "Load older"
   },
   "automations": {
     "fields": {
