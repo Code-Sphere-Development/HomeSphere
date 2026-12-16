@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { mdiBell } from '@mdi/js';
   import { t } from '$lib/i18n';
   import { loadNotifications, notifications, onNotificationMessage, resetNotifications } from '$lib/notify';
@@ -17,6 +17,7 @@
   let open = $state(false);
   let root = $state<HTMLElement>();
   let button = $state<HTMLButtonElement>();
+  let panel = $state<HTMLElement>();
 
   onMount(() => {
     void loadNotifications();
@@ -40,20 +41,33 @@
     };
   });
 
+  async function toggle() {
+    open = !open;
+    if (open) {
+      await tick();
+      panel?.focus();
+    }
+  }
+
   function close() {
     open = false;
     button?.focus();
   }
 
+  /** Esc belongs to a menu or confirmation that is open on top of the panel. */
+  const covered = () => !!document.querySelector('[role="menu"], [aria-modal="true"]');
+
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && open) {
+    if (e.key === 'Escape' && open && !covered()) {
       e.preventDefault();
       close();
     }
   }
 
   function onpointerdown(e: PointerEvent) {
-    if (open && root && !root.contains(e.target as Node)) open = false;
+    const n = e.target as Element;
+    // The "⋯" menu lives in <body>, a confirmation dialog on top of the panel: both count as inside.
+    if (open && root && !root.contains(n) && !n.closest?.('[role="menu"], [aria-modal="true"]')) open = false;
   }
 
   const unread = $derived($notifications.unread);
@@ -69,13 +83,14 @@
     aria-expanded={open}
     aria-controls="notify-panel"
     aria-label={unread > 0 ? t('notify.bell_unread', { count: unread }) : t('notify.bell')}
-    onclick={() => (open = !open)}
+    onclick={toggle}
   >
     <Icon path={mdiBell} size="1.25rem" />
     {#if unread > 0}<span class="badge" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>{/if}
   </button>
   {#if open}
-    <div class="panel" id="notify-panel" role="dialog" aria-label={t('notify.title')}>
+    <div class="scrim" aria-hidden="true"></div>
+    <div class="panel" id="notify-panel" role="dialog" aria-label={t('notify.title')} tabindex="-1" bind:this={panel}>
       <Center onclose={close} />
     </div>
   {/if}
@@ -113,13 +128,55 @@
     position: absolute;
     top: calc(100% + var(--space-2));
     inset-inline-end: 0;
+    z-index: 40;
     width: min(26rem, calc(100vw - 2 * var(--space-2)));
     max-height: min(70vh, 40rem);
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     background: var(--color-surface);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-l);
     box-shadow: var(--shadow-2);
-    padding: var(--space-3);
+  }
+  .panel:focus {
+    outline: none;
+  }
+  .scrim {
+    display: none;
+  }
+  /* Phone: a sheet from the bottom over the full width. */
+  @media (max-width: 600px) {
+    .scrim {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 39;
+      background: rgb(0 0 0 / 0.4);
+    }
+    .panel {
+      position: fixed;
+      inset-inline: 0;
+      top: auto;
+      bottom: 0;
+      z-index: 40;
+      width: auto;
+      max-height: 90dvh;
+      border-inline: 0;
+      border-bottom: 0;
+      border-radius: var(--radius-l) var(--radius-l) 0 0;
+      animation: sheet-up 0.2s ease-out;
+    }
+  }
+  @keyframes sheet-up {
+    from {
+      transform: translateY(2rem);
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .panel {
+      animation: none;
+    }
   }
 </style>
