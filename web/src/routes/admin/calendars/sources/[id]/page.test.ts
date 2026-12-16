@@ -37,6 +37,7 @@ beforeEach(() => {
       const method = init?.method ?? 'GET';
       const body = init?.body ? JSON.parse(String(init.body)) : null;
       calls.push({ method, url, body });
+      if (url === '/api/v1/admin/calendars/plugins') return json({ plugins: [{ id: 'gcal', name: 'Google Kalender', available: true }] });
       if (url === '/api/v1/admin/calendars/sources/s1/sync') return sync();
       if (url === '/api/v1/admin/calendars/sources/s1' && method === 'PATCH') return json({ ...src, ...body, password: undefined, has_secret: body.password === '' ? false : true });
       if (url === '/api/v1/admin/calendars/sources/discover')
@@ -170,4 +171,63 @@ test('a changed address or username needs a new password before saving', async (
   expect(save.disabled).toBe(true);
   await fireEvent.click(screen.getByRole('checkbox', { name: 'Gespeichertes Passwort entfernen' }));
   expect(save.disabled).toBe(false);
+});
+
+function asPluginSource(lastError = '') {
+  src = {
+    id: 's1',
+    kind: 'plugin',
+    name: 'Google Kalender',
+    url: '',
+    plugin_id: 'gcal',
+    username: '',
+    has_secret: false,
+    interval_min: 5,
+    last_sync_at: '2026-11-24T08:30:00Z',
+    last_error: lastError,
+    calendars: [{ id: 'c1', source_id: 's1', url: 'anna@example.org|primary', name: 'Anna', color: '', writable: true }]
+  };
+}
+
+test('a plugin source edits only name and interval and sends nothing else', async () => {
+  asPluginSource();
+  render(Page);
+  await screen.findByRole('heading', { name: 'Google Kalender', level: 1 });
+  // The summary names the plugin (linked), not an address, account or password.
+  await screen.findByRole('link', { name: 'Google Kalender' });
+  expect(screen.queryByText('Adresse')).toBeNull();
+  expect(screen.queryByText('Passwort')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).queryByLabelText('Adresse')).toBeNull();
+  expect(within(dialog).queryByLabelText('Benutzername')).toBeNull();
+  expect(within(dialog).queryByLabelText('Neues Passwort')).toBeNull();
+  await fireEvent.input(within(dialog).getByLabelText('Name der Quelle'), { target: { value: 'Privat' } });
+  await fireEvent.input(within(dialog).getByRole('spinbutton', { name: /Abgleich alle/ }), { target: { value: '10' } });
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Speichern' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+  expect(calls.find((c) => c.method === 'PATCH')!.body).toEqual({ name: 'Privat', interval_min: 10 });
+});
+
+test('an expired sign-in of a plugin source says what to do and links to the plugin', async () => {
+  asPluginSource('plugin_auth');
+  render(Page);
+  const msg = await screen.findByTestId('source-error');
+  expect(msg.textContent).toContain('Die Anmeldung beim Anbieter ist abgelaufen. Verbinde das Konto im Plugin neu.');
+  const link = screen.getByTestId('plugin-link') as HTMLAnchorElement;
+  expect(link.getAttribute('href')).toBe('/admin/plugins/gcal');
+});
+
+test('a general plugin error links to the plugin page, a CalDAV error does not', async () => {
+  asPluginSource('plugin_error');
+  const { unmount } = render(Page);
+  expect((await screen.findByTestId('source-error')).textContent).toContain('Logs');
+  expect(screen.getByTestId('plugin-link')).toBeTruthy();
+  unmount();
+  src.kind = 'caldav';
+  src.plugin_id = '';
+  src.last_error = 'auth';
+  render(Page);
+  expect((await screen.findByTestId('source-error')).textContent).toContain('Anmeldung abgelehnt');
+  expect(screen.queryByTestId('plugin-link')).toBeNull();
 });

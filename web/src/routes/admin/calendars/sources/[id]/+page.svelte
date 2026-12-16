@@ -11,7 +11,10 @@
     errorClassText,
     isICloud,
     kindLabel,
+    listCalendarPlugins,
     listCalendarSources,
+    pluginPageHref,
+    PLUGIN_ERROR_CLASSES,
     problemText,
     setSourceCalendars,
     syncCalendarSource,
@@ -48,6 +51,10 @@
   const calAct = new Act(calendarErrorMessage);
   const confirm = new Confirmer();
   let synced = $state(false);
+  /** The name of the plugin of a plugin source (best effort; the id until known). */
+  let pluginName = $state('');
+  const isPlugin = $derived(source?.kind === 'plugin');
+  const pluginHref = $derived(source ? pluginPageHref(source) : null);
 
   /** The calendars the server offers now (after "Kalender neu laden"), with the chosen urls. */
   let offered = $state<null | { found: RemoteCalendar[]; selected: string[] }>(null);
@@ -58,6 +65,14 @@
     form = { name: s.name, url: s.url, username: s.username, password: '', removePassword: false, interval_min: s.interval_min };
   }
 
+  async function loadPluginName(pluginId: string) {
+    try {
+      pluginName = (await listCalendarPlugins()).find((p) => p.id === pluginId)?.name ?? '';
+    } catch {
+      pluginName = '';
+    }
+  }
+
   async function load(sourceId: string, keepForm = false) {
     try {
       const s = (await listCalendarSources()).find((x) => x.id === sourceId);
@@ -65,6 +80,7 @@
         if (keepForm) source = s;
         else adopt(s);
         error = '';
+        if (s.kind === 'plugin') void loadPluginName(s.plugin_id);
       } else {
         source = null;
         error = t('admin.calendars.not_found');
@@ -96,7 +112,7 @@
 
   /** A new address or account without a new password: the core drops the stored password then. */
   const needsPassword = $derived(
-    !!source && source.has_secret && (form.url.trim() !== source.url || form.username !== source.username) && !form.password && !form.removePassword
+    !!source && source.kind !== 'plugin' && source.has_secret && (form.url.trim() !== source.url || form.username !== source.username) && !form.password && !form.removePassword
   );
 
   async function save(e: Event) {
@@ -107,11 +123,14 @@
     const f = form;
     const patch: SourcePatch = {};
     if (f.name.trim() !== s.name) patch.name = f.name.trim();
-    if (f.url.trim() !== s.url) patch.url = f.url.trim();
-    if (f.username !== s.username) patch.username = f.username;
     if (f.interval_min !== s.interval_min) patch.interval_min = f.interval_min;
-    if (f.password) patch.password = f.password;
-    else if (f.removePassword) patch.password = '';
+    // A plugin source has no address, account or password: only name and interval.
+    if (s.kind !== 'plugin') {
+      if (f.url.trim() !== s.url) patch.url = f.url.trim();
+      if (f.username !== s.username) patch.username = f.username;
+      if (f.password) patch.password = f.password;
+      else if (f.removePassword) patch.password = '';
+    }
     const ok = await act.run(async () => adopt(await updateCalendarSource(id, patch)));
     if (ok) {
       saved = true;
@@ -198,6 +217,9 @@
     <p data-testid="last-sync"><strong>{t('admin.calendars.last_sync')}:</strong> {syncText(source.last_sync_at)}</p>
     {#if source.last_error}
       <p class="error" role="alert" data-testid="source-error"><strong>{t('admin.calendars.error')}:</strong> {errorClassText(source.last_error)}</p>
+      {#if pluginHref && PLUGIN_ERROR_CLASSES.includes(source.last_error)}
+        <p><a href={pluginHref} data-testid="plugin-link">{t('admin.calendars.plugin_open')}</a></p>
+      {/if}
     {/if}
     <div class="row">
       <button type="button" onclick={syncNow} disabled={syncAct.busy}>{syncAct.busy ? t('admin.calendars.syncing') : t('admin.calendars.sync_now')}</button>
@@ -208,34 +230,41 @@
 
   {#if saved}<p class="meta" role="status">{t('common.saved')}</p>{/if}
   <dl class="card summary">
-    <dt>{t('admin.calendars.url')}</dt><dd>{source.url}</dd>
-    {#if source.username}<dt>{t('admin.calendars.username')}</dt><dd>{source.username}</dd>{/if}
-    <dt>{t('admin.calendars.password')}</dt><dd>{source.has_secret ? t('admin.calendars.password_set') : t('admin.calendars.password_none')}</dd>
+    {#if isPlugin}
+      <dt>{t('admin.calendars.plugin')}</dt>
+      <dd>{#if pluginHref}<a href={pluginHref}>{pluginName || source.plugin_id}</a>{:else}{pluginName || source.plugin_id}{/if}</dd>
+    {:else}
+      <dt>{t('admin.calendars.url')}</dt><dd>{source.url}</dd>
+      {#if source.username}<dt>{t('admin.calendars.username')}</dt><dd>{source.username}</dd>{/if}
+      <dt>{t('admin.calendars.password')}</dt><dd>{source.has_secret ? t('admin.calendars.password_set') : t('admin.calendars.password_none')}</dd>
+    {/if}
     <dt>{t('admin.calendars.interval')}</dt><dd>{source.interval_min}</dd>
   </dl>
   {#if editOpen}
     <Dialog title={t('admin.edit')} oncancel={() => (editOpen = false)}>
       <form class="settings" onsubmit={save} aria-label={t('admin.calendars.settings')}>
         <label class="field"><span>{t('admin.calendars.name')}</span><input bind:value={form.name} required autocomplete="off" /></label>
-        <label class="field"><span>{t('admin.calendars.url')}</span><input type="url" bind:value={form.url} required autocomplete="off" /></label>
-        <label class="field"><span>{t('admin.calendars.username')}</span><input bind:value={form.username} autocomplete="off" /></label>
-        <label class="field">
-          <span id="password-state">{t('admin.calendars.password')}: {source.has_secret ? t('admin.calendars.password_set') : t('admin.calendars.password_none')}</span>
-          <!-- The label names the input; the stored state and the hint stay audible as its description. -->
-          <input
-            type="password"
-            bind:value={form.password}
-            placeholder={t('admin.calendars.password_new')}
-            aria-label={t('admin.calendars.password_new')}
-            aria-describedby="password-state password-hint"
-            autocomplete="new-password"
-          />
-          <span class="meta" id="password-hint" data-testid="password-hint">{needsPassword ? t('admin.calendars.password_required') : t('admin.calendars.password_keep')}</span>
-        </label>
-        {#if source.has_secret}
-          <label class="field inline"><input type="checkbox" bind:checked={form.removePassword} disabled={!!form.password} /> {t('admin.calendars.password_remove')}</label>
+        {#if !isPlugin}
+          <label class="field"><span>{t('admin.calendars.url')}</span><input type="url" bind:value={form.url} required autocomplete="off" /></label>
+          <label class="field"><span>{t('admin.calendars.username')}</span><input bind:value={form.username} autocomplete="off" /></label>
+          <label class="field">
+            <span id="password-state">{t('admin.calendars.password')}: {source.has_secret ? t('admin.calendars.password_set') : t('admin.calendars.password_none')}</span>
+            <!-- The label names the input; the stored state and the hint stay audible as its description. -->
+            <input
+              type="password"
+              bind:value={form.password}
+              placeholder={t('admin.calendars.password_new')}
+              aria-label={t('admin.calendars.password_new')}
+              aria-describedby="password-state password-hint"
+              autocomplete="new-password"
+            />
+            <span class="meta" id="password-hint" data-testid="password-hint">{needsPassword ? t('admin.calendars.password_required') : t('admin.calendars.password_keep')}</span>
+          </label>
+          {#if source.has_secret}
+            <label class="field inline"><input type="checkbox" bind:checked={form.removePassword} disabled={!!form.password} /> {t('admin.calendars.password_remove')}</label>
+          {/if}
+          {#if source.kind === 'caldav' && isICloud(form.url)}<p class="meta">{t('admin.calendars.icloud_hint')}</p>{/if}
         {/if}
-        {#if source.kind === 'caldav' && isICloud(form.url)}<p class="meta">{t('admin.calendars.icloud_hint')}</p>{/if}
         <label class="field">
           <span>{t('admin.calendars.interval')}</span>
           <input type="number" min="5" max="1440" step="1" bind:value={form.interval_min} required />

@@ -2560,6 +2560,11 @@
         "secret_missing": "Passwort fehlt",
         "unknown": "Abgleich fehlgeschlagen",
         "plugin_unavailable": "Plugin nicht erreichbar",
+        "plugin_error": "Das Plugin meldet einen Fehler. Hinweise stehen in den Logs auf der Seite des Plugins.",
+        "plugin_auth": "Die Anmeldung beim Anbieter ist abgelaufen. Verbinde das Konto im Plugin neu."
+      },
+      "status_short": {
+        "plugin_auth": "Anmeldung abgelaufen",
         "plugin_error": "Plugin meldet einen Fehler"
       },
       "not_found": "Quelle oder Kalender nicht gefunden.",
@@ -2568,7 +2573,8 @@
       "plugin_hint": "Kalender eines Plugins (z. B. TasksSphere); sie werden nur gelesen. Das Plugin liefert die Termine, Wiederholungen löst es selbst auf.",
       "plugin": "Plugin",
       "plugin_unavailable": "nicht erreichbar",
-      "plugin_none": "Kein aktives Plugin liefert Kalender."
+      "plugin_none": "Kein aktives Plugin liefert Kalender.",
+      "plugin_open": "Zur Seite des Plugins"
     },
     "notify_groups": {
       "title": "Empfängergruppen",

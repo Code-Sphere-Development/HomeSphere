@@ -2560,6 +2560,11 @@
         "secret_missing": "Password missing",
         "unknown": "Sync failed",
         "plugin_unavailable": "Plugin unreachable",
+        "plugin_error": "The plugin reports an error. Check the logs on the plugin's page.",
+        "plugin_auth": "The sign-in at the provider has expired. Connect the account again in the plugin."
+      },
+      "status_short": {
+        "plugin_auth": "Sign-in expired",
         "plugin_error": "Plugin reports an error"
       },
       "not_found": "Source or calendar not found.",
@@ -2568,7 +2573,8 @@
       "plugin_hint": "Calendars of a plugin (e.g. TasksSphere); they are read only. The plugin supplies the events and resolves recurrences itself.",
       "plugin": "Plugin",
       "plugin_unavailable": "unreachable",
-      "plugin_none": "No active plugin provides calendars."
+      "plugin_none": "No active plugin provides calendars.",
+      "plugin_open": "Open the plugin's page"
     },
     "notify_groups": {
       "title": "Recipient groups",

@@ -164,6 +164,13 @@ export function errorClassText(cls: string): string {
   return s === key ? t('admin.calendars.errors.unknown') : s;
 }
 
+/** Error classes of a plugin source: its page in the administration helps (reconnect, logs). */
+export const PLUGIN_ERROR_CLASSES = ['plugin_auth', 'plugin_error', 'plugin_unavailable'];
+
+/** The administration page of the plugin behind a source (null for other kinds). */
+export const pluginPageHref = (s: Pick<CalendarSource, 'kind' | 'plugin_id'>): string | null =>
+  s.kind === 'plugin' && s.plugin_id ? `/admin/plugins/${encodeURIComponent(s.plugin_id)}` : null;
+
 /** A failed request as text: the class of a failing calendar server in words, else the usual message. */
 export function calendarErrorMessage(e: unknown): string {
   if (e instanceof ApiError && e.code === 'calendar_remote') return errorClassText(e.errorClass);
@@ -185,6 +192,10 @@ export function syncText(iso: string | null): string {
 
 /** The status of a source in words: the error class, waiting for the first sync, or fine. */
 export function statusText(s: Pick<CalendarSource, 'last_error' | 'last_sync_at'>): string {
-  if (s.last_error) return errorClassText(s.last_error);
+  if (s.last_error) {
+    // The list wants a short text; the source's page and the notices have the full one.
+    const short = t(`admin.calendars.status_short.${s.last_error}`);
+    return short === `admin.calendars.status_short.${s.last_error}` ? errorClassText(s.last_error) : short;
+  }
   return s.last_sync_at ? t('admin.calendars.status_ok') : t('admin.calendars.status_pending');
 }
