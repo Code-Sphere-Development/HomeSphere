@@ -3,6 +3,7 @@ package mobile
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -452,4 +453,71 @@ func (f *fixture) zoneLabels(t *testing.T, deviceID string) map[string]any {
 		t.Fatal(err)
 	}
 	return a["value_labels"].(map[string]any)
+}
+
+// The matching Bereich grows until it covers the old home circle, so a phone
+// that was at home by the (larger) circle of the settings stays at home at
+// its next report; a Bereich that is big enough stays as it is.
+func TestMigrateHomeCoversTheOldHomeCircle(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.legacyHome(t, 52.5, 13.4, 150)
+	small := f.newZone(t, "Wohnung", 52.5001, 13.4, 60, false) // about 11 m from the point
+	big := f.newZone(t, "Gelände", 52.5, 13.4, 500, true)      // already covers the circle
+	// The phone is 125 m from the point: inside the old home, outside "Wohnung".
+	spot := 52.5 + 125/111_195.0
+	if Haversine(52.5001, 13.4, spot, 13.4) <= 70 {
+		t.Fatal("test setup")
+	}
+	svc := New(f.db, f.reg, f.pst, f.st)
+	svc.now = func() time.Time { return f.now }
+	if err := svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	// Home zones first: the big one is picked, unchanged.
+	if z := f.zone(t, big.ID); !z.IsPrimary || *z.RadiusM != 500 {
+		t.Fatalf("big %+v", z)
+	}
+	if z := f.zone(t, small.ID); z.IsPrimary || *z.RadiusM != 60 {
+		t.Fatalf("small %+v", z)
+	}
+
+	// Without the big one the small one is picked and grows to 11 + 150.
+	f2 := newFixture(t)
+	f2.legacyHome(t, 52.5, 13.4, 150)
+	small2 := f2.newZone(t, "Wohnung", 52.5001, 13.4, 60, false)
+	id2 := f2.legacyPhone(t, HomeZoneID, true)
+	svc2 := New(f2.db, f2.reg, f2.pst, f2.st)
+	svc2.now = func() time.Time { return f2.now }
+	if err := svc2.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc2.Close)
+	z := f2.zone(t, small2.ID)
+	want := int(math.Ceil(Haversine(52.5, 13.4, 52.5001, 13.4))) + 150
+	if !z.IsPrimary || !z.IsHome || *z.RadiusM != want {
+		t.Fatalf("small2 %+v radius %d, want %d", z, *z.RadiusM, want)
+	}
+	f2.now = f2.now.Add(time.Minute)
+	if _, err := svc2.Report(ctx, id2, ReportInput{Location: loc(spot, 13.4, 10, f2.now)}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := f2.state(t, id2, KeyPresence); m["on"] != true {
+		t.Fatalf("the phone at home before is at home after: %v", m)
+	}
+	if m, _ := f2.state(t, id2, KeyZone); m["value"] != HomeZoneID {
+		t.Fatalf("zone %v", m)
+	}
+}
+
+func (f *fixture) zone(t *testing.T, id string) devices.Zone {
+	t.Helper()
+	for _, z := range f.zonesOf(t) {
+		if z.ID == id {
+			return z
+		}
+	}
+	t.Fatalf("zone %s missing", id)
+	return devices.Zone{}
 }

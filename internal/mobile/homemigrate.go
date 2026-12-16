@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 
@@ -19,9 +20,12 @@ import (
 //   - A primary Bereich exists already: nothing is changed.
 //   - Else, with a location in the settings: a Bereich with a location whose
 //     circle contains that location becomes primary (and a home zone); of
-//     several, home zones first, then the nearest centre, then the ID. With
-//     none, a Bereich "Zuhause"/"Home" is created from the settings
-//     (address, radius_m), primary and a home zone.
+//     several, home zones first, then the nearest centre, then the ID. Its
+//     radius grows, if needed, until it covers the old home circle (centre
+//     distance plus radius_m), so that nobody who was at home is outside of
+//     the home after the update. With none, a Bereich "Zuhause"/"Home" is
+//     created from the settings (address, radius_m), primary and a home
+//     zone.
 //   - Else (no location, no primary): nothing; there is no home as before
 //     ("home location not set").
 //
@@ -80,6 +84,10 @@ func (s *Service) pickPrimary(ctx context.Context, list []devices.Zone) (string,
 	if lat == 0 && lon == 0 {
 		return "", nil
 	}
+	radius, err := s.settings.GetInt(ctx, automations.SettingRadius)
+	if err != nil || radius < automations.MinRadius || radius > automations.MaxRadius {
+		radius = automations.DefaultRadius
+	}
 	type cand struct {
 		z devices.Zone
 		d float64
@@ -113,17 +121,26 @@ func (s *Service) pickPrimary(ctx context.Context, list []devices.Zone) (string,
 		return strings.Compare(a.z.ID, b.z.ID)
 	})
 	if len(cands) > 0 {
-		id := cands[0].z.ID
+		best := cands[0]
+		id := best.z.ID
 		yes := true
-		if err := s.reg.UpdateZone(ctx, id, devices.ZonePatch{IsPrimary: &yes, IsHome: &yes}); err != nil {
+		patch := devices.ZonePatch{IsPrimary: &yes, IsHome: &yes}
+		// The old home circle must lie inside the zone, else a phone that
+		// was at home would be outside of it at its next report.
+		have := devices.DefaultZoneRadius
+		if best.z.RadiusM != nil {
+			have = *best.z.RadiusM
+		}
+		if need := int(math.Ceil(best.d)) + radius; need > have {
+			need = min(need, devices.MaxZoneRadius)
+			patch.RadiusM = &need
+			slog.Info("mobile: the primary zone grows to cover the old home circle", "zone", id, "from_m", have, "to_m", need)
+		}
+		if err := s.reg.UpdateZone(ctx, id, patch); err != nil {
 			return "", fmt.Errorf("mobile: make zone %s primary: %w", id, err)
 		}
-		slog.Info("mobile: the home of the settings is now the primary zone", "zone", id, "name", cands[0].z.Name)
+		slog.Info("mobile: the home of the settings is now the primary zone", "zone", id, "name", best.z.Name)
 		return id, nil
-	}
-	radius, err := s.settings.GetInt(ctx, automations.SettingRadius)
-	if err != nil || radius < automations.MinRadius || radius > automations.MaxRadius {
-		radius = automations.DefaultRadius
 	}
 	address, _ := s.settings.GetString(ctx, automations.SettingAddress)
 	z, err := s.reg.CreateZone(ctx, devices.ZoneInput{Name: tr(s.locale(ctx), HomeZoneID), Icon: "mdi:home", Address: address,
