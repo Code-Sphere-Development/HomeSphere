@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { mdiAlert, mdiCog, mdiContentCopy, mdiDelete, mdiDragVariant, mdiResizeBottomRight } from '@mdi/js';
+  import { mdiAlert, mdiResizeBottomRight } from '@mdi/js';
   import type { FormFactor } from '$lib/formfactor';
   import { t } from '$lib/i18n';
   import type { SizeLimits, WidgetV2 } from '$lib/layout';
@@ -8,6 +8,7 @@
   import { configuredTypes, ofTypes } from '$lib/widgets/display-types';
   import type { RegisteredWidget } from '$lib/widgets/registry';
   import Icon from '../Icon.svelte';
+  import TileTools from './TileTools.svelte';
   import TileFrame from '../dashboard/TileFrame.svelte';
   import { visibleIfOf } from '$lib/visibility';
   import { createAutoScroll } from './autoscroll';
@@ -377,43 +378,17 @@
   {#if conditional}<span class="cond-badge" title={t('editor.visibility.badge_hint')}>{t('editor.visibility.badge')}</span>{/if}
 
   {#if editable}
-    <div class="tools" class:low={widget.y === 0} role="toolbar" aria-label={t('editor.tile_tools', { title })}>
-      <button
-        type="button"
-        class="tool grip"
-        tabindex="-1"
-        aria-label={t('editor.drag_handle', { title })}
-        title={t('editor.drag_handle', { title })}
-        onpointerdown={(e) => start(e, 'move', true)}
-        onpointermove={track}
-        onpointerup={end}
-        onpointercancel={cancel}><Icon path={mdiDragVariant} size="1.2em" /></button
-      >
-      <button
-        type="button"
-        class="tool"
-        aria-label={t('editor.settings_of', { title })}
-        title={t('editor.settings_of', { title })}
-        onpointerdown={(e) => e.stopPropagation()}
-        onclick={onconfig}><Icon path={mdiCog} size="1.1em" /></button
-      >
-      <button
-        type="button"
-        class="tool"
-        aria-label={t('editor.duplicate_widget', { title })}
-        title={t('editor.duplicate_widget', { title })}
-        onpointerdown={(e) => e.stopPropagation()}
-        onclick={onduplicate}><Icon path={mdiContentCopy} size="1.05em" /></button
-      >
-      <button
-        type="button"
-        class="tool danger"
-        aria-label={t('editor.remove_widget', { title })}
-        title={t('editor.remove_widget', { title })}
-        onpointerdown={(e) => e.stopPropagation()}
-        onclick={onremove}><Icon path={mdiDelete} size="1.1em" /></button
-      >
-    </div>
+    <TileTools
+      {title}
+      low={widget.y === 0}
+      ongrip={(e) => start(e, 'move', true)}
+      gripMove={track}
+      gripUp={end}
+      gripCancel={cancel}
+      {onconfig}
+      {onduplicate}
+      {onremove}
+    />
     <button
       type="button"
       class="handle"
@@ -493,66 +468,28 @@
   .notice .meta {
     color: var(--color-text-muted);
   }
-  /* The mini toolbar floats above the selected tile (inside it on the first row, where a section header sits above). */
-  .tools {
-    position: absolute;
-    left: 50%;
-    bottom: calc(100% + 6px);
-    transform: translateX(-50%);
-    display: none;
-    gap: 2px;
-    padding: 3px;
-    border-radius: 999px;
-    background: var(--color-surface-raised);
-    box-shadow: 0 0 0 1px var(--color-border), var(--shadow-2);
-    z-index: 3;
-    max-width: calc(100vw - 2rem);
-  }
-  .tools.low {
-    bottom: auto;
-    top: 6px;
-  }
-  .etile:focus-within .tools,
-  .etile.selected .tools {
+  /* The mini toolbar (TileTools) floats above the selected tile; it shows here. */
+  .etile:focus-within :global(.tools),
+  .etile.selected :global(.tools) {
     display: flex;
   }
-  .etile.lifted .tools,
-  .etile.resizing .tools {
+  .etile.lifted :global(.tools),
+  .etile.resizing :global(.tools) {
     display: none;
   }
   @media (hover: hover) {
-    .etile:hover .tools {
+    .etile:hover :global(.tools) {
       display: flex;
     }
   }
-  .tool,
   .handle {
-    display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
     min-width: 0;
     min-height: 0;
     padding: 0;
     border-radius: 999px;
-    background: transparent;
-    color: var(--color-text);
     border: 0;
-    box-shadow: none;
-  }
-  .tool:hover {
-    background: var(--color-accent-soft);
-  }
-  .tool.danger {
-    color: var(--color-problem);
-  }
-  .grip {
-    cursor: grab;
-    touch-action: none;
-    color: var(--color-text-muted);
-  }
-  .handle {
     position: absolute;
     right: -6px;
     bottom: -6px;
