@@ -72,6 +72,50 @@ the core and the web UI are listed in `go.mod` and `web/package-lock.json`.
   `lodash.camelcase` MIT). matter.js's SQLite storage drivers are replaced by
   stubs in the bundle (the plugin uses its file storage).
 
+## Leaflet (Karte)
+
+- Version: 1.9.4 (`leaflet`, pinned exactly in `web/package.json` and
+  `web/package-lock.json`; types from `@types/leaflet`, MIT, development only)
+- License: BSD-2-Clause (text below)
+- Source: https://github.com/Leaflet/Leaflet (tag `v1.9.4`)
+- Use: the map of the Karte dashboard and widget. Bundled unmodified into the
+  web interface as a chunk of its own, together with its style sheet; loaded
+  only when a map is on screen. No marker images or other files are fetched
+  from outside: the map tiles come through the core's own tile proxy
+  (`internal/maptiles`), from the tile server the administrator chose
+  (default: OpenStreetMap, https://tile.openstreetmap.org, map data (c)
+  OpenStreetMap contributors, ODbL, https://www.openstreetmap.org/copyright;
+  the credit is shown on the map).
+
+```
+BSD 2-Clause License
+
+Copyright (c) 2010-2023, Volodymyr Agafonkin
+Copyright (c) 2010-2011, CloudMade
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Marken-Logos (Simple Icons)
 
 - `plugins/zigbee/ui/logo.svg`: das Zigbee-Logo aus dem Paket `simple-icons` 16.39.0

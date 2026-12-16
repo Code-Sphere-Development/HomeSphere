@@ -97,6 +97,8 @@ import {
   mdiWindowOpenVariant,
   mdiCalendarClock,
   mdiAccount,
+  mdiMap,
+  mdiMapMarker,
   mdiBullhorn,
   mdiTextBoxOutline,
   mdiAirFilter,
@@ -197,6 +199,8 @@ import {
  */
 const named: Record<string, string> = {
   account: mdiAccount,
+  map: mdiMap,
+  'map-marker': mdiMapMarker,
   'account-multiple': mdiAccountMultiple,
   'calendar-check': mdiCalendarCheck,
   'calendar-month': mdiCalendarMonth,

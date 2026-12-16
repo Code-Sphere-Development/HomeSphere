@@ -38,6 +38,7 @@ import Media from './Media.svelte';
 import MediaRemote from './MediaRemote.svelte';
 import Printer from './Printer.svelte';
 import PowerList from './PowerList.svelte';
+import MapWidget from './Map.svelte';
 import Spacer from './Spacer.svelte';
 import TaskList from './TaskList.svelte';
 import Text from './Text.svelte';
@@ -121,7 +122,8 @@ const builtins: Record<string, Meta> = {
   info_weather: { title: { de: 'Info: Wetter', en: 'Info: weather' }, icon: 'mdi:weather-partly-cloudy', component: InfoWeather },
   info_timer: { title: { de: 'Info: Timer', en: 'Info: timer' }, icon: 'mdi:timer-outline', component: InfoTimer },
   info_power: { title: { de: 'Info: Leistung', en: 'Info: power' }, icon: 'mdi:flash', component: InfoPower },
-  info_energy: { title: { de: 'Info: Verbrauch heute', en: 'Info: consumption today' }, icon: 'mdi:lightning-bolt', component: InfoEnergy }
+  info_energy: { title: { de: 'Info: Verbrauch heute', en: 'Info: consumption today' }, icon: 'mdi:lightning-bolt', component: InfoEnergy },
+  map: { title: { de: 'Karte', en: 'Map' }, icon: 'mdi:map', component: MapWidget }
 };
 
 /** Registers every built-in that has a component (idempotent). */
