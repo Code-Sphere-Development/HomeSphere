@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,13 +196,35 @@ func TestGzipBombIsRejected(t *testing.T) {
 	}
 }
 
+// flipDamaging returns good with one byte near the middle inverted so that
+// the stream no longer unpacks. Not every byte of a deflate stream matters
+// (e.g. code lengths of symbols a block never uses): a flip there leaves the
+// data intact and the checksum right, and such an upload is rightly
+// accepted. So the first position from the middle on whose flip really
+// breaks the stream is taken.
+func flipDamaging(t *testing.T, good []byte) []byte {
+	t.Helper()
+	for i := len(good) / 2; i < len(good)-8; i++ {
+		bad := bytes.Clone(good)
+		bad[i] ^= 0xFF
+		zr, err := gzip.NewReader(bytes.NewReader(bad))
+		if err != nil {
+			return bad
+		}
+		if _, err := io.Copy(io.Discard, zr); err != nil {
+			return bad
+		}
+	}
+	t.Fatal("no byte whose flip damages the stream")
+	return nil
+}
+
 func TestBrokenGzipIsRejected(t *testing.T) {
 	f := newFixture(t)
 	legacyBackup(t, f, "smarthome-20261101-033000.db", `"x"`)
 	plain, _ := os.ReadFile(filepath.Join(f.layout.Backups(), "smarthome-20261101-033000.db"))
 	good := gzipBytes(t, plain)
-	flipped := bytes.Clone(good)
-	flipped[len(flipped)/2] ^= 0xFF
+	flipped := flipDamaging(t, good)
 	badCRC := bytes.Clone(good)
 	badCRC[len(badCRC)-6] ^= 0xFF // CRC32 in the trailer
 	cases := map[string][]byte{
