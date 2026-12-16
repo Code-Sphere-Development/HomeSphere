@@ -516,6 +516,17 @@ test('the meta line shows the translated device type', async () => {
   expect(screen.getByText('Lampe / Licht', { selector: 'b' })).toBeTruthy();
 });
 
+test('on "automatic" the meta line and the selection name what the device is (its main capability), not a dash', async () => {
+  render(Page);
+  await screen.findByRole('group', { name: 'Batterie' });
+  // the battery sensor comes first, but the plug is what the device is
+  expect(screen.getByText('Automatisch · Steckdose', { selector: 'b' })).toBeTruthy();
+  const edit = await openEdit();
+  const sel = edit.getByLabelText(/^Gerätetyp/) as HTMLSelectElement;
+  expect(sel.options[0].textContent).toBe('Automatisch (Steckdose)');
+  expect(sel.options[0].value).toBe('');
+});
+
 test('a name wrapped in Markdown marks is shown cleaned, but the edit field holds the stored value', async () => {
   const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {

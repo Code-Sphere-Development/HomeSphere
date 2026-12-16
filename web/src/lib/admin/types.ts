@@ -207,6 +207,21 @@ export function displayTypesFor(capType: string): string[] {
  */
 export const DEVICE_CATEGORIES = ['lamp', 'outlet', 'heating', 'window', 'door', 'desk', 'phone', 'watch', 'tablet'] as const;
 
+/** Capability types that accompany a device's main function (readings, settings, keys) rather than being it. */
+const SIDE_TYPES = new Set(['sensor', 'binary_sensor', 'button', 'number', 'select', 'text', 'event']);
+
+/**
+ * What a device is when its type is left on "automatic": the display type of
+ * its main capability, i.e. the first enabled one that is more than a reading
+ * or a setting (a plug with a battery sensor is an outlet), else the first
+ * capability at all. '' for a device without capabilities.
+ */
+export function autoDeviceType(capabilities: { type: string; display_type: string; disabled?: boolean }[]): string {
+  const on = capabilities.filter((c) => !c.disabled);
+  const list = on.length > 0 ? on : capabilities;
+  return (list.find((c) => !SIDE_TYPES.has(c.type)) ?? list[0])?.display_type ?? '';
+}
+
 /** Categories of devices that move with a person (as the core's devices.IsMobileCategory). */
 const MOBILE_CATEGORIES = new Set(['phone', 'smartphone', 'watch', 'tablet', 'mobile']);
 

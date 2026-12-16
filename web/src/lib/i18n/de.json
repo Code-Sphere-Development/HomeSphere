@@ -1126,6 +1126,8 @@
       "device": "Gerät",
       "category": "Gerätetyp",
       "category_auto": "Automatisch (wie vom Gerät gemeldet)",
+      "category_auto_is": "Automatisch · {type}",
+      "category_auto_option": "Automatisch ({type})",
       "category_hint": "Bestimmt, wie Schalter des Geräts angezeigt werden – „Lampe“ zeigt sie als Licht (auch im Beleuchtungs-Dashboard).",
       "edit": "Gerät bearbeiten",
       "capabilities": "Fähigkeiten",

@@ -1126,6 +1126,8 @@
       "device": "Device",
       "category": "Device type",
       "category_auto": "Automatic (as reported by the device)",
+      "category_auto_is": "Automatic · {type}",
+      "category_auto_option": "Automatic ({type})",
       "category_hint": "Determines how the device's switches are shown – “Lamp” shows them as a light (also on the lighting dashboard).",
       "edit": "Edit device",
       "capabilities": "Capabilities",
