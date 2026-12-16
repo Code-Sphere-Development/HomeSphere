@@ -217,9 +217,14 @@ const SIDE_TYPES = new Set(['sensor', 'binary_sensor', 'button', 'number', 'sele
  * capability at all. '' for a device without capabilities.
  */
 export function autoDeviceType(capabilities: { type: string; display_type: string; disabled?: boolean }[]): string {
+  return mainCapability(capabilities)?.display_type ?? '';
+}
+
+/** The main capability of a device (the one autoDeviceType names); undefined without capabilities. */
+export function mainCapability<T extends { type: string; disabled?: boolean }>(capabilities: T[]): T | undefined {
   const on = capabilities.filter((c) => !c.disabled);
   const list = on.length > 0 ? on : capabilities;
-  return (list.find((c) => !SIDE_TYPES.has(c.type)) ?? list[0])?.display_type ?? '';
+  return list.find((c) => !SIDE_TYPES.has(c.type)) ?? list[0];
 }
 
 /** Categories of devices that move with a person (as the core's devices.IsMobileCategory). */

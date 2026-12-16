@@ -27,13 +27,16 @@
     entry,
     bound,
     formFactor,
-    onDetails
+    onDetails,
+    preview = false
   }: {
     widget: WidgetV2 & { x: number; y: number };
     entry: RegisteredWidget;
     bound: BoundCapability[];
     formFactor: FormFactor;
     onDetails: (capId: string, readOnly: boolean) => void;
+    /** Only shows the widget (the "add widget" dialog): nothing is sent, no details open, no camera stream starts. */
+    preview?: boolean;
   } = $props();
 
   const readOnly = $derived(widget.read_only ?? false);
@@ -57,7 +60,7 @@
   function blocked(id: string): boolean {
     const b = byId.get(id);
     if (!b) return true;
-    return readOnly || b.cap.level !== 'control' || currentState(b.cap, live.get(id)).availability === 'unavailable';
+    return preview || readOnly || b.cap.level !== 'control' || currentState(b.cap, live.get(id)).availability === 'unavailable';
   }
 
   function flowFor(id: string): CommandFlow {
@@ -81,8 +84,15 @@
       const s = currentState(b.cap, live.get(id));
       return flows.get(id)?.flow.pending ? { ...s, pending: true } : s;
     },
-    run: (id: string, name: string, args: Record<string, unknown>) => flowFor(id).run(name, args),
-    openDetails: (id: string) => onDetails(id, readOnly)
+    // A preview never reaches the command path (no flow, no dialogs), opens no details and plays no stream.
+    run: (id: string, name: string, args: Record<string, unknown>) =>
+      preview ? Promise.resolve('refused' as const) : flowFor(id).run(name, args),
+    openDetails: (id: string) => {
+      if (!preview) onDetails(id, readOnly);
+    },
+    get openStream() {
+      return preview ? () => null : undefined;
+    }
   };
   // The host only changes with the capabilities it guards (ids, levels,
   // types): reloading the devices gives new `bound` objects, which must not
