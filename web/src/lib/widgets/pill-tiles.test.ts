@@ -87,11 +87,10 @@ test('active_color: known accents pass, unknown ones fall back to amber; amber s
   expect(plain.container.querySelector('.tile')?.hasAttribute('data-accent')).toBe(false);
 });
 
-test('a light is blue without an own active_color (amber was too glaring); the others stay amber; an own colour wins', () => {
-  expect(tileStyle({}, 'blue').accent).toBe('blue');
-  expect(tileStyle({ active_color: 'amber' }, 'blue').accent).toBe('amber');
+test('a light looks like every other tile without an own active_color (the one "on" colour); an own colour wins', () => {
+  expect(tileStyle({}).accent).toBe('amber');
   const light = render(Light, setup(lamp({ on: true, brightness: 40 })).props);
-  expect(light.container.querySelector('.tile')?.getAttribute('data-accent')).toBe('blue');
+  expect(light.container.querySelector('.tile')?.hasAttribute('data-accent')).toBe(false);
   cleanup();
   const sw = render(Tile, setup(cap('switch', 'switch', { on: true }, ['turn_on', 'turn_off'])).props);
   expect(sw.container.querySelector('.tile')?.hasAttribute('data-accent')).toBe(false);

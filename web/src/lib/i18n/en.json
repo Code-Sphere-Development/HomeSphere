@@ -3083,7 +3083,7 @@
       },
       "active_color": "Colour when on",
       "active_colors": {
-        "amber": "Amber",
+        "amber": "Default",
         "accent": "Accent colour",
         "blue": "Blue",
         "green": "Green",

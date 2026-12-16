@@ -52,13 +52,13 @@ export function shortcutItems<T extends { kind: string }>(items: T[], kind: stri
 
 // ------------------------------------------------------------- Tile look
 
-/** The accents `active_color` knows; "amber" (the default) is the unchanged look of an active tile. */
+/** The accents `active_color` knows; "amber" (stored name, shown as "Standard") is the default: the theme's one "on" colour. */
 export const ACTIVE_COLORS = ['amber', 'accent', 'blue', 'green', 'red', 'purple', 'orange'] as const;
 export type ActiveColor = (typeof ACTIVE_COLORS)[number];
 
 /**
  * The look options of the tile family (tile, light, climate): `style` "pill", `layout` "vertical", `active_color`.
- * fallback: the accent without an own `active_color` (a light is blue, amber was too glaring for it).
+ * fallback: the accent without an own `active_color` (the default look).
  */
 export function tileStyle(
   config: Record<string, unknown>,

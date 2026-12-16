@@ -73,7 +73,7 @@
     vertical?: boolean;
     /** Warm accent (a thermostat that is heating). */
     warm?: boolean;
-    /** Colour of the active state (`active_color`); amber is the default look. */
+    /** Colour of the active state (`active_color`); the default (the theme's "on" colour). */
     accent?: string;
     /** One-row layout (symbol, name, trailing controls) in the normal tile look: the frame keeps its corners, the "…" sits top right with room reserved for it. */
     row?: boolean;
@@ -514,10 +514,10 @@
       animation: none;
     }
   }
-  /* Active: a warm tint like a lit lamp, the symbol filled, the word says it too. */
+  /* Active: the "on" tint, the symbol filled, the word says it too. */
   .active {
     background: var(--color-on-soft);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on) 55%, transparent);
+    box-shadow: inset 0 0 0 1px var(--color-on-border);
   }
   .active .sym {
     background: var(--color-on);
@@ -589,24 +589,17 @@
     --color-on: var(--accent-tile);
     --color-on-text: var(--color-tile-icon);
     --color-on-soft: color-mix(in srgb, var(--accent-tile) 22%, var(--color-surface-raised));
+    --color-on-border: color-mix(in srgb, var(--accent-tile) 55%, transparent);
   }
 
-  /* ---- warm: a thermostat that is heating (accent border and tint, the word says it too) ---- */
-  .warm {
-    background: color-mix(in srgb, var(--color-tile-orange) 14%, var(--dash-card-inner, var(--color-surface-raised)));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-tile-orange) 60%, transparent);
-  }
-  .tile.warm[data-accent] {
+  /* ---- warm: a thermostat that is heating (the "on" colour, border and tint; the word says it too) ---- */
+  .tile.warm {
     background: color-mix(in srgb, var(--color-on) 14%, var(--dash-card-inner, var(--color-surface-raised)));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on) 60%, transparent);
+    box-shadow: inset 0 0 0 1px var(--color-on-border);
   }
-  .tile.warm[data-accent] .sym {
+  .tile.warm .sym {
     background: var(--color-on);
     color: var(--color-on-text);
-  }
-  .warm .sym {
-    background: var(--color-tile-orange);
-    color: var(--color-tile-icon);
   }
 
   /* ---- vertical: symbol above the name ---- */

@@ -268,10 +268,10 @@
 {/if}
 
 <style>
-  /* The colours of a lit light tile (blue, see Tile.svelte / TileBody.svelte): on = tile colour, off = neutral. */
+  /* The colours of a lit light: the theme's one "on" colour (as every tile), off = neutral. */
   .detail {
-    --light-on: var(--color-tile-blue);
-    --light-on-text: var(--color-tile-icon);
+    --light-on: var(--color-on);
+    --light-on-text: var(--color-on-text);
     display: grid;
     gap: var(--space-3);
   }

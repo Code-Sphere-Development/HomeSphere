@@ -33,8 +33,8 @@
     children
   }: WidgetProps & { group?: boolean; level?: number; onlevel?: (value: number) => void; showLevel?: boolean; warm?: boolean; children?: Snippet } = $props();
   const b = $derived(bound[0]);
-  // A light's active state is blue unless the tile has its own colour; amber stays for the others.
-  const look = $derived(tileStyle(config, b?.cap.display_type === 'light' ? 'blue' : 'amber'));
+  // Every kind of tile shows "on" in the one theme colour unless the tile has its own `active_color`.
+  const look = $derived(tileStyle(config));
   const s = $derived(b ? host.state(b.cap.id) : undefined);
   const isGroup = $derived(group || (b?.device.is_group ?? false));
   const d = $derived(b && s ? describe(b.cap, s, host.t, isGroup) : null);
