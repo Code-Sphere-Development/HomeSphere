@@ -69,6 +69,33 @@ func commandPayload(b binding, name string, args map[string]any) (map[string]any
 		return climateCommand(b, name, args)
 	case pluginsdk.TypeFan:
 		return fanCommand(b, name, args)
+	case pluginsdk.TypeNumber:
+		if name == "set_value" {
+			lo, hi := math.Inf(-1), math.Inf(1)
+			if b.RangeMin != nil {
+				lo = *b.RangeMin
+			}
+			if b.RangeMax != nil {
+				hi = *b.RangeMax
+			}
+			v, err := inRange(args, "value", lo, hi)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{b.Prop: v}, nil
+		}
+	case pluginsdk.TypeSelect:
+		if name == "select_option" {
+			opt, _ := args["option"].(string)
+			if !contains(b.Modes, opt) {
+				return nil, pluginsdk.Errorf("invalid_args", "option must be one of %s", strings.Join(b.Modes, ", "))
+			}
+			return map[string]any{b.Prop: opt}, nil
+		}
+	case pluginsdk.TypeButton:
+		if name == "press" {
+			return map[string]any{b.Prop: b.On}, nil
+		}
 	}
 	return nil, unsupported(b, name)
 }
@@ -80,6 +107,9 @@ func onOffCommand(b binding, name string) (map[string]any, error) {
 	case "turn_off":
 		return map[string]any{b.Prop: b.Off}, nil
 	case "toggle":
+		if b.Toggle == nil {
+			return nil, unsupported(b, name) // a setting without a toggle value
+		}
 		return map[string]any{b.Prop: b.Toggle}, nil
 	}
 	return nil, unsupported(b, name)

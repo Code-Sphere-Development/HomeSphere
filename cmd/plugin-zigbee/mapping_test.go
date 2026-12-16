@@ -13,7 +13,7 @@ func TestMapH1DoubleRocker(t *testing.T) {
 	d, binds := mapDevice(fixture(t, "aqara_h1_double_rocker"), "en")
 	want := []string{"54ef44100123abcd/action_both", "54ef44100123abcd/action_left", "54ef44100123abcd/action_right",
 		"54ef44100123abcd/device_temperature", "54ef44100123abcd/linkquality", "54ef44100123abcd/state_left", "54ef44100123abcd/state_right"}
-	if got := capIDs(d); !slices.Equal(got, want) {
+	if got := legacyCapIDs(d, binds); !slices.Equal(got, want) {
 		t.Fatalf("capabilities = %v, want %v", got, want)
 	}
 	for _, side := range []string{"left", "right"} {
@@ -49,11 +49,11 @@ func TestMapH1DoubleRocker(t *testing.T) {
 }
 
 func TestMapFP300(t *testing.T) {
-	d, _ := mapDevice(fixture(t, "aqara_fp300"), "en")
+	d, binds := mapDevice(fixture(t, "aqara_fp300"), "en")
 	want := []string{"54ef44100aa11bb2/battery", "54ef44100aa11bb2/humidity", "54ef44100aa11bb2/illuminance",
 		"54ef44100aa11bb2/linkquality", "54ef44100aa11bb2/presence", "54ef44100aa11bb2/target_distance",
 		"54ef44100aa11bb2/temperature", "54ef44100aa11bb2/voltage"}
-	if got := capIDs(d); !slices.Equal(got, want) {
+	if got := legacyCapIDs(d, binds); !slices.Equal(got, want) {
 		t.Fatalf("capabilities = %v, want %v", got, want)
 	}
 	p := capByID(t, d, "54ef44100aa11bb2/presence")
@@ -144,7 +144,7 @@ func TestMapE1ThermostatStandaloneSystemMode(t *testing.T) {
 
 func TestMapColorBulb(t *testing.T) {
 	d, binds := mapDevice(fixture(t, "hue_color_bulb"), "en")
-	if got := capIDs(d); !slices.Equal(got, []string{"00178801089abcde/linkquality", "00178801089abcde/state"}) {
+	if got := legacyCapIDs(d, binds); !slices.Equal(got, []string{"00178801089abcde/linkquality", "00178801089abcde/state"}) {
 		t.Fatalf("capabilities = %v", got)
 	}
 	l := capByID(t, d, "00178801089abcde/state")
@@ -164,10 +164,10 @@ func TestMapColorBulb(t *testing.T) {
 }
 
 func TestMapINSPELNING(t *testing.T) {
-	d, _ := mapDevice(fixture(t, "ikea_inspelning"), "en")
+	d, binds := mapDevice(fixture(t, "ikea_inspelning"), "en")
 	want := []string{"943469fffe123456/current", "943469fffe123456/energy", "943469fffe123456/linkquality",
 		"943469fffe123456/power", "943469fffe123456/state", "943469fffe123456/voltage"}
-	if got := capIDs(d); !slices.Equal(got, want) {
+	if got := legacyCapIDs(d, binds); !slices.Equal(got, want) {
 		t.Fatalf("capabilities = %v, want %v", got, want)
 	}
 	sw := capByID(t, d, "943469fffe123456/state")
@@ -292,4 +292,23 @@ func TestDiagnosticSensorCarriesTextValues(t *testing.T) {
 	if r, _ := b.state(map[string]any{"power_on_behavior": 12.5}); r["value"] != 12.5 {
 		t.Fatalf("number value: %v", r)
 	}
+}
+
+// legacyCapIDs are the sorted IDs of the capabilities that are no settings:
+// the ones a device had before settings were mapped. They must never change.
+func legacyCapIDs(d pluginsdk.Device, binds []binding) []string {
+	var out []string
+	for _, c := range d.Capabilities {
+		isSetting := false
+		for _, b := range binds {
+			if b.CapID == c.ExternalID && b.Setting {
+				isSetting = true
+			}
+		}
+		if !isSetting {
+			out = append(out, c.ExternalID)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

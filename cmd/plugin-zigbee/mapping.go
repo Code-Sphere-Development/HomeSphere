@@ -153,6 +153,13 @@ type binding struct {
 	LockStateProp string // lock lock_state
 
 	Suffix string // event capabilities: the button
+
+	// Settings (number, select, button and the switches and binary sensors
+	// of config exposes): Setting marks them, so they never count as the
+	// device's main function; RangeMin/RangeMax bound a number; for a select
+	// Modes lists the options; a button sends On as the value of Prop.
+	Setting            bool
+	RangeMin, RangeMax *float64
 }
 
 // extraStateKeys are merged into the state of every capability of a device
@@ -200,7 +207,7 @@ func mapDevice(d z2mDevice, loc string) (pluginsdk.Device, []binding) {
 		}
 		exposes = d.Definition.Exposes
 	}
-	m := &mapper{loc: loc, ieee: ieee, seen: map[string]bool{},
+	m := &mapper{loc: loc, ieee: ieee, seen: map[string]bool{}, settingIDs: map[string]bool{},
 		confirms: d.Type == "Router" || strings.HasPrefix(strings.ToLower(d.PowerSource), "mains")}
 	// Some thermostats (e.g. the Aqara E1 TRV in some Zigbee2MQTT versions)
 	// expose system_mode as a writable enum of its own next to the climate
@@ -210,9 +217,11 @@ func mapDevice(d z2mDevice, loc string) (pluginsdk.Device, []binding) {
 			m.modes = append(m.modes, e)
 		}
 	}
+	var settings []z2mExpose
 	for _, e := range exposes {
 		if e.Category == "config" {
-			continue // settings are no capabilities (plugin page, admin only)
+			settings = append(settings, e) // after everything else, see setting
+			continue
 		}
 		switch e.Type {
 		case "light":
@@ -228,26 +237,35 @@ func mapDevice(d z2mDevice, loc string) (pluginsdk.Device, []binding) {
 		case "fan":
 			m.fan(e)
 		case "binary":
-			if !m.binarySensor(e) {
-				m.diagnostic(e)
+			if !m.binarySensor(e) && !m.diagnostic(e) && e.settable() {
+				settings = append(settings, e) // write-only: nothing to show, but to set
 			}
 		case "numeric":
-			if !m.sensor(e) {
-				m.diagnostic(e)
+			if !m.sensor(e) && !m.diagnostic(e) && e.settable() {
+				settings = append(settings, e)
 			}
 		case "enum":
 			if e.Name == "action" {
 				m.actions(e)
 			} else if !slices.ContainsFunc(m.modes, func(x z2mExpose) bool { return x.Property == e.Property }) {
-				m.diagnostic(e) // a standalone system_mode is the climate's mode already
+				// a standalone system_mode is the climate's mode already
+				if !m.diagnostic(e) && e.settable() {
+					settings = append(settings, e)
+				}
 			}
 		case "text":
 			m.diagnostic(e)
 		}
 	}
+	// Settings come last: they only add capabilities and never take the ID
+	// of one the device had before (IDs are unique per device).
+	for _, e := range settings {
+		m.setting(e)
+	}
 	m.outletHint()
-	// Diagnostics alone do not make a device: it still gets its generic capability.
-	if !slices.ContainsFunc(m.caps, func(c pluginsdk.Capability) bool { return !c.Diagnostic }) {
+	// Diagnostics and settings alone do not make a device: it still gets its
+	// generic capability.
+	if !slices.ContainsFunc(m.caps, func(c pluginsdk.Capability) bool { return !c.Diagnostic && !m.settingIDs[c.ExternalID] }) {
 		m.add(pluginsdk.Capability{Key: "generic", Name: exposeName(loc, "generic", "", ""), Type: pluginsdk.TypeGeneric},
 			binding{Type: pluginsdk.TypeGeneric}, "generic")
 	}
@@ -261,8 +279,10 @@ type mapper struct {
 	confirms bool
 	modes    []z2mExpose // standalone writable system_mode enums
 	seen     map[string]bool
-	caps     []pluginsdk.Capability
-	bindings []binding
+	// settingIDs are the capabilities made by setting.
+	settingIDs map[string]bool
+	caps       []pluginsdk.Capability
+	bindings   []binding
 }
 
 // add registers a capability under <ieee>/<suffix>; duplicates are dropped.
@@ -285,6 +305,7 @@ func (m *mapper) outletHint() {
 	switches, measures := 0, false
 	for _, b := range m.bindings {
 		switch {
+		case b.Setting:
 		case b.Type == pluginsdk.TypeSwitch:
 			switches++
 		case b.Type == pluginsdk.TypeSensor && (strings.HasSuffix(b.CapID, "/power") || strings.HasSuffix(b.CapID, "/energy")):
@@ -295,7 +316,7 @@ func (m *mapper) outletHint() {
 		return
 	}
 	for i := range m.caps {
-		if m.caps[i].Type == pluginsdk.TypeSwitch {
+		if m.caps[i].Type == pluginsdk.TypeSwitch && !m.settingIDs[m.caps[i].ExternalID] {
 			m.caps[i].DisplayHint = "outlet"
 		}
 	}
@@ -544,9 +565,10 @@ func (m *mapper) binarySensor(e z2mExpose) bool {
 // diagnostic reports an expose nothing else maps as a disabled raw value
 // (sensor; binary ones as binary sensor), so everything the device sends
 // can be shown and used.
-func (m *mapper) diagnostic(e z2mExpose) {
+// It reports whether it made a capability.
+func (m *mapper) diagnostic(e z2mExpose) bool {
 	if e.Property == "" || !e.published() {
-		return
+		return false
 	}
 	c := pluginsdk.Capability{Name: m.nameOf(e), Type: pluginsdk.TypeSensor, Diagnostic: true}
 	b := binding{Prop: e.Property}
@@ -568,7 +590,7 @@ func (m *mapper) diagnostic(e z2mExpose) {
 			c.Attributes["value_labels"] = l
 		}
 	}
-	m.add(c, b, e.Property)
+	return m.add(c, b, e.Property)
 }
 
 // actions turns the action enum into one event capability per button.

@@ -57,6 +57,14 @@ func (b binding) state(raw map[string]any) (map[string]any, bool) {
 		} else if s, ok := raw[b.Prop].(string); ok {
 			r["value"] = s // enum and text values (diagnostic capabilities)
 		}
+	case pluginsdk.TypeNumber:
+		if f, ok := toFloat(raw[b.Prop]); ok {
+			r["value"] = f
+		}
+	case pluginsdk.TypeSelect:
+		if s, ok := raw[b.Prop].(string); ok {
+			r["option"] = s
+		}
 	case pluginsdk.TypeLight:
 		b.lightState(raw, r)
 	case pluginsdk.TypeLock:

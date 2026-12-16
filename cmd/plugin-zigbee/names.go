@@ -76,6 +76,10 @@ var exposeNames = map[string]nameEntry{
 	"identify": {"Identifizieren", "Identify"}, "test": {"Test", "Test"}, "trigger_count": {"Auslösungen", "Trigger count"},
 	"battery_alarm": {"Batteriealarm", "Battery alarm"}, "alarm": {"Alarm", "Alarm"},
 	"sound_volume": {"Lautstärke", "Sound volume"}, "volume": {"Lautstärke", "Volume"},
+	"calibrate": {"Kalibrieren", "Calibrate"}, "calibrated": {"Kalibriert", "Calibrated"},
+	"sensor": {"Temperaturfühler", "Temperature sensor"}, "external_temperature_input": {"Externe Temperatur", "External temperature"},
+	"valve_alarm": {"Ventilalarm", "Valve alarm"}, "away_preset_temperature": {"Abwesenheits-Temperatur", "Away temperature"},
+	"schedule": {"Zeitplan", "Schedule"}, "power_outage_count": {"Stromausfälle", "Power outages"}, "setup": {"Einrichtung", "Setup"},
 	"melody": {"Melodie", "Melody"}, "duration": {"Dauer", "Duration"},
 }
 

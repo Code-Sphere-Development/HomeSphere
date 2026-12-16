@@ -1,0 +1,303 @@
+{
+  "ieee_address": "0x54ef4410015566aa",
+  "type": "EndDevice",
+  "network_address": 8812,
+  "supported": true,
+  "disabled": false,
+  "friendly_name": "Bad Heizung",
+  "description": "Radiator thermostat E1",
+  "endpoints": {
+    "1": {
+      "bindings": [],
+      "configured_reportings": [],
+      "clusters": {
+        "input": [
+          "genBasic"
+        ],
+        "output": []
+      },
+      "scenes": []
+    }
+  },
+  "definition": {
+    "model": "SRTS-A01",
+    "vendor": "Aqara",
+    "description": "Radiator thermostat E1",
+    "supports_ota": true,
+    "source": "native",
+    "exposes": [
+      {
+        "type": "climate",
+        "features": [
+          {
+            "type": "numeric",
+            "name": "occupied_heating_setpoint",
+            "label": "Occupied heating setpoint",
+            "property": "occupied_heating_setpoint",
+            "access": 7,
+            "unit": "°C",
+            "value_min": 5,
+            "value_max": 30,
+            "value_step": 0.5,
+            "description": "Temperature setpoint"
+          },
+          {
+            "type": "numeric",
+            "name": "local_temperature",
+            "label": "Local temperature",
+            "property": "local_temperature",
+            "access": 5,
+            "unit": "°C",
+            "description": "Current temperature measured on the device"
+          },
+          {
+            "type": "enum",
+            "name": "system_mode",
+            "label": "System mode",
+            "property": "system_mode",
+            "access": 7,
+            "values": [
+              "off",
+              "heat"
+            ],
+            "description": "Mode of this device"
+          },
+          {
+            "type": "enum",
+            "name": "preset",
+            "label": "Preset",
+            "property": "preset",
+            "access": 7,
+            "values": [
+              "manual",
+              "away",
+              "auto"
+            ],
+            "description": "Mode of this device"
+          },
+          {
+            "type": "enum",
+            "name": "running_state",
+            "label": "Running state",
+            "property": "running_state",
+            "access": 5,
+            "values": [
+              "idle",
+              "heat"
+            ],
+            "description": "The current running state"
+          }
+        ]
+      },
+      {
+        "type": "binary",
+        "name": "child_lock",
+        "label": "Child lock",
+        "property": "child_lock",
+        "access": 7,
+        "value_on": "LOCK",
+        "value_off": "UNLOCK",
+        "category": "config"
+      },
+      {
+        "type": "binary",
+        "name": "setup",
+        "label": "Setup",
+        "property": "setup",
+        "access": 1,
+        "value_on": true,
+        "value_off": false,
+        "description": "",
+        "category": "diagnostic"
+      },
+      {
+        "type": "enum",
+        "name": "sensor",
+        "label": "Sensor",
+        "property": "sensor",
+        "access": 7,
+        "values": [
+          "internal",
+          "external"
+        ],
+        "category": "config"
+      },
+      {
+        "type": "numeric",
+        "name": "external_temperature_input",
+        "label": "External temperature input",
+        "property": "external_temperature_input",
+        "access": 7,
+        "unit": "°C",
+        "value_min": 0,
+        "value_max": 55,
+        "category": "config"
+      },
+      {
+        "type": "binary",
+        "name": "calibrated",
+        "label": "Calibrated",
+        "property": "calibrated",
+        "access": 1,
+        "value_on": true,
+        "value_off": false,
+        "description": "",
+        "category": "diagnostic"
+      },
+      {
+        "type": "enum",
+        "name": "calibrate",
+        "label": "Calibrate",
+        "property": "calibrate",
+        "access": 7,
+        "values": [
+          "calibrate"
+        ],
+        "category": "config"
+      },
+      {
+        "type": "binary",
+        "name": "window_detection",
+        "label": "Window detection",
+        "property": "window_detection",
+        "access": 7,
+        "value_on": true,
+        "value_off": false,
+        "description": "",
+        "category": "config"
+      },
+      {
+        "type": "binary",
+        "name": "window_open",
+        "label": "Window open",
+        "property": "window_open",
+        "access": 1,
+        "value_on": true,
+        "value_off": false,
+        "description": "",
+        "category": "diagnostic"
+      },
+      {
+        "type": "binary",
+        "name": "valve_detection",
+        "label": "Valve detection",
+        "property": "valve_detection",
+        "access": 7,
+        "value_on": true,
+        "value_off": false,
+        "description": "",
+        "category": "config"
+      },
+      {
+        "type": "binary",
+        "name": "valve_alarm",
+        "label": "Valve alarm",
+        "property": "valve_alarm",
+        "access": 1,
+        "value_on": true,
+        "value_off": false,
+        "description": "",
+        "category": "diagnostic"
+      },
+      {
+        "type": "numeric",
+        "name": "away_preset_temperature",
+        "label": "Away preset temperature",
+        "property": "away_preset_temperature",
+        "access": 7,
+        "unit": "°C",
+        "value_min": -10,
+        "value_max": 35,
+        "category": "config"
+      },
+      {
+        "type": "numeric",
+        "name": "power_outage_count",
+        "label": "Power outage count",
+        "property": "power_outage_count",
+        "access": 1,
+        "category": "diagnostic"
+      },
+      {
+        "type": "numeric",
+        "name": "device_temperature",
+        "label": "Device temperature",
+        "property": "device_temperature",
+        "access": 1,
+        "unit": "°C",
+        "category": "diagnostic"
+      },
+      {
+        "type": "binary",
+        "name": "schedule",
+        "label": "Schedule",
+        "property": "schedule",
+        "access": 7,
+        "value_on": true,
+        "value_off": false,
+        "description": "",
+        "category": "config"
+      },
+      {
+        "type": "text",
+        "name": "schedule_settings",
+        "label": "Schedule settings",
+        "property": "schedule_settings",
+        "access": 7,
+        "category": "config"
+      },
+      {
+        "type": "enum",
+        "name": "identify",
+        "label": "Identify",
+        "property": "identify",
+        "access": 2,
+        "values": [
+          "identify"
+        ],
+        "category": "config"
+      },
+      {
+        "type": "numeric",
+        "name": "battery",
+        "label": "Battery",
+        "property": "battery",
+        "access": 5,
+        "unit": "%",
+        "description": "Remaining battery in %, can take up to 24 hours before reported.",
+        "value_min": 0,
+        "value_max": 100,
+        "category": "diagnostic"
+      },
+      {
+        "type": "numeric",
+        "name": "voltage",
+        "label": "Voltage",
+        "property": "voltage",
+        "access": 5,
+        "unit": "mV",
+        "description": "Voltage of the battery in millivolts",
+        "category": "diagnostic"
+      },
+      {
+        "type": "numeric",
+        "name": "linkquality",
+        "label": "Linkquality",
+        "property": "linkquality",
+        "access": 1,
+        "unit": "lqi",
+        "description": "Link quality (signal strength)",
+        "value_min": 0,
+        "value_max": 255,
+        "category": "diagnostic"
+      }
+    ],
+    "options": []
+  },
+  "power_source": "Battery",
+  "date_code": "20240101",
+  "model_id": "lumi.airrtc.agl001",
+  "scenes": [],
+  "interview_state": "SUCCESSFUL",
+  "manufacturer": "LUMI"
+}
