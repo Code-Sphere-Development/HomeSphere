@@ -49,14 +49,21 @@ export interface PaletteEntry {
 type List = (f?: { displayType?: string }) => RegisteredWidget[];
 
 /**
- * The widget type to suggest for a capability of a display type: a type
- * made for that display type (e.g. `light` for "light"), else the plain
- * `tile`, which fits every capability.
+ * The widget type to suggest among the `fitting` ones for a display type: one
+ * made for it (e.g. `light` for "light"; of several the one that lists most
+ * display types, the general one, not a special case such as the timer), else
+ * the plain `tile`, which fits every capability.
  */
+export function pickSuggested(fitting: RegisteredWidget[], displayType: string): string | undefined {
+  const made = fitting
+    .filter((w) => w.spec.displayTypes?.includes(displayType))
+    .sort((a, b) => b.spec.displayTypes!.length - a.spec.displayTypes!.length)[0];
+  return made?.spec.type ?? (fitting.some((w) => w.spec.type === 'tile') ? 'tile' : fitting[0]?.spec.type);
+}
+
+/** The widget type to suggest for a capability of a display type (see pickSuggested). */
 export function suggestWidgetType(displayType: string, list: List = registryList): string {
-  const fitting = list({ displayType });
-  const made = fitting.find((w) => w.spec.displayTypes?.includes(displayType));
-  return made?.spec.type ?? (fitting.some((w) => w.spec.type === 'tile') ? 'tile' : (fitting[0]?.spec.type ?? 'tile'));
+  return pickSuggested(list({ displayType }), displayType) ?? 'tile';
 }
 
 function displayTypeName(dt: string): string {
