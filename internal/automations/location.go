@@ -19,8 +19,10 @@ const (
 	SettingLatitude  = "location.latitude"
 	SettingLongitude = "location.longitude"
 	SettingTimezone  = "location.timezone"
-	// SettingRadius is the radius (metres) of the home zone the HomeSphere app
-	// is told about; presence at home means being inside it.
+	// SettingRadius was the radius (metres) of the home zone the HomeSphere
+	// app was told about. The home is now the primary Bereich (zones); the
+	// key stays registered because the one-time carry-over of the old home
+	// reads it (mobile.Service.MigrateHome). It is not shown any more.
 	SettingRadius = "location.radius_m"
 )
 

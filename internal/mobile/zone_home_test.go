@@ -9,13 +9,13 @@ import (
 )
 
 func TestResolveZoneHomeFlaggedInsideHome(t *testing.T) {
-	home := Zone{ID: HomeZoneID, Latitude: 52.5, Longitude: 13.4, RadiusM: 500, Home: true}
+	home := Zone{ID: "primary", Latitude: 52.5, Longitude: 13.4, RadiusM: 500, Home: true, Primary: true}
 	flat := Zone{ID: "flat", Latitude: 52.5, Longitude: 13.4, RadiusM: 50, Home: true}
 	// The smaller zone wins as before; its own ID stays the zone value.
 	if got := ResolveZone("", 52.5, 13.4, 10, []Zone{home, flat}); got != "flat" {
 		t.Fatalf("zone %q", got)
 	}
-	if !inHome("flat", []Zone{home, flat}) || !inHome(HomeZoneID, nil) || inHome(AwayZoneID, []Zone{home, flat}) {
+	if !inHome("flat", []Zone{home, flat}) || !inHome(HomeZoneID, []Zone{home}) || inHome(HomeZoneID, nil) || inHome(AwayZoneID, []Zone{home, flat}) {
 		t.Fatal("inHome")
 	}
 	if inHome("flat", []Zone{{ID: "flat"}}) {
@@ -36,12 +36,12 @@ func (f *fixture) flat(t *testing.T, home bool) devices.Zone {
 func TestPresenceInHomeFlaggedZone(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	f.setHome(t, 52.5, 13.4) // radius 100 circle around the flat
+	prim := f.setHome(t, 52.5, 13.4) // radius 100 circle around the flat
 	z := f.flat(t, true)
 	id := f.register(t, f.user(t, "collin")).Device.ID
 
 	zones, _ := f.svc.Zones(ctx)
-	if len(zones) != 2 || zones[0].ID != HomeZoneID || !zones[1].Home {
+	if len(zones) != 2 || zones[0].ID != prim.ID || !zones[0].Primary || !zones[1].Home || zones[1].Primary {
 		t.Fatalf("zones %+v", zones)
 	}
 	if _, err := f.svc.Report(ctx, id, ReportInput{Location: loc(52.5, 13.4, 10, f.now)}); err != nil {

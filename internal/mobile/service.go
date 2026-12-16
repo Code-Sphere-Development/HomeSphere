@@ -31,7 +31,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"smarthome/internal/automations"
 	"smarthome/internal/devices"
 	"smarthome/internal/ids"
 	"smarthome/internal/policy"
@@ -58,6 +57,10 @@ const (
 	// at the latest; a device is offline after three times that without a
 	// report.
 	SettingReportInterval = "mobile.report_interval_s"
+	// SettingHomeMigrated marks that the former home of the settings was
+	// turned into a primary Bereich (MigrateHome ran). It is set once and
+	// not meant to be edited.
+	SettingHomeMigrated = "mobile.home_migrated"
 	// DefaultReportIntervalS is the default of SettingReportInterval.
 	DefaultReportIntervalS = 900
 	// MaxDevicesPerUser bounds the registrations of one user.
@@ -83,6 +86,7 @@ const (
 
 // RegisterSettings declares the settings of the package.
 func RegisterSettings(s *settings.Service) {
+	s.Register(SettingHomeMigrated, false)
 	s.Register(SettingReportInterval, DefaultReportIntervalS, func(v any) error {
 		if x, ok := v.(int); !ok || x < 60 || x > 86400 {
 			return errors.New("must be between 60 and 86400")
@@ -97,11 +101,14 @@ type registry interface {
 	UpsertFromPlugin(ctx context.Context, pluginID string, d devices.PluginDevice) error
 	RemoveFromPlugin(ctx context.Context, pluginID, externalDeviceID string) error
 	ApplyStateFromPlugin(ctx context.Context, pluginID, extCapID string, avail devices.Availability, reason string, reported json.RawMessage, at time.Time) error
+	ApplyStatesFromPlugin(ctx context.Context, pluginID string, updates []devices.PluginStateUpdate) ([]error, error)
 	CapabilityBySource(ctx context.Context, pluginID, extCapID string) (string, error)
 	GetCapability(ctx context.Context, id string) (devices.Capability, error)
 	UpdateDevice(ctx context.Context, id string, p devices.DevicePatch) error
 	DeviceSources(ctx context.Context) (map[string][]devices.DeviceSource, error)
 	ListZones(ctx context.Context) ([]devices.Zone, error)
+	CreateZone(ctx context.Context, in devices.ZoneInput) (devices.Zone, error)
+	UpdateZone(ctx context.Context, id string, p devices.ZonePatch) error
 }
 
 // grantStore is what the service uses of *policy.Store.
@@ -112,8 +119,9 @@ type grantStore interface {
 // Device is a registered app installation.
 type Device struct {
 	ID, UserID, AppID, Name, Model, OSVersion, AppVersion string
-	// ZoneID is the zone of the last used position: "" (none yet), HomeZoneID,
-	// AwayZoneID or the ID of a Bereich.
+	// ZoneID is the zone of the last used position: "" (none yet),
+	// AwayZoneID or the ID of a Bereich (HomeZoneID only in rows written
+	// before the primary zone existed; MigrateHome rewrites them).
 	ZoneID     string
 	LocationAt *time.Time // the newest position used
 	ReportedAt *time.Time // the core's time of the last report
@@ -187,6 +195,11 @@ func (s *Service) Start(ctx context.Context) error {
 	// Reconcile and the spec reports are repeatable.
 	var list []Device
 	err := store.RetryBusy(ctx, StartBusyBudget, func(ctx context.Context) error {
+		// First: the former home of the settings becomes a primary Bereich
+		// (once), before any zone is read.
+		if err := s.migrateHomeLocked(ctx); err != nil {
+			return err
+		}
 		if err := s.reconcileLocked(ctx); err != nil {
 			return err
 		}
@@ -373,31 +386,17 @@ func (s *Service) list(ctx context.Context, where string, args ...any) ([]Device
 
 // Zones.
 
-// Zones returns what the app watches: the home from the settings (if set)
-// first, then the Bereiche with a location by name.
+// Zones returns what the app watches: the Bereiche with a location, the
+// primary one first, then by name.
 func (s *Service) Zones(ctx context.Context) ([]Zone, error) { return s.zones(ctx) }
 
 func (s *Service) zones(ctx context.Context) ([]Zone, error) {
-	out := []Zone{}
-	var lat, lon float64
-	if err := s.settings.GetJSON(ctx, automations.SettingLatitude, &lat); err != nil {
-		return nil, err
-	}
-	if err := s.settings.GetJSON(ctx, automations.SettingLongitude, &lon); err != nil {
-		return nil, err
-	}
-	if lat != 0 || lon != 0 {
-		radius, err := s.settings.GetInt(ctx, automations.SettingRadius)
-		if err != nil || radius < automations.MinRadius {
-			radius = automations.DefaultRadius
-		}
-		out = append(out, Zone{ID: HomeZoneID, Name: tr(s.locale(ctx), HomeZoneID), Latitude: lat, Longitude: lon, RadiusM: radius, Home: true})
-	}
-	list, err := s.reg.ListZones(ctx)
+	list, err := s.reg.ListZones(ctx) // primary first, then by name
 	if err != nil {
 		return nil, err
 	}
-	for _, z := range list { // by name already
+	out := []Zone{}
+	for _, z := range list {
 		if z.Latitude == nil || z.Longitude == nil {
 			continue
 		}
@@ -405,9 +404,41 @@ func (s *Service) zones(ctx context.Context) ([]Zone, error) {
 		if z.RadiusM != nil {
 			r = *z.RadiusM
 		}
-		out = append(out, Zone{ID: z.ID, Name: z.Name, Latitude: *z.Latitude, Longitude: *z.Longitude, RadiusM: r, Home: z.IsHome})
+		out = append(out, Zone{ID: z.ID, Name: z.Name, Latitude: *z.Latitude, Longitude: *z.Longitude, RadiusM: r,
+			Home: z.IsHome || z.IsPrimary, Primary: z.IsPrimary})
 	}
 	return out, nil
+}
+
+// primaryZone returns the ID of the primary zone ("" without one).
+func primaryZone(zones []Zone) string {
+	for _, z := range zones {
+		if z.Primary {
+			return z.ID
+		}
+	}
+	return ""
+}
+
+// CanonicalZone maps a stored zone to the ID it has now: the old alias
+// HomeZoneID means the primary zone.
+func CanonicalZone(zone string, zones []Zone) string {
+	if zone == HomeZoneID {
+		if id := primaryZone(zones); id != "" {
+			return id
+		}
+	}
+	return zone
+}
+
+// ZoneValue is what the zone capability reports for a zone: HomeZoneID for
+// the primary zone (the stable value rules compare with), else the zone ID
+// ("away" and the IDs of the other Bereiche).
+func ZoneValue(zone string, zones []Zone) string {
+	if zone != "" && zone == primaryZone(zones) {
+		return HomeZoneID
+	}
+	return zone
 }
 
 // Registration.
@@ -776,12 +807,12 @@ func (s *Service) Report(ctx context.Context, id string, in ReportInput) (Report
 		if l.AccuracyM != nil {
 			accuracy = *l.AccuracyM
 		}
-		zone := ResolveZone(d.ZoneID, *l.Latitude, *l.Longitude, accuracy, zones)
+		zone := ResolveZone(CanonicalZone(d.ZoneID, zones), *l.Latitude, *l.Longitude, accuracy, zones)
 		if err := apply(KeyLocation, devices.AvailAvailable, "", locationState(*l)); err != nil {
 			return ReportResult{}, err
 		}
 		if zone != "" {
-			if err := apply(KeyZone, devices.AvailAvailable, "", valueState(zone)); err != nil {
+			if err := apply(KeyZone, devices.AvailAvailable, "", valueState(ZoneValue(zone, zones))); err != nil {
 				return ReportResult{}, err
 			}
 			if err := applyPresence(apply, zone, zones); err != nil {
@@ -823,7 +854,7 @@ func (s *Service) Report(ctx context.Context, id string, in ReportInput) (Report
 }
 
 // applyPresence sets the presence capability for the zone a device is in:
-// present in HomeZoneID or in a zone flagged as home (Zone.Home).
+// present in a zone flagged as home (Zone.Home; the primary zone is one).
 func applyPresence(apply func(string, devices.Availability, string, json.RawMessage) error, zone string, zones []Zone) error {
 	if !hasHome(zones) {
 		// Without a home there is no "at home": say so instead of guessing.
@@ -832,11 +863,10 @@ func applyPresence(apply func(string, devices.Availability, string, json.RawMess
 	return apply(KeyPresence, devices.AvailAvailable, "", onState(inHome(zone, zones)))
 }
 
-// inHome: zone is HomeZoneID or the ID of a zone with Home set.
+// inHome: zone is the ID of a zone with Home set (or the old alias
+// HomeZoneID while a primary zone exists).
 func inHome(zone string, zones []Zone) bool {
-	if zone == HomeZoneID {
-		return true
-	}
+	zone = CanonicalZone(zone, zones)
 	for _, z := range zones {
 		if z.Home && z.ID == zone {
 			return true
@@ -845,8 +875,9 @@ func inHome(zone string, zones []Zone) bool {
 	return false
 }
 
-// ResyncPresence recomputes the presence of every device from its stored
-// zone (after zones or their home flag changed); positions stay as they are.
+// ResyncPresence recomputes the zone value, the labels and the presence of
+// every device from its stored zone (after zones, their names or their
+// home or primary flag changed); positions stay as they are.
 func (s *Service) ResyncPresence(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -859,15 +890,29 @@ func (s *Service) ResyncPresence(ctx context.Context) error {
 		return err
 	}
 	for _, d := range list {
+		// Labels follow a renamed or changed primary zone.
+		if err := s.syncSpecLocked(ctx, d, zones); err != nil {
+			return err
+		}
 		if d.ZoneID == "" {
 			continue
 		}
 		id := d.ID
 		apply := func(key string, avail devices.Availability, reason string, state json.RawMessage) error {
-			err := s.reg.ApplyStateFromPlugin(ctx, devices.MobileAppPluginID, extID(id, key), avail, reason, state, s.now())
-			if errors.Is(err, devices.ErrNotFound) {
+			// A value that is already there is not written again: no event,
+			// so no rule fires for a zone that was merely edited.
+			errs, err := s.reg.ApplyStatesFromPlugin(ctx, devices.MobileAppPluginID, []devices.PluginStateUpdate{
+				{ExternalCapabilityID: extID(id, key), Availability: avail, Reason: reason, Reported: state, At: s.now()}})
+			if err != nil {
+				return err
+			}
+			if errors.Is(errs[0], devices.ErrNotFound) {
 				return nil
 			}
+			return errs[0]
+		}
+		// The zone value: "home" belongs to whichever zone is primary now.
+		if err := apply(KeyZone, devices.AvailAvailable, "", valueState(ZoneValue(CanonicalZone(d.ZoneID, zones), zones))); err != nil {
 			return err
 		}
 		if err := applyPresence(apply, d.ZoneID, zones); err != nil {

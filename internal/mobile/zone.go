@@ -8,7 +8,12 @@ import (
 
 // Zone IDs with a fixed meaning. A Bereich of the zones table has its own ID.
 const (
-	// HomeZoneID is the home of the settings (location.latitude/longitude).
+	// HomeZoneID is the value of the zone capability while a device is in
+	// the primary Bereich. It is a stable alias, no Bereich has this ID:
+	// automations, dashboards and chips compare the zone with "home" (as
+	// they did when the home came from the settings), and the label of the
+	// value is the name of the primary Bereich. Presence at home does not
+	// depend on it (see inHome).
 	HomeZoneID = "home"
 	// AwayZoneID is the value of the zone capability outside every zone.
 	AwayZoneID = "away"
@@ -24,14 +29,18 @@ const (
 	MaxHysteresisM = 100
 )
 
-// Zone is a circle: the home or a Bereich with a location.
+// Zone is a circle: a Bereich with a location.
 type Zone struct {
 	ID        string  `json:"id"`
 	Name      string  `json:"name"`
 	Latitude  float64 `json:"latitude"`
 	Longitude float64 `json:"longitude"`
 	RadiusM   int     `json:"radius_m"`
-	Home      bool    `json:"home"`
+	// Home: whoever is in the zone counts as at home (the primary zone and
+	// every zone flagged as home).
+	Home bool `json:"home"`
+	// Primary: the one primary Bereich (always Home too).
+	Primary bool `json:"primary"`
 }
 
 const earthRadiusM = 6371008.8
@@ -56,7 +65,8 @@ func Haversine(lat1, lon1, lat2, lon2 float64) float64 {
 //   - Hysteresis: the zone the device is in stays its zone until it is
 //     farther than radius + min(accuracy, MaxHysteresisM) away.
 //   - Where several zones apply, the one with the smallest radius wins (a
-//     room inside the garden), then the home, then the ID.
+//     room inside the garden), then the primary one, then a home zone,
+//     then the ID.
 func ResolveZone(current string, lat, lon, accuracyM float64, zones []Zone) string {
 	if accuracyM > MaxAccuracyM {
 		return current
@@ -75,6 +85,12 @@ func ResolveZone(current string, lat, lon, accuracyM float64, zones []Zone) stri
 	slices.SortFunc(in, func(a, b Zone) int {
 		if a.RadiusM != b.RadiusM {
 			return a.RadiusM - b.RadiusM
+		}
+		if a.Primary != b.Primary {
+			if a.Primary {
+				return -1
+			}
+			return 1
 		}
 		if a.Home != b.Home {
 			if a.Home {

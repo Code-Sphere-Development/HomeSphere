@@ -283,6 +283,11 @@ func (s *server) listMyMobileDevices(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	zones, err := s.deps.Mobile.Zones(ctx)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	limit := 3 * s.deps.Mobile.ReportInterval(ctx)
 	now := s.now()
 	out := struct {
@@ -294,7 +299,7 @@ func (s *server) listMyMobileDevices(w http.ResponseWriter, r *http.Request) {
 			ref = *d.ReportedAt
 		}
 		out.Devices = append(out.Devices, mobileDeviceView{ID: d.ID, Name: d.Name, Model: d.Model, OSVersion: d.OSVersion,
-			AppVersion: d.AppVersion, Zone: d.ZoneID, CreatedAt: d.CreatedAt, LastReportAt: d.ReportedAt,
+			AppVersion: d.AppVersion, Zone: mobile.ZoneValue(mobile.CanonicalZone(d.ZoneID, zones), zones), CreatedAt: d.CreatedAt, LastReportAt: d.ReportedAt,
 			Online: d.ReportedAt != nil && now.Sub(ref) <= limit})
 	}
 	writeJSON(w, http.StatusOK, out)

@@ -64,9 +64,14 @@ func tr(locale, key string) string {
 // capabilities with names and labels in the system language. zones are
 // the zones the app knows (their names label the zone capability).
 func deviceSpec(d Device, zones []Zone, locale string) devices.PluginDevice {
+	// "home" is the value of the primary zone and is labelled with its name
+	// (the plain word only while there is none); every other zone is
+	// labelled with its own name.
 	zoneLabels := map[string]any{HomeZoneID: tr(locale, HomeZoneID), AwayZoneID: tr(locale, AwayZoneID)}
 	for _, z := range zones {
-		if !z.Home {
+		if z.Primary {
+			zoneLabels[HomeZoneID] = z.Name
+		} else {
 			zoneLabels[z.ID] = z.Name
 		}
 	}

@@ -34,6 +34,7 @@ type fixture struct {
 	eng   *policy.Engine
 	reg   *devices.Registry
 	st    *settings.Service
+	bus   *events.Bus
 	svc   *Service
 	now   time.Time
 }
@@ -61,7 +62,7 @@ func newFixture(t *testing.T) *fixture {
 	devices.RegisterSettings(st)
 	automations.RegisterSettings(st)
 	RegisterSettings(st)
-	f := &fixture{db: db, ident: ident, pst: pst, eng: eng, reg: reg, st: st,
+	f := &fixture{db: db, ident: ident, pst: pst, eng: eng, reg: reg, st: st, bus: bus,
 		now: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)}
 	f.svc = New(db, reg, pst, st)
 	f.svc.now = func() time.Time { return f.now }
@@ -77,15 +78,16 @@ func (f *fixture) user(t *testing.T, name string) string {
 	return u.ID
 }
 
-func (f *fixture) setHome(t *testing.T, lat, lon float64) {
+// setHome makes a Bereich around the point the primary one (radius 100 m):
+// the home of the phones.
+func (f *fixture) setHome(t *testing.T, lat, lon float64) devices.Zone {
 	t.Helper()
-	ctx := context.Background()
-	if err := f.st.Set(ctx, automations.SettingLatitude, lat); err != nil {
+	r := 100
+	z, err := f.reg.CreateZone(context.Background(), devices.ZoneInput{Name: "Wohnung", Latitude: &lat, Longitude: &lon, RadiusM: &r, IsPrimary: true})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.Set(ctx, automations.SettingLongitude, lon); err != nil {
-		t.Fatal(err)
-	}
+	return z
 }
 
 const appID = "0b3a6f0e-1d2c-4b5a-9c7d-8e9f0a1b2c3d"
@@ -326,7 +328,7 @@ func TestAuthenticateRejectsGarbage(t *testing.T) {
 func TestReportZoneAndPresence(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	f.setHome(t, 52.5, 13.4)
+	home := f.setHome(t, 52.5, 13.4)
 	uid := f.user(t, "collin")
 	r := f.register(t, uid)
 	id := r.Device.ID
@@ -337,7 +339,7 @@ func TestReportZoneAndPresence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.ReportIntervalS != 900 || len(res.Zones) != 1 || !res.Zones[0].Home || res.Zones[0].RadiusM != 100 || res.Zones[0].ID != "home" {
+	if res.ReportIntervalS != 900 || len(res.Zones) != 1 || !res.Zones[0].Home || res.Zones[0].RadiusM != 100 || res.Zones[0].ID != home.ID || !res.Zones[0].Primary {
 		t.Fatalf("result %+v", res)
 	}
 	if m, _ := f.state(t, id, KeyZone); m["value"] != HomeZoneID {
@@ -396,7 +398,7 @@ func TestReportZoneAndPresence(t *testing.T) {
 		t.Fatalf("presence %v", m)
 	}
 	d, _ := f.svc.Get(ctx, id)
-	if d.ZoneID != HomeZoneID || d.LocationAt == nil || !d.LocationAt.Equal(f.now) {
+	if d.ZoneID != home.ID || d.LocationAt == nil || !d.LocationAt.Equal(f.now) {
 		t.Fatalf("stored %+v", d)
 	}
 }
@@ -404,8 +406,9 @@ func TestReportZoneAndPresence(t *testing.T) {
 func TestReportUsesZonesOfTheBereiche(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	f.setHome(t, 52.5, 13.4)
-	if err := f.st.Set(ctx, automations.SettingRadius, 250); err != nil {
+	home := f.setHome(t, 52.5, 13.4)
+	r250 := 250
+	if err := f.reg.UpdateZone(ctx, home.ID, devices.ZonePatch{RadiusM: &r250}); err != nil {
 		t.Fatal(err)
 	}
 	office, err := f.reg.CreateZone(ctx, devices.ZoneInput{Name: "Büro", Latitude: fp(52.6), Longitude: fp(13.4), RadiusM: new(int)})
@@ -427,7 +430,7 @@ func TestReportUsesZonesOfTheBereiche(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(zones) != 2 || zones[0].ID != HomeZoneID || zones[0].RadiusM != 250 || zones[1].ID != office.ID || zones[1].Home || zones[1].RadiusM != 200 {
+	if len(zones) != 2 || zones[0].ID != home.ID || !zones[0].Primary || !zones[0].Home || zones[0].RadiusM != 250 || zones[1].ID != office.ID || zones[1].Home || zones[1].RadiusM != 200 {
 		t.Fatalf("zones %+v", zones)
 	}
 	if _, err := f.svc.Report(ctx, r.Device.ID, ReportInput{Location: loc(52.6, 13.4, 10, f.now)}); err != nil {

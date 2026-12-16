@@ -11,7 +11,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"smarthome/internal/automations"
 	"smarthome/internal/devices"
 	"smarthome/internal/maptiles"
 	"smarthome/internal/policy"
@@ -28,7 +27,7 @@ const tileCacheSeconds = 7 * 24 * 3600
 // mapTilePath is the template the web interface gives its map layer.
 const mapTilePath = "/api/v1/map/tiles/{z}/{x}/{y}.png"
 
-// mapZoneView is a zone or the home as the map draws it.
+// mapZoneView is a zone as the map draws it.
 type mapZoneView struct {
 	ID        string  `json:"id"`
 	Name      string  `json:"name"`
@@ -37,6 +36,7 @@ type mapZoneView struct {
 	Longitude float64 `json:"longitude"`
 	RadiusM   int     `json:"radius_m"`
 	IsHome    bool    `json:"is_home"`
+	IsPrimary bool    `json:"is_primary"`
 }
 
 // mapRoutes registers the endpoints for signed-in users and tokens.
@@ -52,7 +52,7 @@ func (s *server) mapRoutes(r chi.Router) {
 
 // mapConfig tells the map what it draws besides the devices: whether it is
 // on, whether it is the vector map (the image tile address is then its
-// fallback), the tile address, the attribution and the zones with the home. Zones
+// fallback), the tile address, the attribution and the zones. Zones
 // are for administrators and for viewers who may see at least one device
 // with a location; others get none.
 func (s *server) mapConfig(w http.ResponseWriter, r *http.Request) {
@@ -103,29 +103,14 @@ func seesLocation(list []devices.DeviceView) bool {
 	return false
 }
 
-// mapZones lists the home of the settings (if set) and the zones with a
-// location, by name: id, name, icon, centre and radius, nothing else.
+// mapZones lists the zones with a location, the primary one first, then by
+// name: id, name, icon, centre and radius, nothing else.
 func (s *server) mapZones(r *http.Request) ([]mapZoneView, error) {
-	ctx := r.Context()
-	out := []mapZoneView{}
-	var lat, lon float64
-	if err := s.deps.Settings.GetJSON(ctx, automations.SettingLatitude, &lat); err != nil {
-		return nil, err
-	}
-	if err := s.deps.Settings.GetJSON(ctx, automations.SettingLongitude, &lon); err != nil {
-		return nil, err
-	}
-	if lat != 0 || lon != 0 {
-		radius, err := s.deps.Settings.GetInt(ctx, automations.SettingRadius)
-		if err != nil || radius < automations.MinRadius {
-			radius = automations.DefaultRadius
-		}
-		out = append(out, mapZoneView{ID: "home", Latitude: lat, Longitude: lon, RadiusM: radius, IsHome: true})
-	}
-	list, err := s.deps.Devices.ListZones(ctx)
+	list, err := s.deps.Devices.ListZones(r.Context()) // primary first, then by name
 	if err != nil {
 		return nil, err
 	}
+	out := []mapZoneView{}
 	for _, z := range list {
 		if z.Latitude == nil || z.Longitude == nil {
 			continue
@@ -134,7 +119,7 @@ func (s *server) mapZones(r *http.Request) ([]mapZoneView, error) {
 		if z.RadiusM != nil {
 			radius = *z.RadiusM
 		}
-		out = append(out, mapZoneView{ID: z.ID, Name: z.Name, Icon: z.Icon, Latitude: *z.Latitude, Longitude: *z.Longitude, RadiusM: radius, IsHome: z.IsHome})
+		out = append(out, mapZoneView{ID: z.ID, Name: z.Name, Icon: z.Icon, Latitude: *z.Latitude, Longitude: *z.Longitude, RadiusM: radius, IsHome: z.IsHome, IsPrimary: z.IsPrimary})
 	}
 	return out, nil
 }

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"smarthome/internal/automations"
 	"smarthome/internal/devices"
 )
 
@@ -39,12 +38,12 @@ func (e *env) registerApp(b *browser, name, app string) (id, token string) {
 	return r.body["device_id"].(string), r.body["token"].(string)
 }
 
+// setHome makes a Bereich "Wohnung" (radius 100 m) around the point the
+// primary one: the home of the phones.
 func (e *env) setHome(lat, lon float64) {
 	e.t.Helper()
-	if err := e.settings.Set(context.Background(), automations.SettingLatitude, lat); err != nil {
-		e.t.Fatal(err)
-	}
-	if err := e.settings.Set(context.Background(), automations.SettingLongitude, lon); err != nil {
+	r := 100
+	if _, err := e.devices.CreateZone(context.Background(), devices.ZoneInput{Name: "Wohnung", Latitude: &lat, Longitude: &lon, RadiusM: &r, IsPrimary: true}); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -94,7 +93,7 @@ func TestMobileRegister(t *testing.T) {
 		t.Fatalf("zones %v", zones)
 	}
 	z := zones[0].(map[string]any)
-	if z["id"] != "home" || z["home"] != true || z["radius_m"] != float64(100) || z["latitude"] != 52.5 || z["longitude"] != 13.4 || z["name"] == "" {
+	if z["id"] == "home" || z["id"] == "" || z["home"] != true || z["primary"] != true || z["radius_m"] != float64(100) || z["latitude"] != 52.5 || z["longitude"] != 13.4 || z["name"] != "Wohnung" {
 		t.Fatalf("zone %v", z)
 	}
 	if cc := r.header.Get("Cache-Control"); cc != "no-store" {

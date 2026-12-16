@@ -158,7 +158,7 @@ func TestMapZonesRights(t *testing.T) {
 
 	r := admin.do("GET", "/api/v1/map/config", nil)
 	zones := listOf(r, "zones")
-	if r.status != 200 || len(zones) != 2 || zones[0]["id"] != "home" || zones[0]["is_home"] != true || zones[1]["name"] != "Arbeit" || zones[1]["radius_m"] != float64(200) {
+	if r.status != 200 || len(zones) != 2 || zones[0]["id"] == "home" || zones[0]["name"] != "Wohnung" || zones[0]["is_home"] != true || zones[0]["is_primary"] != true || zones[1]["is_primary"] != false || zones[1]["name"] != "Arbeit" || zones[1]["radius_m"] != float64(200) {
 		t.Fatalf("admin zones: %d %s", r.status, r.raw)
 	}
 	if strings.Contains(string(r.raw), "Geheimweg") || strings.Contains(string(r.raw), "Ohne Ort") {
