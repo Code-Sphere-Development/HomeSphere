@@ -2,12 +2,12 @@ import { ApiError } from '$lib/api';
 import { t } from '$lib/i18n';
 import { isGoDuration } from './duration';
 
-export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'json' | 'number' | 'timezone' | 'url' | 'bool' | 'time';
+export type SettingKind = 'duration' | 'int' | 'lines' | 'text' | 'locale' | 'json' | 'number' | 'price' | 'timezone' | 'url' | 'bool' | 'time';
 
 export interface SettingDef {
   key: string;
   kind: SettingKind;
-  group: 'general' | 'access' | 'security' | 'retention' | 'plugins' | 'backup' | 'location' | 'tasks' | 'apps';
+  group: 'general' | 'access' | 'security' | 'retention' | 'plugins' | 'backup' | 'location' | 'tasks' | 'apps' | 'energy';
   /** It has a hint of its own (admin.settings.key_hints.<key>), shown with that of its kind. */
   hint?: boolean;
 }
@@ -43,13 +43,15 @@ export const SETTINGS: SettingDef[] = [
   { key: 'tasks.done_visible_days', kind: 'int', group: 'tasks', hint: true },
   { key: 'tasks.history_days', kind: 'int', group: 'tasks', hint: true },
   { key: 'tasks.default_reminder_time', kind: 'time', group: 'tasks', hint: true },
-  { key: 'apps.platform_url', kind: 'url', group: 'apps' }
+  { key: 'apps.platform_url', kind: 'url', group: 'apps' },
+  { key: 'energy.price_ct_per_kwh', kind: 'price', group: 'energy', hint: true }
 ];
 
 /** Editable text of a setting's JSON value. */
 export function toText(def: SettingDef, v: unknown): string {
   if (def.kind === 'lines') return Array.isArray(v) ? v.join('\n') : '';
   if (def.kind === 'json') return JSON.stringify(v ?? {}, null, 2);
+  if (def.kind === 'price') return typeof v === 'number' && v > 0 ? String(v) : ''; // 0 = no price
   return v === null || v === undefined ? '' : String(v);
 }
 
@@ -66,6 +68,13 @@ export function fromText(def: SettingDef, text: string): { ok: true; value: unkn
       const s = text.trim().replace(',', '.');
       const n = Number(s);
       return s !== '' && Number.isFinite(n) ? { ok: true, value: n } : { ok: false, error: t('admin.settings.err_number') };
+    }
+    case 'price': {
+      // Empty = no price (the core stores 0); a decimal comma is fine.
+      const s = text.trim().replace(',', '.');
+      if (s === '') return { ok: true, value: 0 };
+      const n = Number(s);
+      return Number.isFinite(n) && n >= 0 ? { ok: true, value: n } : { ok: false, error: t('admin.settings.err_number') };
     }
     case 'bool':
       return { ok: true, value: text === 'true' };

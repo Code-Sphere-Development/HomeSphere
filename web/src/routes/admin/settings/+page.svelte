@@ -19,7 +19,7 @@
   const act = new Act();
 
   // The backup plan lives on the backup page, the location has a card of its own.
-  const groups = ['general', 'access', 'security', 'retention', 'plugins', 'tasks', 'apps'] as const;
+  const groups = ['general', 'access', 'security', 'retention', 'plugins', 'tasks', 'energy', 'apps'] as const;
   const defs = SETTINGS.filter((d) => d.group !== 'backup' && d.group !== 'location');
 
   function adopt(settings: Record<string, unknown>) {
@@ -102,7 +102,7 @@
             {:else if d.kind === 'locale'}
               <select form="settings-form" bind:value={texts[d.key]}><option value="de">Deutsch</option><option value="en">English</option></select>
             {:else}
-              <input form="settings-form" bind:value={texts[d.key]} inputmode={d.kind === 'int' ? 'numeric' : d.kind === 'number' ? 'decimal' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} />
+              <input form="settings-form" bind:value={texts[d.key]} inputmode={d.kind === 'int' ? 'numeric' : d.kind === 'number' || d.kind === 'price' ? 'decimal' : 'text'} autocomplete="off" aria-invalid={fieldErrors[d.key] ? 'true' : undefined} />
             {/if}
             <span class="meta">{t(`admin.settings.hints.${d.kind}`)}</span>
             {#if d.hint}<span class="meta">{t(`admin.settings.key_hints.${d.key}`)}</span>{/if}

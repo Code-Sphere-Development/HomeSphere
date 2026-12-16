@@ -52,6 +52,18 @@ test('apps.platform_url is a trimmed text setting of its own group', () => {
   expect(body).toEqual({ 'apps.platform_url': 'https://home.example.org' });
 });
 
+test('energy.price_ct_per_kwh: decimal comma, empty = no price (0), negative refused', () => {
+  const def = SETTINGS.find((d) => d.key === 'energy.price_ct_per_kwh');
+  expect(def).toMatchObject({ kind: 'price', group: 'energy' });
+  const key = 'energy.price_ct_per_kwh';
+  expect(changedSettings(SETTINGS, { [key]: 0 }, { [key]: ' 33,5 ' }).body).toEqual({ [key]: 33.5 });
+  // 0 is shown empty, and emptying the field sets 0.
+  expect(changedSettings(SETTINGS, { [key]: 0 }, { [key]: '' }).body).toEqual({});
+  expect(changedSettings(SETTINGS, { [key]: 33.5 }, { [key]: '' }).body).toEqual({ [key]: 0 });
+  expect(Object.keys(changedSettings(SETTINGS, { [key]: 0 }, { [key]: '-1' }).errors)).toEqual([key]);
+  expect(Object.keys(changedSettings(SETTINGS, { [key]: 0 }, { [key]: 'teuer' }).errors)).toEqual([key]);
+});
+
 test('security.require_admin_2fa is a boolean checkbox setting, sent as true/false', () => {
   const def = SETTINGS.find((d) => d.key === 'security.require_admin_2fa');
   expect(def).toMatchObject({ kind: 'bool', group: 'security' });

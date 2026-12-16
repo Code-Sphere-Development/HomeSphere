@@ -2088,7 +2088,8 @@
         "plugins": "Plugins",
         "location": "Standort und Zeit",
         "apps": "Apps",
-        "tasks": "Aufgaben"
+        "tasks": "Aufgaben",
+        "energy": "Energie"
       },
       "keys": {
         "trusted_proxies": "Vertrauenswürdige Proxys",
@@ -2126,6 +2127,9 @@
         "apps": {
           "platform_url": "Öffentliche Adresse der Plattform"
         },
+        "energy": {
+          "price_ct_per_kwh": "Strompreis (ct pro kWh, leer = keine Kosten)"
+        },
         "tasks": {
           "done_visible_days": "Erledigte einmalige Aufgaben sichtbar (Tage)",
           "history_days": "Erledigungsverlauf aufbewahren (Tage)",
@@ -2133,6 +2137,9 @@
         }
       },
       "key_hints": {
+        "energy": {
+          "price_ct_per_kwh": "Das Energie-Dashboard rechnet damit Kosten aus (Verbrauch × aktueller Preis, ohne Preisverlauf). Ohne Preis entfallen Kosten und Euro-Angaben."
+        },
         "plugin_locale": "Sprache für Gerätenamen und Meldungen der Plugins. Beim Wechsel starten die Plugins neu; Namen, die du selbst vergeben hast, bleiben.",
         "security": {
           "require_admin_2fa": "Empfohlen, sobald die Plattform von außen erreichbar ist."
@@ -2151,6 +2158,7 @@
         "locale": "Sprache",
         "json": "JSON-Objekt",
         "number": "Dezimalzahl, z. B. 52.52",
+        "price": "Dezimalzahl ab 0, z. B. 33,5 – oder leer",
         "timezone": "IANA-Zeitzone oder leer",
         "url": "Nur für Apps mit eigenem Hostnamen nötig, z. B. https://home.example.org",
         "time": "Uhrzeit im Format HH:MM"
