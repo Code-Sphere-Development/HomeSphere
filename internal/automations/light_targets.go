@@ -20,8 +20,8 @@ type AreaCapabilities interface {
 // lightTargets returns the light capabilities an action reaches: the lights
 // of the room (AreaID) or the lights behind CapabilityID (the light itself,
 // or the member lights of a group, one by one). fanout is true for a room or
-// a group, where lights the owner may not see are left out unnoticed and
-// those the owner may only see are skipped instead of refused.
+// a group, where lights that are not visible (a disabled device) are left out
+// unnoticed.
 func (r *runner) lightTargets(ctx context.Context, n *Node) (caps []string, fanout bool, err error) {
 	var ids []string
 	if n.AreaID != "" {
@@ -69,9 +69,9 @@ func (r *runner) targetFailure(path, typ string, err error) bool {
 	return false
 }
 
-// eachLight runs do on every light of a room or group the owner may control
-// (path.targets[i]); lights the owner may not see are left out, those the
-// owner may only see are skipped with a step. A named single light is run as
+// eachLight runs do on every light of a room or group the rule may control
+// (path.targets[i]); lights that are not visible are left out, those that
+// cannot be controlled are skipped with a step. A named single light is run as
 // it is (path itself), so the usual refusals show. It returns false if do
 // failed on one, and records a skipped step if there was nothing to do.
 func (r *runner) eachLight(ctx context.Context, n *Node, path string, do func(path, capID string, fanout bool) bool) bool {
@@ -93,7 +93,7 @@ func (r *runner) eachLight(ctx context.Context, n *Node, path string, do func(pa
 		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, r.actor, id)
 		switch {
 		case err != nil || lv < policy.LevelView:
-			continue // not the owner's to know
+			continue // not visible (a disabled device)
 		case lv < policy.LevelControl:
 			r.add(Step{Path: p, Type: n.Type, CapabilityID: id, Result: StepSkipped, Reason: ReasonNoRight})
 			continue
@@ -115,7 +115,7 @@ func (r *runner) eachLight(ctx context.Context, n *Node, path string, do func(pa
 	return ok
 }
 
-// areaCommand sends a light command to every light of a room the owner may
+// areaCommand sends a light command to every light of a room the rule may
 // control; each goes through the usual command path (security and PIN
 // re-check, manual override, flapping, audit).
 func (r *runner) areaCommand(ctx context.Context, n *Node, path string) bool {

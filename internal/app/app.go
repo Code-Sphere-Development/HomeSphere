@@ -370,7 +370,7 @@ func New(cfg Config) (*App, error) {
 		}
 		return len(lists) > 0
 	})
-	a.taskAuto = tasks.NewAutomations(a.tasks, policy.NewIdentityLookup(a.identity), a.bus, nil,
+	a.taskAuto = tasks.NewAutomations(a.tasks, a.bus, nil,
 		tasks.ReminderTimeSetting(a.settings))
 	// Calendars: CalDAV accounts and ICS subscriptions; the sync runs in
 	// Run, times are read in the home's time zone. Passwords are sealed
@@ -380,7 +380,7 @@ func New(cfg Config) (*App, error) {
 	a.calendarSvc = calendar.NewService(a.calendars, a.bus, realClock{},
 		func() *time.Location { return geo().Loc }, calendar.DefaultClientFactory)
 	a.calendarSvc.UseProvider(a.host)
-	a.calendarAuto = calendar.NewAutomations(a.calendars, policy.NewIdentityLookup(a.identity), a.bus, realClock{},
+	a.calendarAuto = calendar.NewAutomations(a.calendars, a.bus, realClock{},
 		func() *time.Location { return geo().Loc })
 	// The Kalender dashboard is open to everyone who sees a calendar
 	// (spec §11); its widgets ask with the viewer's own rights.
@@ -433,7 +433,6 @@ func New(cfg Config) (*App, error) {
 		Devices:  a.devices,
 		Bus:      a.bus,
 		Helpers:  a.helpers,
-		Users:    policy.NewIdentityLookup(a.identity),
 		Geo:      geo,
 		Audit:    a.audit,
 		MQTT:     a.mqtt,
@@ -1202,14 +1201,17 @@ func (a *App) createDefaultRules(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The rules have no owner; the language of their texts is the first
+	// administrator's, so nothing is created before one exists (the setup).
 	var in automations.DefaultsInput
+	found := false
 	for _, u := range users {
 		if u.IsAdmin && !u.Disabled && u.Kind == identity.KindPerson {
-			in.OwnerUserID, in.Locale = u.ID, u.Locale
+			in.Locale, found = u.Locale, true
 			break
 		}
 	}
-	if in.OwnerUserID == "" {
+	if !found {
 		return nil
 	}
 	caps, err := a.devices.HealthSnapshot(ctx)

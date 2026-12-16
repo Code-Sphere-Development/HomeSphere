@@ -8,20 +8,7 @@ import (
 
 	"smarthome/internal/automations"
 	"smarthome/internal/events"
-	"smarthome/internal/identity"
-	"smarthome/internal/policy"
 )
-
-// fakeUsers is a policy.UserLookup; unknown ids are identity.ErrNotFound.
-type fakeUsers map[string]policy.Subject
-
-func (u fakeUsers) GetSubject(_ context.Context, id string) (policy.Subject, error) {
-	s, ok := u[id]
-	if !ok {
-		return policy.Subject{}, identity.ErrNotFound
-	}
-	return s, nil
-}
 
 // calFire is one trigger occurrence a watch received.
 type calFire struct {
@@ -32,16 +19,15 @@ type calFire struct {
 type autoFixture struct {
 	*fixture
 	clock *testClock
-	users fakeUsers
 	loc   *time.Location
 	auto  *Automations
 	fam   Calendar
 	fires chan calFire
 }
 
-// newAutoFixture: calendar "Familie" where vu has view and eu edit, users
-// admin (administrator) and nu (no entry); the clock at 2026-11-24 10:00
-// UTC, the platform zone UTC.
+// newAutoFixture: calendar "Familie" where vu has view and eu edit (rules
+// ignore these entries: they run as the system); the clock at 2026-11-24
+// 10:00 UTC, the platform zone UTC.
 func newAutoFixture(t *testing.T) *autoFixture {
 	f := &autoFixture{fixture: newFixture(t), loc: time.UTC, fires: make(chan calFire, 64)}
 	f.clock = &testClock{now: f.now}
@@ -49,8 +35,6 @@ func newAutoFixture(t *testing.T) *autoFixture {
 	for _, id := range []string{"vu", "eu", "nu", "admin"} {
 		f.user(id)
 	}
-	f.users = fakeUsers{"vu": {UserID: "vu"}, "eu": {UserID: "eu"}, "nu": {UserID: "nu"},
-		"admin": {UserID: "admin", IsAdmin: true}}
 	f.fam = f.calendar("Familie")
 	f.setAccess(f.fam, AccessEntry{UserID: "vu", Level: LevelView}, AccessEntry{UserID: "eu", Level: LevelEdit})
 	f.restart()
@@ -59,7 +43,7 @@ func newAutoFixture(t *testing.T) *autoFixture {
 
 // restart replaces the bridge by a new one (a restart of the core).
 func (f *autoFixture) restart() {
-	f.auto = NewAutomations(f.st, f.users, nil, f.clock, func() *time.Location { return f.loc })
+	f.auto = NewAutomations(f.st, nil, f.clock, func() *time.Location { return f.loc })
 }
 
 func (f *autoFixture) setAccess(c Calendar, entries ...AccessEntry) {
@@ -80,11 +64,11 @@ func (f *autoFixture) events(c Calendar, objs ...Object) {
 	}
 }
 
-// arm arms node n as trigger 0 of rule id owned by owner.
-func (f *autoFixture) arm(id, owner string, n automations.Node) func() {
+// arm arms node n as trigger 0 of rule id.
+func (f *autoFixture) arm(id string, n automations.Node) func() {
 	f.t.Helper()
 	n.Type = "calendar_event"
-	stop, ok := f.auto.Arm(automations.Automation{ID: id, OwnerUserID: owner}, 0, n, func(info automations.TriggerInfo) {
+	stop, ok := f.auto.Arm(automations.Automation{ID: id}, 0, n, func(info automations.TriggerInfo) {
 		f.fires <- calFire{id, info}
 	})
 	if !ok {
@@ -168,9 +152,9 @@ func TestCalendarTriggerStartOffset(t *testing.T) {
 	f.events(f.fam,
 		Object{Href: "a.ics", UID: "a", ICS: vevent("a", "Zahnarzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z", "LOCATION:Praxis")},
 		Object{Href: "b.ics", UID: "b", ICS: vevent("b", "Sport", "DTSTART:20261124T150000Z", "DTEND:20261124T160000Z")})
-	f.arm("before", "vu", automations.Node{Edge: "start", OffsetMin: -30})
-	f.arm("after", "vu", automations.Node{Edge: "start", OffsetMin: 15, Match: "ZAHN"})
-	f.arm("end", "vu", automations.Node{Edge: "end", CalendarIDs: []string{f.fam.ID}})
+	f.arm("before", automations.Node{Edge: "start", OffsetMin: -30})
+	f.arm("after", automations.Node{Edge: "start", OffsetMin: 15, Match: "ZAHN"})
+	f.arm("end", automations.Node{Edge: "end", CalendarIDs: []string{f.fam.ID}})
 
 	next, err := f.auto.checkDue(f.ctx)
 	if err != nil || !next.Equal(utc(24, 11, 0)) {
@@ -207,7 +191,7 @@ func TestCalendarTriggerStartOffset(t *testing.T) {
 	f.loc, _ = time.LoadLocation("Europe/Berlin")
 	f.events(f.fam, Object{Href: "c.ics", UID: "c", ICS: vevent("c", "Kino", "DTSTART:20261125T190000Z", "DTEND:20261125T210000Z")})
 	f.restart()
-	f.arm("berlin", "vu", automations.Node{Edge: "start"})
+	f.arm("berlin", automations.Node{Edge: "start"})
 	fs = f.at(utc(25, 19, 0))
 	wantRules(t, fs, "berlin")
 	wantVars(t, fs[0], map[string]any{"start": "2026-11-25T20:00:00+01:00", "end": "2026-11-25T22:00:00+01:00"})
@@ -219,9 +203,9 @@ func TestCalendarTriggerStartOffset(t *testing.T) {
 func TestCalendarTriggerRun(t *testing.T) {
 	f := newAutoFixture(t)
 	bus := events.New()
-	f.auto = NewAutomations(f.st, f.users, bus, f.clock, nil)
+	f.auto = NewAutomations(f.st, bus, f.clock, nil)
 	f.events(f.fam, Object{Href: "a.ics", UID: "a", ICS: vevent("a", "Zahnarzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z")})
-	f.arm("r", "vu", automations.Node{Edge: "start", OffsetMin: -30})
+	f.arm("r", automations.Node{Edge: "start", OffsetMin: -30})
 	ctx, cancel := context.WithCancel(f.ctx)
 	done := make(chan struct{})
 	go func() { f.auto.Run(ctx); close(done) }()
@@ -258,8 +242,8 @@ func TestCalendarTriggerEndAllDay(t *testing.T) {
 	f.loc, _ = time.LoadLocation("Europe/Berlin")
 	f.restart()
 	f.events(f.fam, Object{Href: "u.ics", UID: "u", ICS: vevent("u", "Urlaub", "DTSTART;VALUE=DATE:20261125", "DTEND;VALUE=DATE:20261127")})
-	f.arm("end", "vu", automations.Node{Edge: "end", OffsetMin: -60})
-	f.arm("start", "vu", automations.Node{Edge: "start", Match: "urlaub"})
+	f.arm("end", automations.Node{Edge: "end", OffsetMin: -60})
+	f.arm("start", automations.Node{Edge: "start", Match: "urlaub"})
 
 	// All-day: 00:00 to 24:00 platform time, i.e. 25.11. 00:00 CET
 	// (24.11. 23:00 UTC) to 27.11. 00:00 CET (26.11. 23:00 UTC).
@@ -282,19 +266,19 @@ func TestCalendarTriggerEndAllDay(t *testing.T) {
 func TestCalendarTriggerNoDoubleAfterRestart(t *testing.T) {
 	f := newAutoFixture(t)
 	f.events(f.fam, Object{Href: "a.ics", UID: "a", ICS: vevent("a", "Zahnarzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z")})
-	f.arm("r", "vu", automations.Node{Edge: "start"})
+	f.arm("r", automations.Node{Edge: "start"})
 	wantRules(t, f.at(utc(24, 12, 0)), "r")
 
 	// Restart two minutes later: the fire time is within the catch-up
 	// window but logged, so it does not fire again.
 	f.restart()
-	f.arm("r", "vu", automations.Node{Edge: "start"})
+	f.arm("r", automations.Node{Edge: "start"})
 	if fs := f.at(utc(24, 12, 2)); len(fs) != 0 {
 		t.Fatalf("fired again after a restart: %+v", fs)
 	}
 	// A rule that had not fired yet (the core was down at 12:00) catches
 	// up within five minutes.
-	f.arm("other", "vu", automations.Node{Edge: "start"})
+	f.arm("other", automations.Node{Edge: "start"})
 	wantRules(t, f.at(utc(24, 12, 4)), "other")
 	if n := f.logRows("r"); n != 1 {
 		t.Fatalf("%d log rows, want 1", n)
@@ -304,7 +288,7 @@ func TestCalendarTriggerNoDoubleAfterRestart(t *testing.T) {
 func TestCalendarTriggerNoDoubleAfterSync(t *testing.T) {
 	f := newAutoFixture(t)
 	f.events(f.fam, Object{Href: "a.ics", UID: "a", ICS: vevent("a", "Zahnarzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z")})
-	f.arm("r", "vu", automations.Node{Edge: "start"})
+	f.arm("r", automations.Node{Edge: "start"})
 	wantRules(t, f.at(utc(24, 12, 0)), "r")
 	// A sync replaces the occurrences (new etag, changed title, same time
 	// and occ_key): nothing fires again.
@@ -330,7 +314,7 @@ func TestCalendarTriggerNoCatchUpAfterFiveMinutes(t *testing.T) {
 	f := newAutoFixture(t)
 	f.events(f.fam, Object{Href: "a.ics", UID: "a", ICS: vevent("a", "Zahnarzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z")})
 	// The core comes up at 12:05:01: 12:00 lies more than five minutes back.
-	f.arm("late", "vu", automations.Node{Edge: "start"})
+	f.arm("late", automations.Node{Edge: "start"})
 	if fs := f.at(utc(24, 12, 5).Add(time.Second)); len(fs) != 0 {
 		t.Fatalf("caught up after more than five minutes: %+v", fs)
 	}
@@ -339,7 +323,7 @@ func TestCalendarTriggerNoCatchUpAfterFiveMinutes(t *testing.T) {
 	}
 	// Exactly five minutes still fires.
 	f.restart()
-	f.arm("edge", "vu", automations.Node{Edge: "start"})
+	f.arm("edge", automations.Node{Edge: "start"})
 	wantRules(t, f.at(utc(24, 12, 5)), "edge")
 }
 
@@ -348,7 +332,7 @@ func TestCalendarTriggerMovedFiresAtNewTime(t *testing.T) {
 	f.events(f.fam,
 		Object{Href: "a.ics", UID: "a", ICS: vevent("a", "Zahnarzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z")},
 		Object{Href: "b.ics", UID: "b", ICS: vevent("b", "Sport", "DTSTART:20261124T150000Z", "DTEND:20261124T160000Z")})
-	f.arm("r", "vu", automations.Node{Edge: "start", OffsetMin: -30})
+	f.arm("r", automations.Node{Edge: "start", OffsetMin: -30})
 	wantRules(t, f.at(utc(24, 11, 30)), "r")
 
 	// a is moved after it fired, b before: each fires at its new time,
@@ -375,10 +359,10 @@ func TestCalendarTriggerMovedFiresAtNewTime(t *testing.T) {
 
 	// The offset is edited (re-armed): the new fire time fires.
 	f.events(f.fam, Object{Href: "c.ics", UID: "c", ICS: vevent("c", "Kino", "DTSTART:20261124T200000Z", "DTEND:20261124T210000Z")})
-	stop := f.arm("o", "vu", automations.Node{Edge: "start", OffsetMin: -60})
+	stop := f.arm("o", automations.Node{Edge: "start", OffsetMin: -60})
 	wantRules(t, f.at(utc(24, 19, 0)), "o")
 	stop()
-	f.arm("o", "vu", automations.Node{Edge: "start", OffsetMin: -10})
+	f.arm("o", automations.Node{Edge: "start", OffsetMin: -10})
 	wantRules(t, f.at(utc(24, 19, 30)), "r")
 	wantRules(t, f.at(utc(24, 19, 50)), "o")
 }
@@ -388,7 +372,7 @@ func TestCalendarTriggerCancelledDropped(t *testing.T) {
 	f.events(f.fam,
 		Object{Href: "a.ics", UID: "a", ICS: vevent("a", "Zahnarzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z")},
 		Object{Href: "b.ics", UID: "b", ICS: vevent("b", "Sport", "DTSTART:20261124T150000Z", "DTEND:20261124T160000Z")})
-	f.arm("r", "vu", automations.Node{Edge: "start"})
+	f.arm("r", automations.Node{Edge: "start"})
 	if next, err := f.auto.checkDue(f.ctx); err != nil || !next.Equal(utc(24, 11, 0)) {
 		t.Fatalf("next %v %v", next, err)
 	}
@@ -405,135 +389,90 @@ func TestCalendarTriggerCancelledDropped(t *testing.T) {
 	}
 }
 
-func TestCalendarTriggerPrivateMatchNeedsEdit(t *testing.T) {
+// Rules run as the system: a private event is matched by its title and
+// its title and location are in the trigger variables.
+func TestCalendarTriggerPrivateEventsAreVisibleToRules(t *testing.T) {
 	f := newAutoFixture(t)
 	f.events(f.fam, Object{Href: "p.ics", UID: "p", ICS: vevent("p", "Arzt Therapie", "DTSTART:20261124T120000Z",
 		"DTEND:20261124T130000Z", "LOCATION:Praxis", "CLASS:PRIVATE")})
-	f.arm("view-match", "vu", automations.Node{Edge: "start", Match: "arzt"})
-	f.arm("view-other", "vu", automations.Node{Edge: "start", Match: "kino"})
-	f.arm("view-all", "vu", automations.Node{Edge: "start"})
-	f.arm("edit-match", "eu", automations.Node{Edge: "start", Match: "arzt"})
-	f.arm("admin-match", "admin", automations.Node{Edge: "start", Match: "therapie"})
-	f.arm("none", "nu", automations.Node{Edge: "start"})
+	f.arm("match", automations.Node{Edge: "start", Match: "arzt"})
+	f.arm("other", automations.Node{Edge: "start", Match: "kino"})
+	f.arm("all", automations.Node{Edge: "start"})
 	fs := f.at(utc(24, 12, 0))
-	wantRules(t, fs, "view-all", "edit-match", "admin-match")
+	wantRules(t, fs, "match", "all")
 	for _, x := range fs {
-		switch x.rule {
-		case "view-all":
-			// Below edit: time yes, title and location no.
-			wantVars(t, x, map[string]any{"title": "", "location": "", "calendar": "Familie", "start": "2026-11-24T12:00:00Z"})
-		default:
-			wantVars(t, x, map[string]any{"title": "Arzt Therapie", "location": "Praxis"})
-		}
+		wantVars(t, x, map[string]any{"title": "Arzt Therapie", "location": "Praxis", "calendar": "Familie", "start": "2026-11-24T12:00:00Z"})
 	}
-	if n := f.logRows("view-match"); n != 0 {
-		t.Fatalf("%d log rows for a private event the owner cannot read", n)
+	if n := f.logRows("other"); n != 0 {
+		t.Fatalf("%d log rows for a filter that does not match", n)
 	}
 }
 
-func TestCalendarTriggerOwnerLostView(t *testing.T) {
+// Rules see every calendar, whoever has access to it.
+func TestCalendarTriggerSeesEveryCalendar(t *testing.T) {
 	f := newAutoFixture(t)
-	other := f.calendar("Arbeit")
-	f.setAccess(other, AccessEntry{UserID: "vu", Level: LevelView})
+	other := f.calendar("Arbeit") // nobody has access
 	f.events(f.fam, Object{Href: "a.ics", UID: "a", ICS: vevent("a", "Zahnarzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z")})
 	f.events(other, Object{Href: "b.ics", UID: "b", ICS: vevent("b", "Meeting", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z")})
-	f.arm("listed", "vu", automations.Node{Edge: "start", CalendarIDs: []string{f.fam.ID}})
-	f.arm("all", "vu", automations.Node{Edge: "start"})
+	f.arm("listed", automations.Node{Edge: "start", CalendarIDs: []string{other.ID}})
+	f.arm("all", automations.Node{Edge: "start"})
 	if next, err := f.auto.checkDue(f.ctx); err != nil || !next.Equal(utc(24, 11, 0)) {
 		t.Fatalf("next %v %v", next, err)
 	}
-	// vu loses view on Familie before the fire time: no fire, no log row
-	// for its event; the other calendar still counts for "all".
+	// Access removed from the family calendar: no difference.
 	f.setAccess(f.fam)
 	fs := f.at(utc(24, 12, 0))
-	wantRules(t, fs, "all")
-	if fs[0].info.Detail["calendar_id"] != other.ID {
-		t.Fatalf("fire %+v", fs[0])
+	count := map[string]int{}
+	for _, x := range fs {
+		count[x.rule]++
 	}
-	if n := f.logRows("listed"); n != 0 {
-		t.Fatalf("%d log rows", n)
+	if len(fs) != 3 || count["listed"] != 1 || count["all"] != 2 {
+		t.Fatalf("fires %+v, want one of listed and one per calendar of all", fs)
 	}
-	// A deleted or disabled owner has no rights either.
-	f.users["vu"] = policy.Subject{UserID: "vu", Disabled: true}
-	f.events(other, Object{Href: "c.ics", UID: "c", ICS: vevent("c", "Später", "DTSTART:20261124T140000Z", "DTEND:20261124T150000Z")})
-	if fs := f.at(utc(24, 14, 0)); len(fs) != 0 {
-		t.Fatalf("disabled owner: %+v", fs)
-	}
-	delete(f.users, "vu")
-	if fs := f.at(utc(24, 14, 1)); len(fs) != 0 {
-		t.Fatalf("deleted owner: %+v", fs)
-	}
-	if n := f.logRows("all"); n != 1 {
-		t.Fatalf("%d log rows, want 1", n)
+	if n := f.logRows("all"); n != 2 {
+		t.Fatalf("%d log rows, want 2", n)
 	}
 }
 
 func TestCalendarActiveCondition(t *testing.T) {
 	f := newAutoFixture(t)
-	work := f.calendar("Arbeit") // nobody but admins
+	work := f.calendar("Arbeit") // nobody has access: irrelevant to rules
 	f.events(f.fam,
 		Object{Href: "u.ics", UID: "u", ICS: vevent("u", "Urlaub", "DTSTART;VALUE=DATE:20261124", "DTEND;VALUE=DATE:20261126")},
 		Object{Href: "p.ics", UID: "p", ICS: vevent("p", "Arzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z", "CLASS:CONFIDENTIAL")})
 	f.events(work, Object{Href: "m.ics", UID: "m", ICS: vevent("m", "Meeting", "DTSTART:20261124T090000Z", "DTEND:20261124T110000Z")})
-	actor := func(id string) policy.Actor {
-		return policy.Actor{Kind: policy.ActorUser, UserID: id, Subject: f.users[id]}
-	}
 	at := utc(24, 10, 0)
 	for _, c := range []struct {
-		owner  string
 		calIDs []string
 		match  string
 		at     time.Time
 		want   bool
 		err    error
 	}{
-		{"vu", nil, "", at, true, nil},
-		{"vu", nil, "URLAUB", at, true, nil},
-		{"vu", nil, "meeting", at, false, nil}, // the work calendar is invisible to vu
-		{"admin", nil, "meeting", at, true, nil},
-		{"vu", []string{f.fam.ID}, "urlaub", at, true, nil},
-		{"vu", []string{f.fam.ID}, "kino", at, false, nil},
-		{"vu", []string{work.ID}, "", at, false, automations.ErrCalendarNoRight},
-		{"vu", []string{f.fam.ID, "ghost"}, "", at, false, automations.ErrCalendarMissing},
-		{"admin", []string{work.ID}, "meeting", utc(24, 11, 0), false, nil}, // end is exclusive
-		{"vu", []string{f.fam.ID}, "", utc(26, 0, 0), false, nil},           // after the all-day event
-		// The private event at 12:00: matches only without match below edit.
-		{"vu", nil, "arzt", utc(24, 12, 30), false, nil},
-		{"eu", nil, "arzt", utc(24, 12, 30), true, nil},
-		{"nu", nil, "", at, false, nil},
+		{nil, "", at, true, nil},
+		{nil, "URLAUB", at, true, nil},
+		{nil, "meeting", at, true, nil}, // every calendar counts
+		{[]string{f.fam.ID}, "urlaub", at, true, nil},
+		{[]string{f.fam.ID}, "kino", at, false, nil},
+		{[]string{work.ID}, "", at, true, nil},
+		{[]string{f.fam.ID, "ghost"}, "", at, false, automations.ErrCalendarMissing},
+		{[]string{work.ID}, "meeting", utc(24, 11, 0), false, nil}, // end is exclusive
+		{[]string{f.fam.ID}, "", utc(26, 0, 0), false, nil},        // after the all-day event
+		// A private event is read like any other.
+		{nil, "arzt", utc(24, 12, 30), true, nil},
 	} {
-		got, err := f.auto.CalendarActive(f.ctx, actor(c.owner), c.calIDs, c.match, c.at)
+		got, err := f.auto.CalendarActive(f.ctx, c.calIDs, c.match, c.at)
 		if got != c.want || !errors.Is(err, c.err) {
 			t.Errorf("%+v: %v %v", c, got, err)
 		}
 	}
-	// vu without match during the private event: true (the "Urlaub" one
-	// runs as well, so check with the private one alone).
-	f.events(f.fam, Object{Href: "p.ics", UID: "p", ICS: vevent("p", "Arzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z", "CLASS:CONFIDENTIAL")})
-	if got, err := f.auto.CalendarActive(f.ctx, actor("vu"), nil, "", utc(24, 12, 30)); err != nil || !got {
-		t.Fatalf("private without match: %v %v", got, err)
-	}
-	if got, err := f.auto.CalendarActive(f.ctx, actor("vu"), nil, "arzt", utc(24, 12, 30)); err != nil || got {
-		t.Fatalf("private with match below edit: %v %v", got, err)
-	}
 }
 
-func TestCalendarAllows(t *testing.T) {
+func TestCalendarExists(t *testing.T) {
 	f := newAutoFixture(t)
-	for _, c := range []struct {
-		user, cal       string
-		exists, allowed bool
-	}{
-		{"vu", f.fam.ID, true, true},
-		{"eu", f.fam.ID, true, true},
-		{"nu", f.fam.ID, true, false},
-		{"admin", f.fam.ID, true, true},
-		{"ghost", f.fam.ID, true, false},
-		{"vu", "nope", false, false},
-	} {
-		exists, allowed, err := f.auto.CalendarAllows(f.ctx, c.user, c.cal)
-		if err != nil || exists != c.exists || allowed != c.allowed {
-			t.Errorf("%+v: %v %v %v", c, exists, allowed, err)
+	for cal, want := range map[string]bool{f.fam.ID: true, "nope": false} {
+		if exists, err := f.auto.CalendarExists(f.ctx, cal); err != nil || exists != want {
+			t.Errorf("%s: %v %v", cal, exists, err)
 		}
 	}
 	if _, ok := f.auto.Arm(automations.Automation{ID: "r"}, 0, automations.Node{Type: "task_due"}, func(automations.TriggerInfo) {}); ok {
@@ -541,7 +480,7 @@ func TestCalendarAllows(t *testing.T) {
 	}
 	// A stopped watch does not fire.
 	f.events(f.fam, Object{Href: "a.ics", UID: "a", ICS: vevent("a", "Zahnarzt", "DTSTART:20261124T120000Z", "DTEND:20261124T130000Z")})
-	stop := f.arm("r", "vu", automations.Node{Edge: "start"})
+	stop := f.arm("r", automations.Node{Edge: "start"})
 	stop()
 	if fs := f.at(utc(24, 12, 0)); len(fs) != 0 {
 		t.Fatalf("stopped watch fired: %+v", fs)

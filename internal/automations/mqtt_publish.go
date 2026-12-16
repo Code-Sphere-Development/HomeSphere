@@ -64,8 +64,8 @@ func jsonEscape(s string) string {
 
 // mqttPublish publishes the payload (placeholders filled in; in the json
 // format their values are escaped for a JSON string, so a device name cannot
-// break the document) to the topic as the core. Only for rules of
-// administrators; it ends the run if the message cannot be published.
+// break the document) to the topic as the core. It ends the run if the
+// message cannot be published.
 func (r *runner) mqttPublish(ctx context.Context, n *Node, path string) bool {
 	e := r.e
 	s := Step{Path: path, Type: n.Type}
@@ -77,12 +77,7 @@ func (r *runner) mqttPublish(ctx context.Context, n *Node, path string) bool {
 		r.add(s)
 		return result == StepOK || result == StepWouldRun
 	}
-	admin, err := r.ownerAdmin(ctx)
 	switch {
-	case err != nil:
-		return finish(StepError, ReasonError, err)
-	case !admin:
-		return finish(StepRefused, ReasonOwnerNotAdmin, nil)
 	case e.deps.MQTT == nil:
 		return finish(StepError, ReasonUnsupported, nil)
 	case !r.a.AllowSecurity:
@@ -128,7 +123,7 @@ func (e *Engine) auditMQTT(ctx context.Context, by Automation, n *Node, size int
 	if e.deps.Audit == nil {
 		return
 	}
-	entry := audit.AdminEntry(audit.Actor{Kind: "user", ID: by.OwnerUserID, Name: "Automation " + by.Name},
+	entry := audit.AdminEntry(audit.Actor{Kind: "system", Name: "Automation " + by.Name},
 		"mqtt.publish", "mqtt_topic", n.Topic, n.Topic, map[string]any{"by_automation": by.ID, "retain": n.Retain, "qos": n.QoS, "bytes": size})
 	entry.SecurityRelevant = false
 	if err := e.deps.Audit.Record(ctx, entry); err != nil {

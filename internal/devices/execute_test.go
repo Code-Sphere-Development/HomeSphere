@@ -118,6 +118,9 @@ func (f *fixture) commands(t *testing.T) *cmdEnv {
 		PINs:       f.ident,
 		Settings:   s,
 		ActorName: func(_ context.Context, a policy.Actor) string {
+			if a.UserID == "" {
+				return "" // the system, as in the app
+			}
 			return "name-of-" + a.UserID
 		},
 		PINFailureHook: func(_ context.Context, userID string) {

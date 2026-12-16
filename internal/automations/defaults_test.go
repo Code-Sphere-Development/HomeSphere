@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"smarthome/internal/health"
-	"smarthome/internal/policy"
 )
 
 func problemOf(ps []health.Problem, kind string) (health.Problem, bool) {
@@ -33,7 +32,7 @@ func (f *engineFixture) problems(t *testing.T) []health.Problem {
 }
 
 func (f *engineFixture) defaultsInput() DefaultsInput {
-	return DefaultsInput{OwnerUserID: f.owner.UserID, Locale: "de", Capabilities: []DefaultCap{
+	return DefaultsInput{Locale: "de", Capabilities: []DefaultCap{
 		{ID: f.caps["sensor"], DisplayType: "water"}, {ID: f.caps["lamp"], DisplayType: "light"},
 		{ID: f.caps["lock"], DisplayType: "door"}}}
 }
@@ -46,8 +45,8 @@ func (f *engineFixture) names(t *testing.T) []string {
 	}
 	var out []string
 	for _, a := range list {
-		if a.Enabled || a.OwnerUserID != f.owner.UserID {
-			t.Fatalf("default %q must be disabled and owned by the given owner: %+v", a.Name, a)
+		if a.Enabled {
+			t.Fatalf("default %q must be disabled: %+v", a.Name, a)
 		}
 		out = append(out, a.Name)
 	}
@@ -110,42 +109,32 @@ func TestDefaultsCreatedOnceDisabled(t *testing.T) {
 	if got := f.names(t); len(got) != 0 {
 		t.Fatalf("resurrected: %v", got)
 	}
-	// No owner: nothing happens.
-	if err := f.svc.EnsureDefaults(ctx, DefaultsInput{}); err != nil {
-		t.Fatal(err)
-	}
 }
 
-// annaRule stores an enabled rule owned by a fresh user.
-func (f *engineFixture) annaRule(t *testing.T, trigger string) (Automation, policy.Actor) {
+// plainRule stores an enabled rule that turns the lamp on and loads it.
+func (f *engineFixture) plainRule(t *testing.T, trigger string) Automation {
 	t.Helper()
-	anna := f.user(t, "anna")
-	f.grant(t, anna, policy.TargetAll, "", policy.LevelControl)
 	def := strings.NewReplacer("$lamp", f.caps["lamp"], "$button", f.caps["button"], "$sensor", f.caps["sensor"]).
 		Replace(eventDef(trigger, ``, `{"type":"command","capability_id":"$lamp","name":"turn_on"}`))
-	a, err := f.svc.Create(context.Background(), NewRule{Name: "Annas Regel", Kind: KindEvent, Enabled: true,
-		OwnerUserID: anna.UserID, Definition: json.RawMessage(def)})
+	a, err := f.svc.Create(context.Background(), NewRule{Name: "Regel", Kind: KindEvent, Enabled: true,
+		Definition: json.RawMessage(def)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.eng.Reload(context.Background(), a.ID); err != nil {
 		t.Fatal(err)
 	}
-	return a, anna
+	return a
 }
 
-// Review Focus 2: a deleted or disabled owner is a health problem naming
-// the rule; the rule does not run (refused, see TestOwnerWithoutRightRefused)
-// and resumes with the owner enabled again or a new owner.
-func TestOwnerGoneHealthProblem(t *testing.T) {
+// Rules have no owner: whatever happens to the accounts (disabled, deleted,
+// demoted), no health problem about an owner is raised and the rule keeps
+// running as the system.
+func TestRuleRunsWhateverHappensToAccounts(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
-	a, anna := f.annaRule(t, pressTriggerFor)
-	if _, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); ok {
-		t.Fatal("problem without a cause")
-	}
-
-	// Disabled owner: problem, and the rule does not act.
+	a := f.plainRule(t, pressTriggerFor)
+	anna := f.user(t, "anna")
 	u, err := f.ident.GetUser(ctx, anna.UserID)
 	if err != nil {
 		t.Fatal(err)
@@ -154,56 +143,21 @@ func TestOwnerGoneHealthProblem(t *testing.T) {
 	if err := f.ident.UpdateUser(ctx, u); err != nil {
 		t.Fatal(err)
 	}
-	f.settle(t) // the engine's owner cache follows the account change
-	p, ok := problemOf(f.problems(t), KindAutomationOwnerMissing)
-	if !ok || !slices.Equal(problemIDs(t, p), []string{a.ID}) || p.Severity != health.SeverityProblem || p.IsDevice() {
-		t.Fatalf("problem: %+v ok=%v", p, ok)
-	}
-	f.press(t, "press")
-	tr := f.waitTraces(t, a.ID, 1)
-	if tr[0].Result != ResultRefused || tr[0].Error != ReasonOwnerDisabled {
-		t.Fatalf("run with disabled owner: %s %q", tr[0].Result, tr[0].Error)
-	}
-	wantCalls(t, f.sim.taken())
-
-	// Enabled again: the problem clears and the rule runs.
-	u.Disabled = false
-	if err := f.ident.UpdateUser(ctx, u); err != nil {
-		t.Fatal(err)
-	}
-	f.settle(t) // the engine's owner cache follows the account change
-	if _, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); ok {
-		t.Fatal("problem after the owner was enabled")
-	}
-	f.press(t, "press")
-	tr = f.waitTraces(t, a.ID, 2)
-	if tr[1].Result != ResultOK {
-		t.Fatalf("run with enabled owner: %s %q", tr[1].Result, tr[1].Error)
-	}
-	f.sim.taken()
-
-	// Deleted owner: problem; a new owner (Patch.OwnerUserID) resolves it.
 	if err := f.ident.DeleteUser(ctx, anna.UserID); err != nil {
 		t.Fatal(err)
 	}
-	f.settle(t) // the engine's owner cache follows the account change
-	if p, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); !ok || !slices.Equal(problemIDs(t, p), []string{a.ID}) {
-		t.Fatalf("deleted owner: %+v ok=%v", p, ok)
-	}
-	cur, err := f.svc.Get(ctx, a.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner := f.owner.UserID
-	if _, err := f.svc.Update(ctx, a.ID, cur.Revision, Patch{OwnerUserID: &owner}); err != nil {
-		t.Fatal(err)
-	}
+	f.demote(t)
+	f.settle(t)
 	if _, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); ok {
-		t.Fatal("problem after reassigning the owner")
+		t.Fatal("owner problem raised for a rule without an owner")
 	}
-	// A disabled rule is nobody's problem.
-	if _, err := f.svc.SetEnabled(ctx, a.ID, false); err != nil {
-		t.Fatal(err)
+	f.press(t, "press")
+	tr := f.waitTraces(t, a.ID, 1)
+	if tr[0].Result != ResultOK {
+		t.Fatalf("run: %s %q", tr[0].Result, tr[0].Error)
+	}
+	if got := f.sim.taken(); len(got) == 0 {
+		t.Fatal("the rule sent nothing")
 	}
 }
 
@@ -212,7 +166,7 @@ const pressTriggerFor = `{"type":"event","capability_id":"$button","events":["pr
 func TestBrokenReferenceProblem(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
-	a, _ := f.annaRule(t, `{"type":"state","capability_id":"$sensor","to":"on"}`)
+	a := f.plainRule(t, `{"type":"state","capability_id":"$sensor","to":"on"}`)
 	if _, ok := problemOf(f.problems(t), KindAutomationBrokenReference); ok {
 		t.Fatal("problem without a cause")
 	}
@@ -250,7 +204,7 @@ func TestBrokenReferenceProblem(t *testing.T) {
 func TestFailingRuleProblem(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
-	a, _ := f.annaRule(t, pressTriggerFor)
+	a := f.plainRule(t, pressTriggerFor)
 	rec := func(result string, ago time.Duration) {
 		t.Helper()
 		at := f.clock.Now().Add(-ago)
@@ -280,7 +234,7 @@ func TestFailingRuleProblem(t *testing.T) {
 
 func TestNoLocationProblem(t *testing.T) {
 	f := newEngineFixture(t)
-	a, _ := f.annaRule(t, `{"type":"sun","event":"sunset"}`)
+	a := f.plainRule(t, `{"type":"sun","event":"sunset"}`)
 	p, ok := problemOf(f.problems(t), KindAutomationNoLocation)
 	if !ok || !slices.Equal(problemIDs(t, p), []string{a.ID}) {
 		t.Fatalf("problem: %+v ok=%v", p, ok)
@@ -310,23 +264,12 @@ func TestEventsDroppedProblem(t *testing.T) {
 	}
 }
 
-// The owner of a state rule is enabled again: the rule converges its target
-// without any change of its condition.
-func TestStateRuleResumesWhenOwnerEnabled(t *testing.T) {
+// A state rule converges its target without any user behind it.
+func TestStateRuleRunsWithoutOwner(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
-	anna := f.user(t, "anna")
-	f.grant(t, anna, policy.TargetAll, "", policy.LevelControl)
-	u, err := f.ident.GetUser(ctx, anna.UserID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Disabled = true
-	if err := f.ident.UpdateUser(ctx, u); err != nil {
-		t.Fatal(err)
-	}
 	def := f.subst(`{"version":1,"condition":` + sensorOn + `,"target":` + lampOn + `,"else_target":null,"delay_seconds":0}`)
-	a, err := f.svc.Create(ctx, NewRule{Name: "Zustand", Kind: KindState, Enabled: true, OwnerUserID: anna.UserID,
+	a, err := f.svc.Create(ctx, NewRule{Name: "Zustand", Kind: KindState, Enabled: true,
 		Definition: json.RawMessage(def)})
 	if err != nil {
 		t.Fatal(err)
@@ -334,16 +277,10 @@ func TestStateRuleResumesWhenOwnerEnabled(t *testing.T) {
 	if err := f.eng.Reload(ctx, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	f.stateIdle(t, a.ID)
-	wantCalls(t, f.sim.taken())
-	if _, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); !ok {
-		t.Fatal("no owner problem")
-	}
-	u.Disabled = false
-	if err := f.ident.UpdateUser(ctx, u); err != nil {
-		t.Fatal(err)
-	}
 	waitFor(t, "target commanded", func() bool { return len(f.sim.taken()) > 0 })
+	if _, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); ok {
+		t.Fatal("owner problem raised for a state rule")
+	}
 }
 
 func TestDefaultsFollowNewSensors(t *testing.T) {

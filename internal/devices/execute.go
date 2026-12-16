@@ -142,10 +142,11 @@ func (c *CommandConfig) confirmTimeout(ctx context.Context) time.Duration {
 var errNotConfigured = errors.New("devices: command path not configured")
 
 // AutomationRef marks a command as sent by an automation: the audit entry
-// names the actor "Automation <Name> (für <owner>)" and carries the rule ID,
-// and later logic (manual override) can tell automation commands from
-// commands of people. The actor itself stays the rule's owner, so every
-// policy check is the owner's.
+// names the actor "Automation <Name>" (with " (für <user>)" if the actor is a
+// user) and carries the rule ID, and later logic (manual override) can tell
+// automation commands from commands of people. The actor itself is whoever
+// the caller passes (the automation engine passes the system), so every
+// policy check is that actor's.
 type AutomationRef struct {
 	ID, Name string
 }
@@ -207,7 +208,11 @@ func (r *Registry) Execute(ctx context.Context, a policy.Actor, capabilityID str
 	}
 	ec := &execCtx{r: r, cfg: cfg, actor: a, opt: opt, eval: eval, auditActor: audit.ActorOf(a, cfg.ActorName(ctx, a))}
 	if ref, ok := AutomationFrom(ctx); ok {
-		ec.auditActor.Name = fmt.Sprintf("Automation %s (für %s)", ref.Name, ec.auditActor.Name)
+		if ec.auditActor.Name != "" {
+			ec.auditActor.Name = fmt.Sprintf("Automation %s (für %s)", ref.Name, ec.auditActor.Name)
+		} else {
+			ec.auditActor.Name = "Automation " + ref.Name
+		}
 		ec.auditExtra = map[string]any{"automation_id": ref.ID}
 	}
 	if t.dev.Disabled {

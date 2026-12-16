@@ -36,7 +36,7 @@ func (f *engineFixture) stateRule(t *testing.T, cond, target, elseTarget string,
 	def := f.subst(fmt.Sprintf(`{"version":1,"condition":%s,"target":%s,"else_target":%s,"delay_seconds":%d}`,
 		cond, target, elseTarget, delay))
 	a, err := f.svc.Create(context.Background(), NewRule{Name: "Zustand", Kind: KindState, Enabled: true,
-		OwnerUserID: f.owner.UserID, Override: ov, Definition: json.RawMessage(def)})
+		Override: ov, Definition: json.RawMessage(def)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestManualOverrideLocksUntil(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.reg.Execute(context.Background(), f.owner, modeCap, devices.Command{Name: "turn_on"}, devices.ExecOptions{}); err != nil {
+		if _, err := f.reg.Execute(context.Background(), f.admin, modeCap, devices.Command{Name: "turn_on"}, devices.ExecOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		f.settle(t)
@@ -548,7 +548,7 @@ func TestManualOverrideLockConsumedAndCapped(t *testing.T) {
 	}
 	setMode := func(on bool) {
 		t.Helper()
-		if _, err := f.reg.Execute(ctx, f.owner, modeCap, devices.Command{Name: onWord(on, "turn_on", "turn_off")}, devices.ExecOptions{}); err != nil {
+		if _, err := f.reg.Execute(ctx, f.admin, modeCap, devices.Command{Name: onWord(on, "turn_on", "turn_off")}, devices.ExecOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		f.settle(t)

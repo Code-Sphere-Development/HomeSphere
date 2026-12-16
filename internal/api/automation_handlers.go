@@ -12,11 +12,10 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"smarthome/internal/automations"
-	"smarthome/internal/identity"
 )
 
 // Automations (Spec TP4 §5): administrators create, change, enable and
-// delete rules and read their traces. Rules run as their owner.
+// delete rules and read their traces. Rules have no owner; they run as the system.
 
 const codeAutomationConflict = "automation_conflict"
 
@@ -86,25 +85,19 @@ func (s *server) adminDryRunDraft(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name          string                   `json:"name"`
 		Kind          string                   `json:"kind"`
-		OwnerUserID   string                   `json:"owner_user_id"`
 		RunMode       string                   `json:"run_mode"`
 		QueueLimit    int                      `json:"queue_limit"`
 		AllowSecurity bool                     `json:"allow_security"`
 		Override      *automations.Override    `json:"override"`
 		Definition    json.RawMessage          `json:"definition"`
 		Trigger       *automations.TriggerInfo `json:"trigger"`
+		LegacyOwner   legacyOwner              `json:"owner_user_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	owner := req.OwnerUserID
-	if owner == "" {
-		owner = authFrom(r.Context()).user.ID
-	} else if !s.checkOwner(w, r, owner) {
-		return
-	}
 	a, err := s.deps.Automations.Draft(r.Context(), automations.NewRule{Name: req.Name, Kind: req.Kind,
-		OwnerUserID: owner, RunMode: req.RunMode, QueueLimit: req.QueueLimit, AllowSecurity: req.AllowSecurity,
+		RunMode: req.RunMode, QueueLimit: req.QueueLimit, AllowSecurity: req.AllowSecurity,
 		Override: req.Override, Definition: req.Definition})
 	if err != nil {
 		s.automationError(w, r, err)
@@ -140,24 +133,18 @@ func (s *server) automationError(w http.ResponseWriter, r *http.Request, err err
 	}
 }
 
-// checkOwner reports whether id is an existing user; it has written the
-// 400 response if not.
-func (s *server) checkOwner(w http.ResponseWriter, r *http.Request, id string) bool {
-	if _, err := s.deps.Identity.GetUser(r.Context(), id); err != nil {
-		if errors.Is(err, identity.ErrNotFound) {
-			invalidInput(w, "unknown owner_user_id")
-		} else {
-			internalError(w, r, err)
-		}
-		return false
-	}
-	return true
-}
+// legacyOwner is the owner_user_id of requests from before rules lost their
+// owner (older clients, saved bodies): it is accepted and ignored, whatever
+// it holds, because rules run as the system.
+type legacyOwner struct{}
+
+// UnmarshalJSON discards the value.
+func (*legacyOwner) UnmarshalJSON([]byte) error { return nil }
 
 // automationDetails is the audit detail of a rule (never its definition,
 // which may hold script sources).
 func automationDetails(a automations.Automation) map[string]any {
-	return map[string]any{"kind": a.Kind, "enabled": a.Enabled, "owner_user_id": a.OwnerUserID,
+	return map[string]any{"kind": a.Kind, "enabled": a.Enabled,
 		"run_mode": a.RunMode, "allow_security": a.AllowSecurity, "revision": a.Revision}
 }
 
@@ -233,7 +220,6 @@ func (s *server) adminCreateAutomation(w http.ResponseWriter, r *http.Request) {
 		Description   string                `json:"description"`
 		Kind          string                `json:"kind"`
 		Enabled       bool                  `json:"enabled"`
-		OwnerUserID   string                `json:"owner_user_id"`
 		RunMode       string                `json:"run_mode"`
 		QueueLimit    int                   `json:"queue_limit"`
 		AllowSecurity bool                  `json:"allow_security"`
@@ -241,18 +227,13 @@ func (s *server) adminCreateAutomation(w http.ResponseWriter, r *http.Request) {
 		Definition    json.RawMessage       `json:"definition"`
 		Origin        string                `json:"origin"`
 		OriginRef     string                `json:"origin_ref"`
+		LegacyOwner   legacyOwner           `json:"owner_user_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	owner := req.OwnerUserID
-	if owner == "" {
-		owner = authFrom(r.Context()).user.ID
-	} else if !s.checkOwner(w, r, owner) {
-		return
-	}
 	a, err := s.deps.Automations.Create(r.Context(), automations.NewRule{Name: req.Name, Description: req.Description,
-		Kind: req.Kind, Enabled: req.Enabled, OwnerUserID: owner, RunMode: req.RunMode, QueueLimit: req.QueueLimit,
+		Kind: req.Kind, Enabled: req.Enabled, RunMode: req.RunMode, QueueLimit: req.QueueLimit,
 		AllowSecurity: req.AllowSecurity, Override: req.Override, Definition: req.Definition, Origin: req.Origin,
 		OriginRef: req.OriginRef})
 	if err != nil {
@@ -272,12 +253,12 @@ func (s *server) adminPatchAutomation(w http.ResponseWriter, r *http.Request) {
 		Revision      *int                  `json:"revision"`
 		Name          *string               `json:"name"`
 		Description   *string               `json:"description"`
-		OwnerUserID   *string               `json:"owner_user_id"`
 		RunMode       *string               `json:"run_mode"`
 		QueueLimit    *int                  `json:"queue_limit"`
 		AllowSecurity *bool                 `json:"allow_security"`
 		Override      *automations.Override `json:"override"`
 		Definition    json.RawMessage       `json:"definition"`
+		LegacyOwner   legacyOwner           `json:"owner_user_id"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -286,11 +267,8 @@ func (s *server) adminPatchAutomation(w http.ResponseWriter, r *http.Request) {
 		invalidInput(w, "revision is required")
 		return
 	}
-	if req.OwnerUserID != nil && !s.checkOwner(w, r, *req.OwnerUserID) {
-		return
-	}
 	a, err := s.deps.Automations.Update(r.Context(), chi.URLParam(r, "id"), *req.Revision, automations.Patch{
-		Name: req.Name, Description: req.Description, OwnerUserID: req.OwnerUserID, RunMode: req.RunMode,
+		Name: req.Name, Description: req.Description, RunMode: req.RunMode,
 		QueueLimit: req.QueueLimit, AllowSecurity: req.AllowSecurity, Override: req.Override, Definition: req.Definition})
 	if err != nil {
 		s.automationError(w, r, err)

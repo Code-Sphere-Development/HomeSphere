@@ -82,29 +82,9 @@ func (e *Engine) switchLock(id string) *sync.Mutex {
 	return e.switchLocks[id]
 }
 
-// ownerAdmin reports whether the rule's owner is (still) an enabled
-// administrator: only they may switch rules or read their state, as only
-// they edit rules.
-func (r *runner) ownerAdmin(ctx context.Context) (bool, error) {
-	info, err := r.e.ownerLookup(ctx, r.a.OwnerUserID)
-	if err != nil {
-		return false, err
-	}
-	return info.readsPlatform(), nil
-}
-
 // automationAction switches the rules the action names; it returns false if
 // one of them could not be switched (the steps say which).
 func (r *runner) automationAction(ctx context.Context, n *Node, path string) bool {
-	admin, err := r.ownerAdmin(ctx)
-	switch {
-	case err != nil:
-		r.add(Step{Path: path, Type: n.Type, Result: StepError, Reason: ReasonError, Error: err.Error()})
-		return false
-	case !admin:
-		r.add(Step{Path: path, Type: n.Type, Result: StepRefused, Reason: ReasonOwnerNotAdmin})
-		return false
-	}
 	ok := true
 	for i, id := range n.AutomationIDs {
 		if !r.switchOne(ctx, n, id, fmt.Sprintf("%s.automation_ids[%d]", path, i)) {
@@ -185,7 +165,7 @@ func (e *Engine) auditSwitch(ctx context.Context, by, target Automation, enabled
 	if enabled {
 		action = "automation.enable"
 	}
-	entry := audit.AdminEntry(audit.Actor{Kind: "user", ID: by.OwnerUserID, Name: "Automation " + by.Name},
+	entry := audit.AdminEntry(audit.Actor{Kind: "system", Name: "Automation " + by.Name},
 		action, "automation", target.ID, target.Name, map[string]any{"by_automation": by.ID, "enabled": enabled})
 	if err := e.deps.Audit.Record(ctx, entry); err != nil {
 		slog.Error("automations: audit switching", "automation", target.ID, "err", err)
@@ -193,17 +173,9 @@ func (e *Engine) auditSwitch(ctx context.Context, by, target Automation, enabled
 }
 
 // automationActive decides the automation_active condition: every named rule
-// has the enabled state the node asks for (default: on). The rule's owner
-// must be an administrator, like for the action. (A paused rule counts by its
-// switch, not by the pause.)
+// has the enabled state the node asks for (default: on). (A paused rule
+// counts by its switch, not by the pause.)
 func (r *runner) automationActive(ctx context.Context, n *Node) condResult {
-	admin, err := r.ownerAdmin(ctx)
-	switch {
-	case err != nil:
-		return condResult{t: triUndetermined, reason: ReasonError}
-	case !admin:
-		return condResult{t: triUndetermined, reason: ReasonOwnerNotAdmin}
-	}
 	want := n.Enabled == nil || *n.Enabled
 	all := true
 	for _, id := range n.AutomationIDs {

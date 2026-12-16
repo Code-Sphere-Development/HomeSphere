@@ -84,7 +84,7 @@ type DeviceEvent struct {
 // command was sent: CapabilityID is the commanded capability (a group or
 // not), Members the member capabilities of a group it reached. ActorKind
 // and UserID name who sent it; Automation is set for commands of an
-// automation (sent as its owner), so a person's command can be told apart.
+// automation (sent as the system), so a person's command can be told apart.
 type CommandEvent struct {
 	CapabilityID string
 	Members      []string

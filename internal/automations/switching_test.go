@@ -45,12 +45,6 @@ func TestValidateAutomationAction(t *testing.T) {
 		wantCode(t, Validate(rule(c.def), newRefs()), c.code)
 	}
 
-	// Switching rules is for administrators, as editing them is.
-	refs := newRefs()
-	refs.nonAdmins = map[string]bool{"u1": true}
-	wantCode(t, Validate(rule(eventDef(okTrigger, ``, act(`"automation_ids":["a1"],"enabled":true`))), refs), CodeOwnerNotAdmin)
-	wantCode(t, Validate(rule(eventDef(okTrigger, `{"type":"automation_active","automation_ids":["a1"]}`, okAction)), refs), CodeOwnerNotAdmin)
-
 	// A rule cannot switch itself (the condition may ask about itself).
 	self := rule(eventDef(okTrigger, `{"type":"automation_active","automation_ids":["a1"]}`, act(`"automation_ids":["a1"],"enabled":false`)))
 	self.ID = "a1"
@@ -107,7 +101,7 @@ func TestAutomationActionSwitchesRules(t *testing.T) {
 	if n := len(f.traces(t, target.ID)); n != 0 {
 		t.Fatalf("%d runs of a rule that is switched off", n)
 	}
-	// The change is audited, as the rule's owner acting through the rule.
+	// The change is audited, with the rule as the (system) actor.
 	list, _, err := f.audit.List(context.Background(), audit.Filter{})
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +110,7 @@ func TestAutomationActionSwitchesRules(t *testing.T) {
 	for _, e := range list {
 		if e.Action == "automation.disable" && e.TargetID == target.ID {
 			found = true
-			if e.ActorID != f.owner.UserID || e.ActorName != "Automation Regel" {
+			if e.ActorKind != "system" || e.ActorID != "" || e.ActorName != "Automation Regel" {
 				t.Errorf("actor %+v", e)
 			}
 		}
@@ -194,11 +188,13 @@ func TestAutomationActionTargetMissingEndsRun(t *testing.T) {
 	wantCalls(t, f.sim.taken()) // the run ended: the fan was not switched
 }
 
-func TestAutomationActionNeedsAdminOwnerAtRunTime(t *testing.T) {
+// Rules switch other rules as the system, also after the administrator who
+// created them was demoted.
+func TestAutomationActionNeedsNoAdminOwner(t *testing.T) {
 	f, target, sw := switchFixture(t, `{"type":"automation","automation_ids":["%s"],"enabled":false}`)
 	f.adminUser(t, "second")
 	ctx := context.Background()
-	u, err := f.ident.GetUser(ctx, f.owner.UserID)
+	u, err := f.ident.GetUser(ctx, f.admin.UserID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,11 +204,11 @@ func TestAutomationActionNeedsAdminOwnerAtRunTime(t *testing.T) {
 	}
 	f.press(t, "press")
 	tr := f.waitTraces(t, sw.ID, 1)
-	if tr[0].Result != ResultRefused || stepAt(t, tr[0], "actions[0]").Reason != ReasonOwnerNotAdmin {
+	if tr[0].Result != ResultOK {
 		t.Fatalf("result %s %s", tr[0].Result, tr[0].Steps)
 	}
-	if !enabledOf(t, f, target.ID) {
-		t.Fatal("a rule of a non-administrator switched another rule")
+	if enabledOf(t, f, target.ID) {
+		t.Fatal("the rule was not switched off")
 	}
 }
 

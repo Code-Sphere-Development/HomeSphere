@@ -32,9 +32,9 @@ import (
 // device name or a reported text cannot inject another placeholder. A
 // placeholder that shows something about a capability makes the message refer
 // to it: the notification service delivers only to recipients who may see
-// every capability it refers to. {state:<id>} reads as the rule's owner and
-// shows "?" for a capability the owner may not see (without naming it as a
-// reference); an unavailable or unreadable value is "?" as well.
+// every capability it refers to. {state:<id>} shows "?" for a capability that
+// is not visible (a disabled device; without naming it as a reference); an
+// unavailable or unreadable value is "?" as well.
 var placeholderRe = regexp.MustCompile(`\{(device|capability|area|value|time|date|trigger_id|state:[A-Za-z0-9_-]{1,64})\}`)
 
 // statePlaceholderRe finds the capability IDs of {state:<id>} placeholders.
@@ -214,7 +214,7 @@ func (x *expander) value(name string) string {
 		return r.trig.ID
 	case strings.HasPrefix(name, "state:"):
 		capID := strings.TrimPrefix(name, "state:")
-		// As the rule's owner: what the owner may not see stays hidden.
+		// What is not visible (a disabled device) stays hidden.
 		st, _, ok := r.readState(x.ctx, capID)
 		if !ok {
 			return ""
@@ -249,7 +249,7 @@ func (x *expander) triggerValue() string {
 		x.refer(capID)
 		return r.trig.Event
 	default:
-		// The run needed the owner's view right on the trigger (see
+		// The run needed the trigger to be visible (see
 		// execute), so the state may be read here.
 		st, err := e.deps.Devices.State(x.ctx, capID)
 		if err != nil {

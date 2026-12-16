@@ -47,7 +47,6 @@ func New(db *store.DB, refs RefChecker) *Service {
 type NewRule struct {
 	Name, Description, Kind string
 	Enabled                 bool
-	OwnerUserID             string
 	RunMode                 string
 	QueueLimit              int
 	AllowSecurity           bool
@@ -60,7 +59,6 @@ type NewRule struct {
 // SetEnabled), so an editor saving an older copy cannot flip it back.
 type Patch struct {
 	Name, Description *string
-	OwnerUserID       *string
 	RunMode           *string
 	QueueLimit        *int
 	AllowSecurity     *bool
@@ -68,7 +66,7 @@ type Patch struct {
 	Definition        json.RawMessage
 }
 
-const ruleCols = `id, name, description, kind, enabled, owner_user_id, run_mode, queue_limit, allow_security,
+const ruleCols = `id, name, description, kind, enabled, run_mode, queue_limit, allow_security,
 	override_json, definition_json, origin, origin_ref, created_at, updated_at, revision, paused_reason, paused_capability_id`
 
 type rowScanner interface{ Scan(...any) error }
@@ -77,7 +75,7 @@ func scanRule(r rowScanner) (Automation, error) {
 	var a Automation
 	var enabled, allow int
 	var override, def, created, updated string
-	if err := r.Scan(&a.ID, &a.Name, &a.Description, &a.Kind, &enabled, &a.OwnerUserID, &a.RunMode, &a.QueueLimit, &allow,
+	if err := r.Scan(&a.ID, &a.Name, &a.Description, &a.Kind, &enabled, &a.RunMode, &a.QueueLimit, &allow,
 		&override, &def, &a.Origin, &a.OriginRef, &created, &updated, &a.Revision, &a.PausedReason, &a.PausedCapabilityID); err != nil {
 		return Automation{}, err
 	}
@@ -113,7 +111,7 @@ func compactJSON(raw json.RawMessage) json.RawMessage {
 func (s *Service) Draft(ctx context.Context, n NewRule) (Automation, error) {
 	a := Automation{
 		Name: strings.TrimSpace(n.Name), Description: n.Description, Kind: n.Kind, Enabled: n.Enabled,
-		OwnerUserID: n.OwnerUserID, RunMode: n.RunMode, QueueLimit: n.QueueLimit, AllowSecurity: n.AllowSecurity,
+		RunMode: n.RunMode, QueueLimit: n.QueueLimit, AllowSecurity: n.AllowSecurity,
 		Override: DefaultOverride(), Definition: compactJSON(n.Definition), Origin: n.Origin, OriginRef: n.OriginRef,
 		Revision: 1,
 	}
@@ -149,8 +147,8 @@ func (s *Service) Create(ctx context.Context, n NewRule) (Automation, error) {
 	if err != nil {
 		return Automation{}, err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO automations(`+ruleCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'','')`,
-		a.ID, a.Name, a.Description, a.Kind, b2i(a.Enabled), a.OwnerUserID, a.RunMode, a.QueueLimit, b2i(a.AllowSecurity),
+	_, err = s.db.ExecContext(ctx, `INSERT INTO automations(`+ruleCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'','')`,
+		a.ID, a.Name, a.Description, a.Kind, b2i(a.Enabled), a.RunMode, a.QueueLimit, b2i(a.AllowSecurity),
 		string(override), string(a.Definition), a.Origin, a.OriginRef, store.FormatTime(a.CreatedAt),
 		store.FormatTime(a.UpdatedAt), a.Revision)
 	if err != nil {
@@ -203,9 +201,6 @@ func (s *Service) Update(ctx context.Context, id string, revision int, p Patch) 
 	if p.Description != nil {
 		a.Description = *p.Description
 	}
-	if p.OwnerUserID != nil {
-		a.OwnerUserID = *p.OwnerUserID
-	}
 	if p.RunMode != nil {
 		a.RunMode = *p.RunMode
 	}
@@ -228,9 +223,9 @@ func (s *Service) Update(ctx context.Context, id string, revision int, p Patch) 
 	if err != nil {
 		return Automation{}, err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE automations SET name=?, description=?, owner_user_id=?, run_mode=?, queue_limit=?,
+	res, err := s.db.ExecContext(ctx, `UPDATE automations SET name=?, description=?, run_mode=?, queue_limit=?,
 		allow_security=?, override_json=?, definition_json=?, updated_at=?, revision=revision+1 WHERE id=? AND revision=?`,
-		a.Name, a.Description, a.OwnerUserID, a.RunMode, a.QueueLimit, b2i(a.AllowSecurity), string(override),
+		a.Name, a.Description, a.RunMode, a.QueueLimit, b2i(a.AllowSecurity), string(override),
 		string(a.Definition), store.FormatTime(s.now()), id, revision)
 	if err != nil {
 		return Automation{}, err

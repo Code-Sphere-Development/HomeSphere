@@ -26,11 +26,10 @@ type ruleRefs struct{ testRefs }
 func (ruleRefs) AutomationExists(_ context.Context, id string) (bool, error) {
 	return id == "rule-1" || id == "rule-2", nil
 }
-func (ruleRefs) OwnerIsAdmin(context.Context, string) (bool, error) { return true, nil }
 
 func validateRules(t *testing.T, a automations.Automation) error {
 	t.Helper()
-	a.OwnerUserID, a.OriginRef = "owner", "ha-id"
+	a.OriginRef = "ha-id"
 	return automations.Validate(a, ruleRefs{})
 }
 

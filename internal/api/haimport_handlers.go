@@ -184,7 +184,7 @@ func haSourceGap(code string) haimport.Gap {
 // haTranslate translates the automations, validates each result like
 // creating it would, and marks the ones already imported. Sorted by alias
 // (case-insensitive), then HA ID, then entity.
-func (s *server) haTranslate(ctx context.Context, list []haAutomation, owner string) ([]haItem, error) {
+func (s *server) haTranslate(ctx context.Context, list []haAutomation) ([]haItem, error) {
 	rules, err := s.deps.Automations.List(ctx)
 	if err != nil {
 		return nil, err
@@ -245,7 +245,7 @@ func (s *server) haTranslate(ctx context.Context, list []haAutomation, owner str
 		}
 		if len(a.Definition) > 0 {
 			nr := automations.NewRule{Name: a.Name, Description: a.Description, Kind: a.Kind, Enabled: false,
-				OwnerUserID: owner, RunMode: a.RunMode, QueueLimit: a.QueueLimit, Override: &a.Override,
+				RunMode: a.RunMode, QueueLimit: a.QueueLimit, Override: &a.Override,
 				Definition: a.Definition, Origin: automations.OriginHAImport, OriginRef: h.ID}
 			if _, err := s.deps.Automations.Draft(ctx, nr); err != nil {
 				var ve *automations.Error
@@ -287,7 +287,7 @@ func (s *server) adminListHAAutomations(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusOK, map[string]any{"available": false, "reason": reason, "automations": []haItem{}})
 		return
 	}
-	items, err := s.haTranslate(ctx, list, authFrom(ctx).user.ID)
+	items, err := s.haTranslate(ctx, list)
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -295,8 +295,7 @@ func (s *server) adminListHAAutomations(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"available": true, "reason": "", "automations": items})
 }
 
-// adminImportHAAutomation creates a disabled rule from a HA automation,
-// owned by the importing administrator. The translation is made here,
+// adminImportHAAutomation creates a disabled rule from a HA automation. The translation is made here,
 // from what the bridge reads now; the client sends nothing.
 func (s *server) adminImportHAAutomation(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -323,8 +322,7 @@ func (s *server) adminImportHAAutomation(w http.ResponseWriter, r *http.Request)
 		notFound(w, r)
 		return
 	}
-	user := authFrom(ctx).user.ID
-	items, err := s.haTranslate(ctx, found, user)
+	items, err := s.haTranslate(ctx, found)
 	if err != nil {
 		internalError(w, r, err)
 		return

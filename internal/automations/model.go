@@ -64,7 +64,6 @@ type Automation struct {
 	Description   string          `json:"description"`
 	Kind          string          `json:"kind"`
 	Enabled       bool            `json:"enabled"`
-	OwnerUserID   string          `json:"owner_user_id"`
 	RunMode       string          `json:"run_mode"`
 	QueueLimit    int             `json:"queue_limit"`
 	AllowSecurity bool            `json:"allow_security"`
@@ -174,7 +173,7 @@ type Node struct {
 	// Calendars: calendar_event fires at the start or end (Edge) of an
 	// occurrence, shifted by OffsetMin minutes (negative: before);
 	// calendar_event and calendar_active filter on CalendarIDs (empty: all
-	// calendars the owner can view) and Match (case-insensitive substring
+	// calendars) and Match (case-insensitive substring
 	// of the title).
 	// Timers: the timer action (Action start, pause, cancel or finish; start
 	// may take Seconds as the duration of this run) and the timer_finished
@@ -285,12 +284,6 @@ const (
 	CodeTooMany          = "too_many"
 	CodeSecurityNotAllow = "security_not_allowed"
 	CodePinProtected     = "pin_protected"
-	// CodeOwnerNotAdmin: the rule reads administrator information (platform
-	// health) but its owner is no administrator.
-	CodeOwnerNotAdmin = "owner_not_admin"
-	// CodeOwnerNoRight: the rule's owner lacks the level a task trigger
-	// (view) or task action (edit) needs on the task list.
-	CodeOwnerNoRight = "owner_no_right"
 )
 
 // Limits of a definition.

@@ -11,7 +11,6 @@ import (
 
 	"smarthome/internal/automations"
 	"smarthome/internal/events"
-	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 )
 
@@ -20,17 +19,6 @@ import (
 func TestMain(m *testing.M) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	os.Exit(m.Run())
-}
-
-// fakeUsers is a policy.UserLookup; unknown ids are identity.ErrNotFound.
-type fakeUsers map[string]policy.Subject
-
-func (u fakeUsers) GetSubject(_ context.Context, id string) (policy.Subject, error) {
-	s, ok := u[id]
-	if !ok {
-		return policy.Subject{}, identity.ErrNotFound
-	}
-	return s, nil
 }
 
 // fired is one trigger occurrence a watch received.
@@ -47,7 +35,7 @@ type autoFixture struct {
 	fires chan fired
 }
 
-// newAutoFixture: users u1 (no admin), u2 and admin; persons p1, p2; the
+// newAutoFixture: users u1, u2 and admin; persons p1, p2; the
 // clock at 2026-11-23 07:00 UTC with the default due time 09:00.
 func newAutoFixture(t *testing.T) *autoFixture {
 	f := &autoFixture{fixture: newFixture(t), bus: events.New(), fires: make(chan fired, 64)}
@@ -59,8 +47,7 @@ func newAutoFixture(t *testing.T) *autoFixture {
 	}
 	f.person("p1")
 	f.person("p2")
-	users := fakeUsers{"u1": {UserID: "u1"}, "u2": {UserID: "u2"}, "admin": {UserID: "admin", IsAdmin: true}}
-	f.auto = NewAutomations(f.st, users, f.bus, f.clock, func(context.Context) string { return "09:00" })
+	f.auto = NewAutomations(f.st, f.bus, f.clock, func(context.Context) string { return "09:00" })
 	return f
 }
 
@@ -71,10 +58,10 @@ func (f *autoFixture) access(l List, entries ...AccessEntry) {
 	}
 }
 
-// arm arms a trigger of rule id owned by owner; its occurrences go to f.fires.
-func (f *autoFixture) arm(id, owner string, n automations.Node) func() {
+// arm arms a trigger of rule id; its occurrences go to f.fires.
+func (f *autoFixture) arm(id string, n automations.Node) func() {
 	f.t.Helper()
-	stop, ok := f.auto.Arm(automations.Automation{ID: id, OwnerUserID: owner}, 0, n, func(info automations.TriggerInfo) {
+	stop, ok := f.auto.Arm(automations.Automation{ID: id}, 0, n, func(info automations.TriggerInfo) {
 		f.fires <- fired{id, info}
 	})
 	if !ok {
@@ -142,12 +129,11 @@ func TestTaskTriggersFire(t *testing.T) {
 		f.task(Task{ListID: bad.ID, Title: "ohne Datum"})
 		d := f.task(Task{ListID: kitchen.ID, Title: "Herd", DueDate: "2026-11-23", DueTime: "08:00"})
 
-		f.arm("all", "u1", automations.Node{Type: "task_due"})
-		f.arm("one", "u1", automations.Node{Type: "task_due", TaskID: a.ID})
-		f.arm("p2", "u1", automations.Node{Type: "task_due", PersonID: "p2"})
-		f.arm("blind", "u2", automations.Node{Type: "task_due"}) // no view anywhere
-		f.arm("kitchen", "admin", automations.Node{Type: "task_due", ListID: kitchen.ID})
-		f.arm("done", "u1", automations.Node{Type: "task_completed"})
+		f.arm("all", automations.Node{Type: "task_due"})
+		f.arm("one", automations.Node{Type: "task_due", TaskID: a.ID})
+		f.arm("p2", automations.Node{Type: "task_due", PersonID: "p2"})
+		f.arm("kitchen", automations.Node{Type: "task_due", ListID: kitchen.ID})
+		f.arm("done", automations.Node{Type: "task_completed"})
 
 		next, err := f.auto.checkDue(ctx)
 		if err != nil || !next.Equal(time.Date(2026, 11, 23, 8, 0, 0, 0, time.UTC)) {
@@ -162,14 +148,16 @@ func TestTaskTriggersFire(t *testing.T) {
 		if got := rulesFor(fs, a.ID); len(got) != 2 || !(got[0] == "all" && got[1] == "one" || got[0] == "one" && got[1] == "all") {
 			t.Fatalf("fires for a: %v (all %+v)", got, fs)
 		}
-		if got := rulesFor(fs, d.ID); len(got) != 1 || got[0] != "kitchen" {
-			t.Fatalf("fires for d (u1 cannot view the kitchen): %v", got)
+		// Rules see every list: the kitchen's task fires the rules without a
+		// list filter as well.
+		if got := rulesFor(fs, d.ID); len(got) != 2 || !(got[0] == "all" && got[1] == "kitchen" || got[0] == "kitchen" && got[1] == "all") {
+			t.Fatalf("fires for d: %v", got)
 		}
-		if len(fs) != 3 {
+		if len(fs) != 4 {
 			t.Fatalf("fires %+v", fs)
 		}
 		for _, x := range fs {
-			if x.rule != "all" {
+			if x.rule != "all" || x.info.Detail["task_id"] != a.ID {
 				continue
 			}
 			want := map[string]any{"list_id": bad.ID, "task_id": a.ID, "title": "Waschbecken", "due_date": "2026-11-23",
@@ -200,22 +188,19 @@ func TestTaskTriggersFire(t *testing.T) {
 			t.Fatalf("task created after its due instant fired: %+v", fs)
 		}
 
-		// The owner lost view: skipped.
+		// No user's access to the list matters (nobody has any): the
+		// 10:00 occurrence fires.
 		f.access(bad)
 		f.clock.Set(time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC))
-		if fs := f.check(); len(fs) != 0 {
-			t.Fatalf("fired without view: %+v", fs)
-		}
-		f.access(bad, AccessEntry{UserID: "u1", Level: LevelView})
-		if fs := f.check(); len(fs) != 0 {
-			t.Fatalf("the 10:00 occurrence fired after view came back: %+v", fs)
+		if fs := f.check(); len(fs) != 1 {
+			t.Fatalf("the 10:00 occurrence of a list nobody may view: %+v", fs)
 		}
 
 		// After a restart, nothing that passed while down fires.
-		f.auto = NewAutomations(f.st, fakeUsers{"u1": {UserID: "u1"}}, f.bus, f.clock, func(context.Context) string { return "09:00" })
+		f.auto = NewAutomations(f.st, f.bus, f.clock, func(context.Context) string { return "09:00" })
 		f.clock.Set(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC))
 		f.auto.since = f.clock.Now()
-		f.arm("all", "u1", automations.Node{Type: "task_due"})
+		f.arm("all", automations.Node{Type: "task_due"})
 		if fs := f.check(); len(fs) != 0 {
 			t.Fatalf("fired after a restart: %+v", fs)
 		}
@@ -244,9 +229,9 @@ func TestTaskTriggersFire(t *testing.T) {
 		b := f.task(Task{ListID: bad.ID, Title: "Spiegel", AssigneeID: "p2"})
 		k := f.task(Task{ListID: kitchen.ID, Title: "Herd", AssigneeID: "p1"})
 		timed := f.task(Task{ListID: bad.ID, Title: "Fenster", DueDate: "2026-11-23", DueTime: "08:00"})
-		f.arm("p1", "u1", automations.Node{Type: "task_completed", PersonID: "p1"})
-		f.arm("list", "u1", automations.Node{Type: "task_completed", ListID: bad.ID})
-		f.arm("due", "u1", automations.Node{Type: "task_due"})
+		f.arm("p1", automations.Node{Type: "task_completed", PersonID: "p1"})
+		f.arm("list", automations.Node{Type: "task_completed", ListID: bad.ID})
+		f.arm("due", automations.Node{Type: "task_due"})
 
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
@@ -272,10 +257,14 @@ func TestTaskTriggersFire(t *testing.T) {
 			t.Fatalf("fire %+v", x)
 		}
 
-		// The kitchen task is invisible to u1: nothing fires for it. Events
-		// are handled in order, so the next fire is of the bathroom task.
+		// The kitchen task is on a list nobody has access to: rules see every
+		// list, so the rule for p1's tasks fires for it (events are handled
+		// in order, so the next fires are those of the bathroom task).
 		if _, err := f.st.Complete(ctx, policy.Subject{UserID: "admin", IsAdmin: true}, k.ID, ""); err != nil {
 			t.Fatal(err)
+		}
+		if x := f.wait("task_completed of the kitchen task"); x.rule != "p1" || x.info.Detail["task_id"] != k.ID {
+			t.Fatalf("fire %+v", x)
 		}
 		if _, err := f.st.Complete(ctx, policy.Subject{UserID: "u1"}, a.ID, "2026-11-23"); err != nil {
 			t.Fatal(err)
@@ -321,7 +310,7 @@ func TestTaskTriggersFire(t *testing.T) {
 		f.access(bad, AccessEntry{UserID: "u1", Level: LevelView})
 		f.auto.since = f.clock.Now()
 		f.task(Task{ListID: bad.ID, Title: "x", DueDate: "2026-11-23", DueTime: "08:00"})
-		stop := f.arm("r", "u1", automations.Node{Type: "task_due"})
+		stop := f.arm("r", automations.Node{Type: "task_due"})
 		stop()
 		f.clock.Set(time.Date(2026, 11, 23, 8, 0, 0, 0, time.UTC))
 		if fs := f.check(); len(fs) != 0 {
@@ -330,40 +319,31 @@ func TestTaskTriggersFire(t *testing.T) {
 	})
 }
 
-func TestTaskCreateActionNeedsEdit(t *testing.T) {
+// task_create adds the task as the system: any list, no creator, due
+// DueInDays after today (or undated); a missing list is reported.
+func TestTaskCreateAction(t *testing.T) {
 	ctx := context.Background()
 	f := newAutoFixture(t)
 	l := f.list("Küche")
-	f.role("r1")
-	f.access(l, AccessEntry{UserID: "u1", Level: LevelComplete}, AccessEntry{RoleID: "r1", Level: LevelEdit})
 	changed, cancel := f.bus.Subscribe(4, events.KindTasksChanged)
 	defer cancel()
 	in := func(n int) *int { return &n }
 	nt := automations.NewTask{ListID: l.ID, Title: "Müll", Notes: "blaue Tonne", AssigneeID: "p1", DueInDays: in(3)}
 
-	// complete is not enough, neither is nothing (u2) or a disabled editor.
-	for _, sub := range []policy.Subject{{UserID: "u1"}, {UserID: "u2"}, {UserID: "u2", RoleIDs: []string{"r1"}, Disabled: true}} {
-		if _, err := f.auto.CreateTask(ctx, policy.Actor{UserID: sub.UserID, Subject: sub}, nt, false); !errors.Is(err, automations.ErrTaskNoRight) {
-			t.Fatalf("%+v: %v, want ErrTaskNoRight", sub, err)
-		}
-		if _, err := f.auto.CreateTask(ctx, policy.Actor{UserID: sub.UserID, Subject: sub}, nt, true); !errors.Is(err, automations.ErrTaskNoRight) {
-			t.Fatalf("dry %+v: %v, want ErrTaskNoRight", sub, err)
-		}
-	}
-	editor := policy.Actor{UserID: "u2", Subject: policy.Subject{UserID: "u2", RoleIDs: []string{"r1"}}}
-	if id, err := f.auto.CreateTask(ctx, editor, nt, true); err != nil || id != "" {
+	// A list nobody has access to: no right is needed.
+	if id, err := f.auto.CreateTask(ctx, nt, true); err != nil || id != "" {
 		t.Fatalf("dry run: %q %v", id, err)
 	}
 	if n := f.count("tasks"); n != 0 {
-		t.Fatalf("%d tasks after refusals and a dry run", n)
+		t.Fatalf("%d tasks after a dry run", n)
 	}
-	id, err := f.auto.CreateTask(ctx, editor, nt, false)
+	id, err := f.auto.CreateTask(ctx, nt, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.st.GetTask(ctx, id)
 	if err != nil || got.ListID != l.ID || got.Title != "Müll" || got.Notes != "blaue Tonne" || got.AssigneeID != "p1" ||
-		got.DueDate != "2026-11-26" || got.CreatedBy != "u2" || got.Rule != nil {
+		got.DueDate != "2026-11-26" || got.CreatedBy != "" || got.Rule != nil {
 		t.Fatalf("created %+v %v", got, err)
 	}
 	select {
@@ -376,48 +356,39 @@ func TestTaskCreateActionNeedsEdit(t *testing.T) {
 	}
 	// Today (0 days) and undated.
 	nt.DueInDays = in(0)
-	if id, err = f.auto.CreateTask(ctx, editor, nt, false); err != nil {
+	if id, err = f.auto.CreateTask(ctx, nt, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ = f.st.GetTask(ctx, id); got.DueDate != "2026-11-23" {
 		t.Fatalf("due today: %+v", got)
 	}
 	nt.DueInDays = nil
-	if id, err = f.auto.CreateTask(ctx, editor, nt, false); err != nil {
+	if id, err = f.auto.CreateTask(ctx, nt, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ = f.st.GetTask(ctx, id); got.DueDate != "" {
 		t.Fatalf("undated: %+v", got)
 	}
 	// A missing list; an invalid task (the store's check).
-	if _, err := f.auto.CreateTask(ctx, editor, automations.NewTask{ListID: "nope", Title: "x"}, false); !errors.Is(err, automations.ErrTaskListMissing) {
+	if _, err := f.auto.CreateTask(ctx, automations.NewTask{ListID: "nope", Title: "x"}, false); !errors.Is(err, automations.ErrTaskListMissing) {
 		t.Fatalf("missing list: %v", err)
 	}
-	if _, err := f.auto.CreateTask(ctx, editor, automations.NewTask{ListID: l.ID, Title: "x", AssigneeID: "nope"}, false); !errors.Is(err, ErrInvalid) {
+	if _, err := f.auto.CreateTask(ctx, automations.NewTask{ListID: "nope", Title: "x"}, true); !errors.Is(err, automations.ErrTaskListMissing) {
+		t.Fatalf("missing list, dry: %v", err)
+	}
+	if _, err := f.auto.CreateTask(ctx, automations.NewTask{ListID: l.ID, Title: "x", AssigneeID: "nope"}, false); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("unknown assignee: %v", err)
 	}
 }
 
-func TestTaskListAllows(t *testing.T) {
+func TestTaskListExists(t *testing.T) {
 	ctx := context.Background()
 	f := newAutoFixture(t)
 	l := f.list("Bad")
-	f.access(l, AccessEntry{UserID: "u1", Level: LevelView})
 	task := f.task(Task{ListID: l.ID, Title: "x"})
-	for _, c := range []struct {
-		user, list, level string
-		exists, allowed   bool
-	}{
-		{"u1", l.ID, automations.TaskLevelView, true, true},
-		{"u1", l.ID, automations.TaskLevelEdit, true, false},
-		{"u2", l.ID, automations.TaskLevelView, true, false},
-		{"admin", l.ID, automations.TaskLevelEdit, true, true},
-		{"ghost", l.ID, automations.TaskLevelView, true, false},
-		{"u1", "nope", automations.TaskLevelView, false, false},
-	} {
-		exists, allowed, err := f.auto.TaskListAllows(ctx, c.user, c.list, c.level)
-		if err != nil || exists != c.exists || allowed != c.allowed {
-			t.Errorf("%+v: %v %v %v", c, exists, allowed, err)
+	for list, want := range map[string]bool{l.ID: true, "nope": false} {
+		if exists, err := f.auto.TaskListExists(ctx, list); err != nil || exists != want {
+			t.Errorf("%s: %v %v", list, exists, err)
 		}
 	}
 	if listID, ok, err := f.auto.TaskListOf(ctx, task.ID); err != nil || !ok || listID != l.ID {
@@ -436,8 +407,8 @@ func TestTaskTriggerAcceptsLegacyPersonID(t *testing.T) {
 	l := f.list("Bad")
 	f.access(l, AccessEntry{UserID: "u1", Level: LevelView})
 	f.exec(`INSERT INTO helper_persons(id, name, user_id, created_at) VALUES ('hp1','Eins','p1','x')`)
-	f.arm("legacy", "u1", automations.Node{Type: "task_completed", PersonID: "hp1"})
-	f.arm("current", "u1", automations.Node{Type: "task_completed", PersonID: "p1"})
+	f.arm("legacy", automations.Node{Type: "task_completed", PersonID: "hp1"})
+	f.arm("current", automations.Node{Type: "task_completed", PersonID: "p1"})
 
 	f.auto.dispatch(ctx, triggerTaskCompleted, CompletedEvent{ListID: l.ID, TaskID: "t", PersonID: "p2"})
 	if fs := f.drain(); len(fs) != 0 {

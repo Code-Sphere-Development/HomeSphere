@@ -11,7 +11,7 @@ import (
 )
 
 // scriptHost is the ScriptAPI of a run: everything a script does goes
-// through the runner's own paths with the owner as actor (reads check the
+// through the runner's own paths with the system as actor (reads check the
 // view right; commands, set_mode and notifications are the engine's, with
 // the security/PIN re-check, manual override, flapping detection and dry-run
 // rule of the actions of the same name). Calls come from the VM goroutine,

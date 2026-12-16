@@ -62,7 +62,7 @@ func (testRefs) PersonExists(context.Context, string) (bool, error) { return fal
 // validate runs the platform's validation on a translation, as the API does.
 func validate(t *testing.T, a automations.Automation) error {
 	t.Helper()
-	a.OwnerUserID, a.OriginRef = "owner", "ha-id"
+	a.OriginRef = "ha-id"
 	return automations.Validate(a, testRefs{})
 }
 

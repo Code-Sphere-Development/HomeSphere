@@ -20,8 +20,9 @@ func TestAdminOnly(t *testing.T) {
 }
 
 // A capability marked admin_only (a device setting) takes commands from
-// administrators only, however much control a user has been granted; the
-// same actor shape an automation of an administrator runs with passes.
+// administrators only, however much control a user has been granted. An
+// automation runs as the system (it has no owner) and may always press it,
+// also with a user-less actor and under the automation marker.
 func TestExecuteAdminOnlyCapability(t *testing.T) {
 	f := newFixture(t)
 	env := f.commands(t)
@@ -53,17 +54,28 @@ func TestExecuteAdminOnlyCapability(t *testing.T) {
 	if _, err := f.reg.Execute(ctx, root, c, press, ExecOptions{}); err != nil {
 		t.Fatalf("admin: %v", err)
 	}
-	// An automation runs as its owner: the actor carries the owner's subject.
-	auto := policy.Actor{Kind: policy.ActorUser, UserID: root.UserID, Subject: policy.Subject{UserID: root.UserID, IsAdmin: true}}
-	if _, err := f.reg.Execute(ctx, auto, c, press, ExecOptions{}); err != nil {
-		t.Fatalf("automation of an admin: %v", err)
+	// An automation runs as the system, not as a user.
+	system := policy.Actor{Kind: policy.ActorSystem}
+	autoCtx := WithAutomation(ctx, AutomationRef{ID: "r1", Name: "Kalibrieren"})
+	if _, err := f.reg.Execute(autoCtx, system, c, press, ExecOptions{}); err != nil {
+		t.Fatalf("automation (system): %v", err)
 	}
 	if n := len(env.disp.taken()); n != 2 {
 		t.Fatalf("%d dispatches, want 2", n)
 	}
-	// An automation of a normal user is refused like the user.
-	own := policy.Actor{Kind: policy.ActorUser, UserID: anna.UserID, Subject: policy.Subject{UserID: anna.UserID}}
-	if _, err := f.reg.Execute(ctx, own, c, press, ExecOptions{}); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("automation of a user: want ErrForbidden, got %v", err)
+	// ... which the audit log shows as the rule, not as a person.
+	found := false
+	for _, e := range f.auditEntries(t, env) {
+		if e.ActorKind == "system" && e.ActorID == "" && e.ActorName == "Automation Kalibrieren" && e.Result == ResultOK {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("no audit entry of the automation")
+	}
+	// A normal user is still refused, also under the automation marker (the
+	// marker alone gives no rights).
+	if _, err := f.reg.Execute(autoCtx, anna, c, press, ExecOptions{}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("user under the automation marker: want ErrForbidden, got %v", err)
 	}
 }

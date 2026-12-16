@@ -8,33 +8,28 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"smarthome/internal/policy"
 )
 
-// fakeCalendars is a CalendarChecker: the users with view per calendar.
-type fakeCalendars map[string]map[string]bool // calendar -> user -> view
+// fakeCalendars is a CalendarChecker: the calendars that exist.
+type fakeCalendars map[string]bool
 
-func (f fakeCalendars) CalendarAllows(_ context.Context, userID, calendarID string) (bool, bool, error) {
-	users, ok := f[calendarID]
-	if !ok {
-		return false, false, nil
-	}
-	return true, users[userID], nil
+func (f fakeCalendars) CalendarExists(_ context.Context, calendarID string) (bool, error) {
+	return f[calendarID], nil
 }
 
-// calendarRefs is the fake RefChecker with calendars: u1 can view "fam",
-// not "chef".
+// calendarRefs is the fake RefChecker with the calendars "fam" and "chef".
 type calendarRefs struct {
 	*fakeRefs
 	fakeCalendars
 }
 
 func TestValidateCalendarRefs(t *testing.T) {
-	refs := calendarRefs{newRefs(), fakeCalendars{"fam": {"u1": true}, "chef": {}}}
+	refs := calendarRefs{newRefs(), fakeCalendars{"fam": true, "chef": true}}
 	ok := []struct{ trigger, condition string }{
 		{`{"type":"calendar_event","edge":"start"}`, ""},
 		{`{"type":"calendar_event","edge":"end","offset_min":-1440,"calendar_ids":["fam"],"match":"Urlaub"}`, ""},
+		{`{"type":"calendar_event","edge":"start","calendar_ids":["chef"]}`, ""},
+		{okTrigger, `{"type":"calendar_active","calendar_ids":["chef"]}`},
 		{`{"type":"calendar_event","edge":"start","offset_min":1440}`, ""},
 		{okTrigger, `{"type":"calendar_active"}`},
 		{okTrigger, `{"type":"calendar_active","calendar_ids":["fam"],"match":"Urlaub"}`},
@@ -51,11 +46,9 @@ func TestValidateCalendarRefs(t *testing.T) {
 		{`{"type":"calendar_event","edge":"start","offset_min":1441}`, "", CodeInvalidValue, "triggers[0].offset_min"},
 		{`{"type":"calendar_event","edge":"start","offset_min":-1441}`, "", CodeInvalidValue, "triggers[0].offset_min"},
 		{`{"type":"calendar_event","edge":"start","calendar_ids":["fam","ghost"]}`, "", CodeUnknownRef, "triggers[0].calendar_ids[1]"},
-		{`{"type":"calendar_event","edge":"start","calendar_ids":["chef"]}`, "", CodeOwnerNoRight, "triggers[0].calendar_ids[0]"},
 		{`{"type":"calendar_event","edge":"start","calendar_ids":[""]}`, "", CodeInvalidValue, "triggers[0].calendar_ids[0]"},
 		{`{"type":"calendar_event","edge":"start","match":"` + strings.Repeat("x", 201) + `"}`, "", CodeInvalidValue, "triggers[0].match"},
 		{okTrigger, `{"type":"calendar_active","calendar_ids":["ghost"]}`, CodeUnknownRef, "conditions[0].calendar_ids[0]"},
-		{okTrigger, `{"type":"calendar_active","calendar_ids":["chef"]}`, CodeOwnerNoRight, "conditions[0].calendar_ids[0]"},
 	}
 	for _, c := range bad {
 		err := Validate(rule(eventDef(c.trigger, c.condition, okAction)), refs)
@@ -70,10 +63,6 @@ func TestValidateCalendarRefs(t *testing.T) {
 	// Without a CalendarChecker every calendar is unknown (fail closed).
 	wantCode(t, Validate(rule(eventDef(`{"type":"calendar_event","edge":"start","calendar_ids":["fam"]}`, "", okAction)), newRefs()),
 		CodeUnknownRef)
-	// Another owner without view has no right.
-	a := rule(eventDef(`{"type":"calendar_event","edge":"start","calendar_ids":["fam"]}`, "", okAction))
-	a.OwnerUserID = "u2"
-	wantCode(t, Validate(a, refs), CodeOwnerNoRight)
 }
 
 // fakeCalendarConds answers calendar_active with ok/err and records calls.
@@ -85,15 +74,14 @@ type fakeCalendarConds struct {
 }
 
 type calendarCall struct {
-	owner  string
 	calIDs []string
 	match  string
 }
 
-func (f *fakeCalendarConds) CalendarActive(_ context.Context, owner policy.Actor, calIDs []string, match string, _ time.Time) (bool, error) {
+func (f *fakeCalendarConds) CalendarActive(_ context.Context, calIDs []string, match string, _ time.Time) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, calendarCall{owner.UserID, calIDs, match})
+	f.calls = append(f.calls, calendarCall{calIDs, match})
 	return f.ok, f.err
 }
 
@@ -105,13 +93,13 @@ func TestCalendarActiveConditionEngine(t *testing.T) {
 	ctx := context.Background()
 	def := eventDef(`{"type":"calendar_event","edge":"start"}`, `{"type":"calendar_active","match":"Urlaub"}`,
 		`{"type":"notify","title":"x","recipients":{"admins":true}}`)
-	a, err := f.svc.Create(ctx, NewRule{Name: "Regel", Kind: KindEvent, Enabled: true, OwnerUserID: f.owner.UserID,
+	a, err := f.svc.Create(ctx, NewRule{Name: "Regel", Kind: KindEvent, Enabled: true,
 		RunMode: RunQueued, Definition: json.RawMessage(def)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	conds := &fakeCalendarConds{}
-	eng := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help, Users: policy.NewIdentityLookup(f.ident),
+	eng := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
 		Notifier: f.notes, Clock: f.clock, Location: time.UTC, Calendar: conds})
 	for _, c := range []struct {
 		ok     bool
@@ -121,7 +109,6 @@ func TestCalendarActiveConditionEngine(t *testing.T) {
 	}{
 		{true, nil, CondTrue, ""},
 		{false, nil, CondFalse, ""},
-		{false, ErrCalendarNoRight, CondUndetermined, ReasonNoRight},
 		{false, ErrCalendarMissing, CondUndetermined, ReasonMissing},
 		{false, errors.New("boom"), CondUndetermined, ReasonError},
 	} {
@@ -139,10 +126,10 @@ func TestCalendarActiveConditionEngine(t *testing.T) {
 	conds.mu.Lock()
 	call := conds.calls[0]
 	conds.mu.Unlock()
-	if call.owner != f.owner.UserID || call.match != "Urlaub" || len(call.calIDs) != 0 {
+	if call.match != "Urlaub" || len(call.calIDs) != 0 {
 		t.Fatalf("call %+v", call)
 	}
-	plain := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help, Users: policy.NewIdentityLookup(f.ident),
+	plain := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
 		Clock: f.clock, Location: time.UTC})
 	dry, err := plain.DryRun(ctx, a.ID, nil)
 	if err != nil {

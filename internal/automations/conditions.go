@@ -235,16 +235,14 @@ func (r *runner) evalLeaf(ctx context.Context, n *Node) condResult {
 	}
 }
 
-// calendarActive decides calendar_active as the rule's owner.
+// calendarActive decides calendar_active (the system sees every calendar).
 func (r *runner) calendarActive(ctx context.Context, n *Node, now time.Time) condResult {
 	cal := r.e.deps.Calendar
 	if cal == nil {
 		return condResult{t: triUndetermined, reason: ReasonUnsupported}
 	}
-	ok, err := cal.CalendarActive(ctx, r.actor, n.CalendarIDs, n.Match, now)
+	ok, err := cal.CalendarActive(ctx, n.CalendarIDs, n.Match, now)
 	switch {
-	case errors.Is(err, ErrCalendarNoRight):
-		return condResult{t: triUndetermined, reason: ReasonNoRight}
 	case errors.Is(err, ErrCalendarMissing):
 		return condResult{t: triUndetermined, reason: ReasonMissing}
 	case err != nil:
@@ -260,7 +258,7 @@ func minutesOf(s string) (int, bool) {
 	return int(s[0]-'0')*600 + int(s[1]-'0')*60 + int(s[3]-'0')*10 + int(s[4]-'0'), true
 }
 
-// readState reads a capability's state as the owner (view right needed).
+// readState reads a capability's state (it must be visible: a disabled device is not).
 // ok is false with an undetermined result if it cannot be read or is not
 // available.
 func (r *runner) readState(ctx context.Context, capID string) (devices.CapState, condResult, bool) {

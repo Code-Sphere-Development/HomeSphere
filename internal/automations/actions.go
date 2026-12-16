@@ -36,7 +36,7 @@ type runner struct {
 	pausedBy *Step         // this run's command paused the rule (flapping)
 }
 
-// runRule executes a run (r is nil in a dry run): owner check, conditions,
+// runRule executes a run (r is nil in a dry run): trigger check, conditions,
 // actions. The trace is returned, not stored.
 func (e *Engine) runRule(ctx context.Context, a Automation, def EventDefinition, trig TriggerInfo, r *run, dry bool) Trace {
 	started := e.deps.Clock.Now()
@@ -54,14 +54,11 @@ func (e *Engine) runRule(ctx context.Context, a Automation, def EventDefinition,
 }
 
 func (r *runner) execute(ctx context.Context, def EventDefinition) (result, errText string) {
-	actor, reason, err := r.e.ownerActor(ctx, r.a)
-	if err != nil {
-		r.steps = append(r.steps, Step{Path: "owner", Type: "owner", Result: StepRefused, Reason: reason,
-			Error: err.Error(), At: r.e.deps.Clock.Now()})
-		return ResultRefused, reason
-	}
+	// Rules run as the system (no owner): every action and read is made
+	// with systemActor.
+	actor := systemActor
 	r.actor = actor
-	// The owner must be able to see what triggered the rule.
+	// What triggered the rule must be visible (not a disabled device).
 	if capID := r.trig.CapabilityID; capID != "" {
 		lv, err := r.e.deps.Devices.CapabilityLevel(ctx, actor, capID)
 		if err != nil || lv < policy.LevelView {
@@ -249,7 +246,7 @@ func decodeArgs(raw json.RawMessage) (map[string]any, error) {
 	return m, nil
 }
 
-// command sends cmd to capID as the owner. The security rules are checked
+// command sends cmd to capID as the system. The security rules are checked
 // again on every command (the capability may have become security relevant
 // or PIN protected after the rule was saved): PIN-protected capabilities are
 // never commanded (no PIN is ever sent), security-relevant ones only by
@@ -356,7 +353,7 @@ func (r *runner) commandStep(ctx context.Context, path, typ, capID string, cmd d
 }
 
 // excludedValue is the step value naming the group members left out for a
-// manual override: only those the owner may see (visible), the others
+// manual override: only those that are visible (visible), the others
 // counted as hidden. nil if none were left out.
 func excludedValue(visible []string, total int) any {
 	if total == 0 {
@@ -437,8 +434,8 @@ func (r *runner) notify(ctx context.Context, n *Node, path string) Step {
 	return s
 }
 
-// taskCreate adds a task as the rule's owner; false (the run ends) if the
-// list is gone, the owner lacks edit on it or the task cannot be created.
+// taskCreate adds a task; false (the run ends) if the list is gone or the
+// task cannot be created.
 func (r *runner) taskCreate(ctx context.Context, n *Node, path string) bool {
 	s := Step{Path: path, Type: n.Type, Value: n.ListID}
 	tk := r.e.deps.Tasks
@@ -447,11 +444,9 @@ func (r *runner) taskCreate(ctx context.Context, n *Node, path string) bool {
 		r.add(s)
 		return false
 	}
-	_, err := tk.CreateTask(ctx, r.actor, NewTask{ListID: n.ListID, Title: strings.TrimSpace(n.Title), Notes: n.Notes,
+	_, err := tk.CreateTask(ctx, NewTask{ListID: n.ListID, Title: strings.TrimSpace(n.Title), Notes: n.Notes,
 		AssigneeID: n.PersonID, DueInDays: n.DueInDays}, r.dry)
 	switch {
-	case errors.Is(err, ErrTaskNoRight):
-		s.Result, s.Reason, s.Error = StepRefused, ReasonNoRight, err.Error()
 	case errors.Is(err, ErrTaskListMissing):
 		s.Result, s.Reason, s.Error = StepError, ReasonMissing, err.Error()
 	case err != nil:
@@ -570,16 +565,10 @@ func (r *runner) wait(ctx context.Context, n *Node, path string) bool {
 				continue
 			}
 			if waitMatches(until, ev) {
-				if until.Type == "health" && platformHealth(*until) {
-					// The owner may have been demoted since the rule was
-					// saved: the run ends refused (once, not per event).
-					if info, err := r.e.ownerLookup(ctx, r.a.OwnerUserID); err != nil || !info.readsPlatform() {
-						r.add(Step{Path: path, Type: n.Type, Result: StepRefused, Reason: ReasonOwnerNotAdmin})
-						return true
-					}
-				} else if capID := eventCapability(ev); capID != "" && !r.e.canView(ctx, r.a.OwnerUserID, capID) {
-					// An occurrence on a capability the owner cannot see
-					// does not count.
+				// Platform problems always count; an occurrence on a
+				// capability that is not visible (a disabled device) does not.
+				platform := until.Type == "health" && platformHealth(*until)
+				if capID := eventCapability(ev); !platform && capID != "" && !r.e.canView(ctx, capID) {
 					continue
 				}
 				r.add(Step{Path: path, Type: n.Type, Result: StepSatisfied})

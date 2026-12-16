@@ -192,14 +192,14 @@ func TestHAImportListSortedWithStatus(t *testing.T) {
 
 func TestHAImportCreatesDisabledRule(t *testing.T) {
 	e := haEnv(t)
-	admin, adminUser := e.adminBrowser("admin")
+	admin, _ := e.adminBrowser("admin")
 	r := admin.do("POST", haImportPath+"/1700000000005", nil)
 	if r.status != http.StatusCreated || r.body["status"] != "partial" {
 		t.Fatalf("import: %d %s", r.status, r.raw)
 	}
 	rule, _ := r.body["automation"].(map[string]any)
 	if rule["enabled"] != false || rule["origin"] != "ha_import" || rule["origin_ref"] != "1700000000005" ||
-		rule["owner_user_id"] != adminUser.ID || rule["name"] != "Wasserleck Küche" || rule["kind"] != "event" ||
+		rule["owner_user_id"] != nil || rule["name"] != "Wasserleck Küche" || rule["kind"] != "event" ||
 		rule["allow_security"] != false {
 		t.Fatalf("rule = %v", rule)
 	}

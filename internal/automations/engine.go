@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,7 +14,6 @@ import (
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/helpers"
-	"smarthome/internal/identity"
 	"smarthome/internal/policy"
 )
 
@@ -57,7 +55,7 @@ type noopNotifier struct{}
 func (noopNotifier) Send(context.Context, Notification, string) error { return nil }
 
 // Devices is what the engine uses of *devices.Registry. Every read and
-// command made for a rule passes the rule owner as actor.
+// command made for a rule passes the system as actor (rules have no owner).
 type Devices interface {
 	Execute(ctx context.Context, a policy.Actor, capID string, cmd devices.Command, opt devices.ExecOptions) (devices.ExecResult, error)
 	State(ctx context.Context, capID string) (devices.CapState, error)
@@ -96,36 +94,31 @@ type NewTask struct {
 // Errors of TaskActions.CreateTask.
 var (
 	ErrTaskListMissing = errors.New("automations: the task list does not exist")
-	ErrTaskNoRight     = errors.New("automations: the rule's owner lacks edit on the task list")
 )
 
 // TaskActions carries out the task_create action (internal/tasks).
 type TaskActions interface {
-	// CreateTask adds t as owner and returns the new task's ID; dry only
-	// checks. The owner needs edit on the list (else ErrTaskNoRight); a
-	// missing list is ErrTaskListMissing.
-	CreateTask(ctx context.Context, owner policy.Actor, t NewTask, dry bool) (string, error)
+	// CreateTask adds t (as the system, without a creator) and returns the
+	// new task's ID; dry only checks. A missing list is ErrTaskListMissing.
+	CreateTask(ctx context.Context, t NewTask, dry bool) (string, error)
 }
 
 // Errors of CalendarConditions.CalendarActive.
 var (
 	ErrCalendarMissing = errors.New("automations: the calendar does not exist")
-	ErrCalendarNoRight = errors.New("automations: the rule's owner lacks view on the calendar")
 )
 
 // CalendarConditions decides the calendar_active condition
 // (internal/calendar).
 type CalendarConditions interface {
 	// CalendarActive reports whether an occurrence of the calendars calIDs
-	// (empty: all the owner can view) whose title contains match
-	// (case-insensitive; "" matches all) runs at now. A private event
-	// matches only an empty match unless the owner has edit on its
-	// calendar. The owner needs view on every listed calendar (else
-	// ErrCalendarNoRight); a missing one is ErrCalendarMissing.
-	CalendarActive(ctx context.Context, owner policy.Actor, calIDs []string, match string, now time.Time) (bool, error)
+	// (empty: all) whose title contains match (case-insensitive; "" matches
+	// all) runs at now. Rules see every calendar, private events included.
+	// A listed calendar that is missing is ErrCalendarMissing.
+	CalendarActive(ctx context.Context, calIDs []string, match string, now time.Time) (bool, error)
 }
 
-// EngineDeps wires the engine. Store, Devices, Bus, Helpers and Users are
+// EngineDeps wires the engine. Store, Devices, Bus and Helpers are
 // required; Notifier defaults to a no-op, Clock to the wall clock and
 // Location (time windows, weekdays) to time.Local.
 type EngineDeps struct {
@@ -133,7 +126,6 @@ type EngineDeps struct {
 	Devices  Devices
 	Bus      *events.Bus
 	Helpers  Helpers
-	Users    policy.UserLookup
 	Notifier Notifier
 	Clock    Clock
 	Location *time.Location
@@ -166,7 +158,7 @@ type EngineDeps struct {
 
 // Engine runs the enabled rules that are not paused: for event rules it
 // follows the event bus, matches triggers, queues runs per rule according
-// to its run mode and executes them as the rule's owner, writing a trace
+// to its run mode and executes them as the system, writing a trace
 // per run; state rules keep their target in line with their condition (see
 // stateRT). Commands of people lock rule commands (manual override), and
 // rules commanding a capability back and forth are paused (flapping).
@@ -227,19 +219,12 @@ type Engine struct {
 	dropSince time.Time // first drop of the current run of drops
 	dropLast  time.Time // last increase seen
 
-	// owners and views cache owner accounts and view decisions for the
-	// event loop (see owners.go); bg tracks the background work they and
-	// the loop start (refills, refusal traces).
-	owners  ownerCache
+	// views caches view decisions for the event loop (see views.go); bg
+	// tracks the background work the loop starts (view lookups).
 	viewMu  sync.Mutex
 	views   map[string]viewEntry
 	viewGen uint64
 	bg      sync.WaitGroup
-
-	// refusedAt throttles the traces of refused platform health
-	// occurrences per rule and trigger (see refuseHealth).
-	refusedMu sync.Mutex
-	refusedAt map[string]time.Time
 
 	// switches are the recent switches of rules by automation actions, per
 	// switched rule (see allowSwitch).
@@ -440,7 +425,7 @@ func (e *Engine) reloadLocked(ctx context.Context, id string) error {
 		old = &s.a
 	}
 	e.mu.Unlock()
-	if old != nil && old.Kind == a.Kind && old.Revision == a.Revision && old.OwnerUserID == a.OwnerUserID {
+	if old != nil && old.Kind == a.Kind && old.Revision == a.Revision {
 		return nil
 	}
 	return e.installAny(ctx, a)
@@ -536,11 +521,6 @@ func (e *Engine) install(ctx context.Context, a Automation) error {
 		}
 		e.snapshotSinceLocked(id, st, e.deps.Clock.Now())
 		e.mu.Unlock()
-	}
-	// Platform health is decided on the event loop from the owner cache:
-	// fill it now, so the first occurrence is not refused as a miss.
-	if rt.platform {
-		_, _ = e.ownerLookup(ctx, a.OwnerUserID)
 	}
 	rt.armSources()
 	return nil
@@ -662,7 +642,7 @@ func (e *Engine) compile(ctx context.Context, a Automation) (*ruleRT, error) {
 			}
 			t.capID = id
 		case "health":
-			rt.platform = rt.platform || platformHealth(n)
+			// driven by the bus, matched in onHealth
 		default:
 			// time, sun, interval: armed by a TriggerSource, if any.
 			rt.external = append(rt.external, t)
@@ -704,7 +684,6 @@ func (e *Engine) collectWaits(ctx context.Context, rt *ruleRT, list []Node) {
 				e.conditionCaps(ctx, u, rt.waitCaps)
 			case u.Type == "health":
 				rt.waitHealth = true
-				rt.platform = rt.platform || platformHealth(*u)
 			case u.CapabilityID != "":
 				rt.waitCaps[u.CapabilityID] = true
 			}
@@ -733,8 +712,8 @@ func (e *Engine) loop() {
 			if d := e.sub.Dropped(); d != e.busDropped.Load() {
 				slog.Warn("automations: bus events dropped; event triggers cannot be replayed", "total", d)
 				e.busDropped.Store(d)
-				// A lost policy change may have changed any account or right.
-				e.clearOwners()
+				// A lost device change may have changed what is visible.
+				e.clearViews()
 			}
 			e.processed.Add(1)
 			if e.onEvent != nil {
@@ -799,28 +778,8 @@ func (e *Engine) handle(ctx context.Context, ev events.Event) {
 		}
 	case string:
 		// A policy change or a device change (e.g. disabled or enabled):
-		// cached view decisions are stale; a role change
-		// may concern any account.
+		// cached view decisions are stale.
 		e.clearViews()
-		if strings.HasPrefix(p, "role:") {
-			e.clearOwners()
-		}
-		// An account changed ("user:<id>"): state rules it owns evaluate
-		// again, so one whose owner is valid again converges.
-		if id, ok := strings.CutPrefix(p, "user:"); ok {
-			e.invalidateOwner(id)
-			e.mu.Lock()
-			var owned []*stateRT
-			for _, s := range e.states {
-				if s.a.OwnerUserID == id {
-					owned = append(owned, s)
-				}
-			}
-			e.mu.Unlock()
-			for _, s := range owned {
-				s.poke()
-			}
-		}
 	default:
 		if h, ok := healthOf(p); ok {
 			e.mu.Lock()
@@ -854,23 +813,6 @@ func (e *Engine) deliver(ev events.Event) {
 	for _, rt := range rts {
 		rt.deliver(ev)
 	}
-}
-
-// ownerActor resolves the owner afresh for a run: a missing or disabled
-// owner refuses the run (reason owner_missing / owner_disabled); a failed
-// lookup refuses it with reason error.
-func (e *Engine) ownerActor(ctx context.Context, a Automation) (policy.Actor, string, error) {
-	sub, err := e.deps.Users.GetSubject(ctx, a.OwnerUserID)
-	if errors.Is(err, identity.ErrNotFound) {
-		return policy.Actor{}, ReasonOwnerMissing, err
-	}
-	if err != nil {
-		return policy.Actor{}, ReasonError, err
-	}
-	if sub.Disabled {
-		return policy.Actor{}, ReasonOwnerDisabled, errors.New("the owner is disabled")
-	}
-	return policy.Actor{Kind: policy.ActorUser, UserID: a.OwnerUserID, Subject: sub}, "", nil
 }
 
 // DryRun evaluates rule id against the current states with the simulated

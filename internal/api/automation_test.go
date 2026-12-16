@@ -52,27 +52,32 @@ func TestAutomationsAdminOnly(t *testing.T) {
 	}
 }
 
-func TestAutomationsCrudOwnerSortAndAudit(t *testing.T) {
+func TestAutomationsCrudSortAndAudit(t *testing.T) {
 	e := newEnv(t)
-	admin, adminUser := e.adminBrowser("admin")
+	admin, _ := e.adminBrowser("admin")
 	anna := e.user("anna", pw, false)
 	_, caps := e.simDevice("Lampe", capOf("btn", "btn", devices.CapEvent), capOf("lamp", "lamp", devices.CapLight))
 
 	r := admin.do("POST", autoPath, eventRule("Zimmer", caps["btn"], caps["lamp"]))
-	if r.status != http.StatusCreated || r.body["owner_user_id"] != adminUser.ID || r.body["revision"] != float64(1) ||
+	if _, has := r.body["owner_user_id"]; has || r.status != http.StatusCreated || r.body["revision"] != float64(1) ||
 		r.body["run_mode"] != "queued" || r.body["queue_limit"] != float64(10) || r.body["enabled"] != false {
 		t.Fatalf("create: %d %s", r.status, r.raw)
 	}
 	id, _ := r.body["id"].(string)
-	// Owner other than the creator: only an existing user.
-	body := eventRule("Alpha", caps["btn"], caps["lamp"])
-	body["owner_user_id"] = anna.ID
-	if r := admin.do("POST", autoPath, body); r.status != http.StatusCreated || r.body["owner_user_id"] != anna.ID {
-		t.Fatalf("create with owner: %d %s", r.status, r.raw)
-	}
-	body["owner_user_id"] = "ghost"
-	if r := admin.do("POST", autoPath, body); r.status != http.StatusBadRequest || r.errCode() != "invalid_input" {
-		t.Fatalf("unknown owner: %d %s", r.status, r.raw)
+	// Rules have no owner: the old field is accepted and ignored (an
+	// existing user, an unknown one, an empty one), and never answered.
+	for i, owner := range []any{anna.ID, "ghost", "", nil} {
+		body := eventRule("Alpha", caps["btn"], caps["lamp"])
+		body["owner_user_id"] = owner
+		r := admin.do("POST", autoPath, body)
+		if _, has := r.body["owner_user_id"]; has || r.status != http.StatusCreated {
+			t.Fatalf("create with owner_user_id %v: %d %s", owner, r.status, r.raw)
+		}
+		if i > 0 { // keep one "Alpha" for the list below
+			if d := admin.do("DELETE", autoPath+"/"+r.body["id"].(string), nil); d.status != http.StatusNoContent {
+				t.Fatalf("delete: %d", d.status)
+			}
+		}
 	}
 	// Validation codes reach the client.
 	bad := eventRule("Kaputt", "does-not-exist", caps["lamp"])
@@ -92,15 +97,12 @@ func TestAutomationsCrudOwnerSortAndAudit(t *testing.T) {
 	if r := admin.do("GET", autoPath+"/ghost", nil); r.status != http.StatusNotFound {
 		t.Fatalf("get missing: %d", r.status)
 	}
-	// Patch: needs the revision; owner change only to an existing user.
+	// Patch: needs the revision; the old owner field is ignored.
 	if r := admin.do("PATCH", autoPath+"/"+id, map[string]any{"name": "Neu"}); r.status != http.StatusBadRequest {
 		t.Fatalf("patch without revision: %d", r.status)
 	}
-	if r := admin.do("PATCH", autoPath+"/"+id, map[string]any{"revision": 1, "owner_user_id": "ghost"}); r.status != http.StatusBadRequest {
-		t.Fatalf("patch unknown owner: %d", r.status)
-	}
 	r = admin.do("PATCH", autoPath+"/"+id, map[string]any{"revision": 1, "name": "Neu", "owner_user_id": anna.ID})
-	if r.status != http.StatusOK || r.body["name"] != "Neu" || r.body["owner_user_id"] != anna.ID || r.body["revision"] != float64(2) {
+	if _, has := r.body["owner_user_id"]; has || r.status != http.StatusOK || r.body["name"] != "Neu" || r.body["revision"] != float64(2) {
 		t.Fatalf("patch: %d %s", r.status, r.raw)
 	}
 	// Enable and disable keep the revision.
@@ -123,8 +125,9 @@ func TestAutomationsCrudOwnerSortAndAudit(t *testing.T) {
 	for _, en := range e.auditEntries() {
 		seen[en.Action]++
 	}
-	for action, n := range map[string]int{"automation.create": 2, "automation.update": 1, "automation.enable": 1,
-		"automation.disable": 1, "automation.delete": 1} {
+	// (the loop over the old owner field made four more rules and deleted three.)
+	for action, n := range map[string]int{"automation.create": 5, "automation.update": 1, "automation.enable": 1,
+		"automation.disable": 1, "automation.delete": 4} {
 		if seen[action] != n {
 			t.Errorf("audit %s = %d, want %d (%v)", action, seen[action], n, seen)
 		}
@@ -358,15 +361,16 @@ func TestAutomationResume(t *testing.T) {
 func TestAutomationDryRunDraft(t *testing.T) {
 	fe := &fakeAutomationEngine{}
 	e := newEnv(t, func(d *Deps) { d.AutomationEngine = fe })
-	admin, adminUser := e.adminBrowser("admin")
+	admin, _ := e.adminBrowser("admin")
 	_, caps := e.simDevice("Lampe", capOf("btn", "btn", devices.CapEvent), capOf("lamp", "lamp", devices.CapLight))
 	body := eventRule("Entwurf", caps["btn"], caps["lamp"])
+	body["owner_user_id"] = "ghost" // old clients still send it
 	body["trigger"] = map[string]any{"type": "event", "event": "pressed"}
 	r := admin.do("POST", autoPath+"/dry-run", body)
 	if r.status != http.StatusOK || r.body["result"] != "ok" {
 		t.Fatalf("draft dry run: %d %s", r.status, r.raw)
 	}
-	if len(fe.drafts) != 1 || fe.drafts[0].OwnerUserID != adminUser.ID || fe.drafts[0].ID != "" || fe.trigger == nil {
+	if len(fe.drafts) != 1 || fe.drafts[0].ID != "" || fe.trigger == nil {
 		t.Fatalf("draft %+v trigger %+v", fe.drafts, fe.trigger)
 	}
 	if list, _ := admin.do("GET", autoPath, nil).body["automations"].([]any); len(list) != 0 {
@@ -387,10 +391,10 @@ func TestAutomationDryRunDraft(t *testing.T) {
 // The list says which rules are built-in defaults.
 func TestAutomationListMarksDefaults(t *testing.T) {
 	e := newEnv(t)
-	admin, adminUser := e.adminBrowser("admin")
+	admin, _ := e.adminBrowser("admin")
 	_, caps := e.simDevice("Lampe", capOf("btn", "btn", devices.CapEvent), capOf("lamp", "lamp", devices.CapLight))
 	own, _ := admin.do("POST", autoPath, eventRule("Eigene", caps["btn"], caps["lamp"])).body["id"].(string)
-	if err := e.automations.EnsureDefaults(context.Background(), automations.DefaultsInput{OwnerUserID: adminUser.ID, Locale: "de"}); err != nil {
+	if err := e.automations.EnsureDefaults(context.Background(), automations.DefaultsInput{Locale: "de"}); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := admin.do("GET", autoPath, nil).body["automations"].([]any)

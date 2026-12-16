@@ -305,18 +305,16 @@ func TestPluginCalendarEventTrigger(t *testing.T) {
 	if err := e.svc.SyncNow(e.ctx, src.ID); err != nil {
 		t.Fatal(err)
 	}
-	users := fakeUsers{"vu": {UserID: "vu"}, "nu": {UserID: "nu"}}
-	auto := NewAutomations(e.st, users, nil, e.clock, func() *time.Location { return time.UTC })
+	auto := NewAutomations(e.st, nil, e.clock, func() *time.Location { return time.UTC })
 	fires := make(chan calFire, 8)
-	arm := func(id, owner string) {
-		_, ok := auto.Arm(automations.Automation{ID: id, OwnerUserID: owner}, 0, automations.Node{Type: "calendar_event", Edge: "start"},
+	arm := func(id string) {
+		_, ok := auto.Arm(automations.Automation{ID: id}, 0, automations.Node{Type: "calendar_event", Edge: "start"},
 			func(info automations.TriggerInfo) { fires <- calFire{id, info} })
 		if !ok {
 			t.Fatal("not armed")
 		}
 	}
-	arm("sees", "vu")
-	arm("blind", "nu") // no view on the plugin calendar
+	arm("sees")
 	e.clock.Set(time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC))
 	if _, err := auto.checkDue(e.ctx); err != nil {
 		t.Fatal(err)
@@ -331,7 +329,7 @@ func TestPluginCalendarEventTrigger(t *testing.T) {
 	}
 	select {
 	case x := <-fires:
-		t.Fatalf("fired for an owner without view: %+v", x)
+		t.Fatalf("fired twice: %+v", x)
 	case <-time.After(50 * time.Millisecond):
 	}
 }

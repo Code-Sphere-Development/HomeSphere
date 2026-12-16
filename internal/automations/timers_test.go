@@ -12,7 +12,6 @@ import (
 	"smarthome/internal/devices"
 	"smarthome/internal/events"
 	"smarthome/internal/health"
-	"smarthome/internal/policy"
 )
 
 // TimerExists makes fakeRefs a TimerChecker (timer "t1").
@@ -172,14 +171,14 @@ func TestTimerActionAndCondition(t *testing.T) {
 	f.press(t, "long_press")
 	waitFor(t, "paused with 60 s", func() bool { v, _ := f.help.Timer(ctx, id); return v.State == "paused" && v.RemainingSeconds == 60 })
 
-	// Audited with the rule as actor.
+	// Audited with the rule as (system) actor.
 	list, _, err := f.audit.List(ctx, audit.Filter{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := false
 	for _, e := range list {
-		if e.Action == "timer.start" && e.TargetID == id && strings.HasPrefix(e.ActorName, "Automation ") && !e.SecurityRelevant {
+		if e.Action == "timer.start" && e.TargetID == id && strings.HasPrefix(e.ActorName, "Automation ") && e.ActorKind == "system" && !e.SecurityRelevant {
 			found = true
 		}
 	}
@@ -188,30 +187,11 @@ func TestTimerActionAndCondition(t *testing.T) {
 	}
 }
 
-func TestTimerActionRightsAndMissing(t *testing.T) {
+func TestTimerActionDryRunAndMissing(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
 	id := f.timer(t, "Tee", 300)
-	timerCap, err := f.reg.CapabilityBySource(ctx, devices.HelpersPluginID, "timer:"+id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// An owner who may only see the timer cannot start it.
-	bob := f.user(t, "bob")
-	f.grant(t, bob, policy.TargetCapability, timerCap, policy.LevelView)
-	def := fmt.Sprintf(`{"version":1,"triggers":[{"type":"interval","minutes":5}],"conditions":[],"actions":[{"type":"timer","timer_id":%q,"action":"start"}]}`, id)
-	a, err := f.svc.Create(ctx, NewRule{Name: "Bob", Kind: KindEvent, Enabled: true, OwnerUserID: bob.UserID, Definition: []byte(def)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tr, err := f.eng.DryRun(ctx, a.ID, nil)
-	if err != nil || tr.Result != ResultRefused || stepAt(t, tr, "actions[0]").Reason != ReasonNoRight {
-		t.Fatalf("dry run: %v %s %s", err, tr.Result, tr.Steps)
-	}
-	if v, _ := f.help.Timer(ctx, id); v.State != "idle" {
-		t.Fatalf("timer %+v", v)
-	}
-	// An owner with control: the dry run changes nothing either.
+	// The dry run changes nothing.
 	own := f.rule(t, RunQueued, false, pressTrigger, ``, fmt.Sprintf(`{"type":"timer","timer_id":%q,"action":"start"}`, id))
 	dry, err := f.eng.DryRun(ctx, own.ID, nil)
 	if err != nil || stepAt(t, dry, "actions[0]").Result != StepWouldRun {

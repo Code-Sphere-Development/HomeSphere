@@ -1,0 +1,15 @@
+-- Automationen haben keinen Besitzer mehr: Regeln laufen mit Systemrechten.
+-- Die Spalte automations.owner_user_id diente nur diesem Konzept und wird
+-- gelöscht (bewusste Ausnahme vom Grundsatz, Migrationen nur additiv zu
+-- schreiben; der Updater sichert data/ vor jedem Update, ein Rückweg bleibt
+-- über `homesphere rollback`).
+--
+-- Die Spalte hat keinen Index, keinen Fremdschlüssel, keine CHECK-Regel und
+-- wird von keinem Trigger oder View gelesen (siehe 0024): ALTER TABLE ... DROP
+-- COLUMN schreibt die Zeilen um und lässt alle übrigen Spalten, den Index
+-- automations_name und die Fremdschlüssel anderer Tabellen auf automations
+-- (automation_traces) unverändert. Andere Tabellen führen keine Besitzer-
+-- Bezüge von Regeln: automation_traces, automation_flags und
+-- calendar_trigger_log sind besitzerfrei, automation_manual_commands.user_id
+-- ist die Person, die einen Befehl gab (kein Regel-Besitzer).
+ALTER TABLE automations DROP COLUMN owner_user_id;

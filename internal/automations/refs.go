@@ -15,19 +15,13 @@ type UserLookup interface {
 	GetUser(ctx context.Context, id string) (identity.User, error)
 }
 
-// Levels a task node needs on its task list (see TaskChecker).
-const (
-	TaskLevelView = "view"
-	TaskLevelEdit = "edit"
-)
-
 // TaskChecker is implemented by a RefChecker that knows the task lists
 // (internal/tasks). A RefChecker without it treats every task list as
 // unknown (fail closed).
 type TaskChecker interface {
-	// TaskListAllows reports whether the task list exists and whether the
-	// user has at least level (TaskLevelView, TaskLevelEdit) on it.
-	TaskListAllows(ctx context.Context, userID, listID, level string) (exists, allowed bool, err error)
+	// TaskListExists reports whether the task list exists (rules run as the
+	// system and may use every list).
+	TaskListExists(ctx context.Context, listID string) (bool, error)
 	// TaskListOf returns the list of a task; ok is false if there is no
 	// such task.
 	TaskListOf(ctx context.Context, taskID string) (listID string, ok bool, err error)
@@ -43,9 +37,9 @@ type UserChecker interface {
 // (internal/calendar). A RefChecker without it treats every calendar as
 // unknown (fail closed).
 type CalendarChecker interface {
-	// CalendarAllows reports whether the calendar exists and whether the
-	// user has at least view on it.
-	CalendarAllows(ctx context.Context, userID, calendarID string) (exists, allowed bool, err error)
+	// CalendarExists reports whether the calendar exists (rules run as the
+	// system and see every calendar).
+	CalendarExists(ctx context.Context, calendarID string) (bool, error)
 }
 
 type registryRefs struct {
@@ -58,27 +52,26 @@ type registryRefs struct {
 
 // NewRegistryRefs checks references against the device registry (capabilities,
 // devices), the helpers service (modes, persons), the identity service
-// (whether an owner is an administrator), tasks (task lists and the
-// owner's level on them; nil: no task list exists) and calendars (the
-// owner's view on them; nil: no calendar exists).
+// (whether a user exists), tasks (task lists; nil: no task list exists) and
+// calendars (nil: no calendar exists).
 func NewRegistryRefs(reg *devices.Registry, h *helpers.Service, users UserLookup, tasks TaskChecker, calendars CalendarChecker) RefChecker {
 	return registryRefs{reg, h, users, tasks, calendars}
 }
 
-// CalendarAllows implements CalendarChecker.
-func (r registryRefs) CalendarAllows(ctx context.Context, userID, calendarID string) (bool, bool, error) {
+// CalendarExists implements CalendarChecker.
+func (r registryRefs) CalendarExists(ctx context.Context, calendarID string) (bool, error) {
 	if r.calendars == nil {
-		return false, false, nil
+		return false, nil
 	}
-	return r.calendars.CalendarAllows(ctx, userID, calendarID)
+	return r.calendars.CalendarExists(ctx, calendarID)
 }
 
-// TaskListAllows implements TaskChecker.
-func (r registryRefs) TaskListAllows(ctx context.Context, userID, listID, level string) (bool, bool, error) {
+// TaskListExists implements TaskChecker.
+func (r registryRefs) TaskListExists(ctx context.Context, listID string) (bool, error) {
 	if r.tasks == nil {
-		return false, false, nil
+		return false, nil
 	}
-	return r.tasks.TaskListAllows(ctx, userID, listID, level)
+	return r.tasks.TaskListExists(ctx, listID)
 }
 
 // TaskListOf implements TaskChecker.
@@ -87,15 +80,6 @@ func (r registryRefs) TaskListOf(ctx context.Context, taskID string) (string, bo
 		return "", false, nil
 	}
 	return r.tasks.TaskListOf(ctx, taskID)
-}
-
-// OwnerIsAdmin implements OwnerChecker; an unknown owner is no administrator.
-func (r registryRefs) OwnerIsAdmin(ctx context.Context, userID string) (bool, error) {
-	u, err := r.users.GetUser(ctx, userID)
-	if errors.Is(err, identity.ErrNotFound) {
-		return false, nil
-	}
-	return err == nil && u.IsAdmin && !u.Disabled, err
 }
 
 func (r registryRefs) Capability(ctx context.Context, id string) (CapInfo, bool, error) {

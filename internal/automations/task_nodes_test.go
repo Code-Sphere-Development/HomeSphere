@@ -8,25 +8,16 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"smarthome/internal/policy"
 )
 
-// fakeTasks is a TaskChecker: levels per list and user, the list of each
-// task.
+// fakeTasks is a TaskChecker: the lists that exist, the list of each task.
 type fakeTasks struct {
-	levels map[string]map[string]string // list -> user -> level
-	tasks  map[string]string            // task -> list
+	lists map[string]bool
+	tasks map[string]string // task -> list
 }
 
-var taskRank = map[string]int{"view": 1, "complete": 2, "edit": 3}
-
-func (f *fakeTasks) TaskListAllows(_ context.Context, userID, listID, level string) (bool, bool, error) {
-	users, ok := f.levels[listID]
-	if !ok {
-		return false, false, nil
-	}
-	return true, taskRank[users[userID]] >= taskRank[level], nil
+func (f *fakeTasks) TaskListExists(_ context.Context, listID string) (bool, error) {
+	return f.lists[listID], nil
 }
 
 func (f *fakeTasks) TaskListOf(_ context.Context, taskID string) (string, bool, error) {
@@ -34,9 +25,8 @@ func (f *fakeTasks) TaskListOf(_ context.Context, taskID string) (string, bool, 
 	return l, ok, nil
 }
 
-// taskRefs is the fake RefChecker with task lists: u1 has view on "bad"
-// and edit on "kueche", nothing on "keller"; task "t1" lies on "bad", "t2"
-// on "kueche", "t3" on "keller".
+// taskRefs is the fake RefChecker with the task lists "bad", "kueche" and
+// "keller"; task "t1" lies on "bad", "t2" on "kueche", "t3" on "keller".
 type taskRefs struct {
 	*fakeRefs
 	*fakeTasks
@@ -44,8 +34,8 @@ type taskRefs struct {
 
 func newTaskRefs() taskRefs {
 	return taskRefs{newRefs(), &fakeTasks{
-		levels: map[string]map[string]string{"bad": {"u1": "view"}, "kueche": {"u1": "edit"}, "keller": {}},
-		tasks:  map[string]string{"t1": "bad", "t2": "kueche", "t3": "keller"},
+		lists: map[string]bool{"bad": true, "kueche": true, "keller": true},
+		tasks: map[string]string{"t1": "bad", "t2": "kueche", "t3": "keller"},
 	}}
 }
 
@@ -85,6 +75,11 @@ func TestTaskRefsValidation(t *testing.T) {
 		{okTrigger, `{"type":"task_create","list_id":"kueche","title":"Müll rausbringen"}`},
 		{okTrigger, `{"type":"task_create","list_id":"kueche","title":"Müll","notes":"blaue Tonne","due_in_days":0,"person_id":"anna"}`},
 		{okTrigger, `{"type":"task_create","list_id":"kueche","title":"Müll","due_in_days":365}`},
+		// Rules see and edit every list (they run as the system).
+		{`{"type":"task_due","list_id":"keller"}`, okAction},
+		{`{"type":"task_completed","task_id":"t3"}`, okAction},
+		{okTrigger, `{"type":"task_create","list_id":"bad","title":"x"}`},
+		{okTrigger, `{"type":"task_create","list_id":"keller","title":"x"}`},
 	}
 	for _, c := range ok {
 		if err := Validate(rule(eventDef(c.trigger, "", c.action)), refs); err != nil {
@@ -92,15 +87,12 @@ func TestTaskRefsValidation(t *testing.T) {
 		}
 	}
 	bad := []struct{ trigger, action, code, path string }{
-		// Triggers: the owner needs view on the list (of the task).
+		// Triggers: the list and the task must exist.
 		{`{"type":"task_due","list_id":"ghost"}`, okAction, CodeUnknownRef, "triggers[0].list_id"},
-		{`{"type":"task_due","list_id":"keller"}`, okAction, CodeOwnerNoRight, "triggers[0].list_id"},
 		{`{"type":"task_completed","task_id":"ghost"}`, okAction, CodeUnknownRef, "triggers[0].task_id"},
 		{`{"type":"task_completed","list_id":"kueche","task_id":"t1"}`, okAction, CodeInvalidValue, "triggers[0].task_id"},
 		{`{"type":"task_completed","person_id":"ghost"}`, okAction, CodeUnknownRef, "triggers[0].person_id"},
-		// The action: edit on the list, a title, limits.
-		{okTrigger, `{"type":"task_create","list_id":"bad","title":"x"}`, CodeOwnerNoRight, "actions[0].list_id"},
-		{okTrigger, `{"type":"task_create","list_id":"keller","title":"x"}`, CodeOwnerNoRight, "actions[0].list_id"},
+		// The action: an existing list, a title, limits.
 		{okTrigger, `{"type":"task_create","list_id":"ghost","title":"x"}`, CodeUnknownRef, "actions[0].list_id"},
 		{okTrigger, `{"type":"task_create","title":"x"}`, CodeMissingField, "actions[0].list_id"},
 		{okTrigger, `{"type":"task_create","list_id":"kueche","title":"  "}`, CodeMissingField, "actions[0].title"},
@@ -122,19 +114,8 @@ func TestTaskRefsValidation(t *testing.T) {
 	// Without a TaskChecker every task list is unknown (fail closed).
 	wantCode(t, Validate(rule(eventDef(`{"type":"task_due","list_id":"bad"}`, "", okAction)), newRefs()), CodeUnknownRef)
 	wantCode(t, Validate(rule(eventDef(okTrigger, "", `{"type":"task_create","list_id":"kueche","title":"x"}`)), newRefs()), CodeUnknownRef)
-	// Another owner without entries has no right.
-	a := rule(eventDef(`{"type":"task_due","list_id":"bad"}`, "", okAction))
-	a.OwnerUserID = "u2"
-	wantCode(t, Validate(a, refs), CodeOwnerNoRight)
-	// A task on a list the owner cannot view is unknown; the error does not
-	// name its list (with or without a list filter).
-	for _, trig := range []string{`{"type":"task_completed","task_id":"t3"}`, `{"type":"task_completed","list_id":"kueche","task_id":"t3"}`} {
-		err := Validate(rule(eventDef(trig, "", okAction)), refs)
-		var e *Error
-		if !errors.As(err, &e) || e.Code != CodeUnknownRef || e.Path != "triggers[0].task_id" || strings.Contains(err.Error(), "keller") {
-			t.Errorf("%s: %v", trig, err)
-		}
-	}
+	// A task filter naming another list than the task's is invalid.
+	wantCode(t, Validate(rule(eventDef(`{"type":"task_completed","list_id":"kueche","task_id":"t3"}`, "", okAction)), refs), CodeInvalidValue)
 }
 
 // fakeTaskActions records the task_create calls; err is the answer.
@@ -145,15 +126,14 @@ type fakeTaskActions struct {
 }
 
 type taskCall struct {
-	owner policy.Actor
-	t     NewTask
-	dry   bool
+	t   NewTask
+	dry bool
 }
 
-func (f *fakeTaskActions) CreateTask(_ context.Context, owner policy.Actor, t NewTask, dry bool) (string, error) {
+func (f *fakeTaskActions) CreateTask(_ context.Context, t NewTask, dry bool) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, taskCall{owner, t, dry})
+	f.calls = append(f.calls, taskCall{t, dry})
 	if f.err != nil {
 		return "", f.err
 	}
@@ -195,17 +175,17 @@ func (s *fakeTaskSource) fire(t *testing.T, id string, info TriggerInfo) {
 	f(info)
 }
 
-// TestTaskCreateActionNeedsEdit runs task_create through the engine: a
-// task trigger of a TriggerSource starts the rule, the action creates the
-// task as the owner, a missing edit right refuses the run and ends it.
-func TestTaskCreateActionNeedsEdit(t *testing.T) {
+// TestTaskCreateAction runs task_create through the engine: a task trigger
+// of a TriggerSource starts the rule, the action creates the task, a list
+// that is gone fails the run.
+func TestTaskCreateAction(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
-	lists := &fakeTasks{levels: map[string]map[string]string{"kueche": {f.owner.UserID: "edit"}}}
+	lists := &fakeTasks{lists: map[string]bool{"kueche": true}}
 	svc := New(f.db, NewRegistryRefs(f.reg, f.help, f.ident, lists, nil))
 	src := &fakeTaskSource{fires: map[string]func(TriggerInfo){}}
 	acts := &fakeTaskActions{}
-	eng := NewEngine(EngineDeps{Store: svc, Devices: f.reg, Bus: f.bus, Helpers: f.help, Users: policy.NewIdentityLookup(f.ident),
+	eng := NewEngine(EngineDeps{Store: svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
 		Notifier: f.notes, Clock: f.clock, Location: time.UTC, TriggerSources: []TriggerSource{src}, Tasks: acts})
 	if err := eng.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -215,7 +195,7 @@ func TestTaskCreateActionNeedsEdit(t *testing.T) {
 	def := eventDef(`{"type":"task_completed","list_id":"kueche"}`, "",
 		`{"type":"task_create","list_id":"kueche","title":"  Spülmaschine ausräumen ","notes":"n","due_in_days":2},`+
 			`{"type":"notify","title":"angelegt","recipients":{"admins":true}}`)
-	a, err := svc.Create(ctx, NewRule{Name: "Regel", Kind: KindEvent, Enabled: true, OwnerUserID: f.owner.UserID,
+	a, err := svc.Create(ctx, NewRule{Name: "Regel", Kind: KindEvent, Enabled: true,
 		RunMode: RunQueued, Definition: json.RawMessage(def)})
 	if err != nil {
 		t.Fatal(err)
@@ -224,18 +204,18 @@ func TestTaskCreateActionNeedsEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail := map[string]any{"list_id": "kueche", "task_id": "t9", "title": "Abwasch", "due_date": "2026-11-21",
-		"person_id": "", "done_by": f.owner.UserID}
+		"person_id": "", "done_by": f.admin.UserID}
 	src.fire(t, a.ID, TriggerInfo{Type: "task_completed", Detail: detail})
 	tr := f.waitTraces(t, a.ID, 1)[0]
 	if tr.Result != ResultOK {
 		t.Fatalf("result %s (%s), want ok", tr.Result, tr.Error)
 	}
 	var trig TriggerInfo
-	if err := json.Unmarshal(tr.Trigger, &trig); err != nil || trig.Detail["task_id"] != "t9" || trig.Detail["done_by"] != f.owner.UserID {
+	if err := json.Unmarshal(tr.Trigger, &trig); err != nil || trig.Detail["task_id"] != "t9" || trig.Detail["done_by"] != f.admin.UserID {
 		t.Fatalf("trigger %s (%v), want the task detail", tr.Trigger, err)
 	}
 	calls := acts.take()
-	if len(calls) != 1 || calls[0].dry || calls[0].owner.UserID != f.owner.UserID || calls[0].t.ListID != "kueche" ||
+	if len(calls) != 1 || calls[0].dry || calls[0].t.ListID != "kueche" ||
 		calls[0].t.Title != "Spülmaschine ausräumen" || calls[0].t.Notes != "n" || calls[0].t.DueInDays == nil || *calls[0].t.DueInDays != 2 {
 		t.Fatalf("calls %+v", calls)
 	}
@@ -243,34 +223,21 @@ func TestTaskCreateActionNeedsEdit(t *testing.T) {
 		t.Fatalf("%d notifications, want 1", f.notes.count())
 	}
 
-	// The owner lost edit since the rule was saved: the run is refused and
-	// ends before the notification.
-	acts.mu.Lock()
-	acts.err = ErrTaskNoRight
-	acts.mu.Unlock()
-	src.fire(t, a.ID, TriggerInfo{Type: "task_completed", Detail: detail})
-	tr = f.waitTraces(t, a.ID, 2)[1]
-	if s := stepAt(t, tr, "actions[0]"); tr.Result != ResultRefused || s.Result != StepRefused || s.Reason != ReasonNoRight ||
-		!strings.Contains(tr.Error, "edit") {
-		t.Fatalf("trace %s / %s (%s), step %+v", tr.Result, tr.Error, tr.Steps, s)
-	}
-	if f.notes.count() != 1 {
-		t.Fatalf("%d notifications, want still 1", f.notes.count())
-	}
-	acts.take()
-
-	// A deleted list fails the run.
+	// A deleted list fails the run, before the notification.
 	acts.mu.Lock()
 	acts.err = ErrTaskListMissing
 	acts.mu.Unlock()
 	src.fire(t, a.ID, TriggerInfo{Type: "task_completed", Detail: detail})
-	tr = f.waitTraces(t, a.ID, 3)[2]
+	tr = f.waitTraces(t, a.ID, 2)[1]
+	if f.notes.count() != 1 {
+		t.Fatalf("%d notifications, want still 1", f.notes.count())
+	}
 	if s := stepAt(t, tr, "actions[0]"); tr.Result != ResultError || s.Reason != ReasonMissing {
 		t.Fatalf("trace %s / %s, step %+v", tr.Result, tr.Error, s)
 	}
 	acts.take()
 
-	// A dry run only asks whether the owner may.
+	// A dry run only asks whether the task could be created.
 	acts.mu.Lock()
 	acts.err = nil
 	acts.mu.Unlock()
@@ -286,7 +253,7 @@ func TestTaskCreateActionNeedsEdit(t *testing.T) {
 	}
 
 	// Without TaskActions the action is unsupported.
-	plain := NewEngine(EngineDeps{Store: svc, Devices: f.reg, Bus: f.bus, Helpers: f.help, Users: policy.NewIdentityLookup(f.ident),
+	plain := NewEngine(EngineDeps{Store: svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
 		Clock: f.clock, Location: time.UTC})
 	dry, err = plain.DryRun(ctx, a.ID, nil)
 	if err != nil {

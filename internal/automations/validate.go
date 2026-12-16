@@ -76,17 +76,9 @@ type AutomationChecker interface {
 	AutomationExists(ctx context.Context, id string) (bool, error)
 }
 
-// OwnerChecker is implemented by a RefChecker that knows the owners. A
-// RefChecker without it treats every owner as a non-administrator (fail
-// closed).
-type OwnerChecker interface {
-	OwnerIsAdmin(ctx context.Context, userID string) (bool, error)
-}
-
 // deviceHealthKinds are the health trigger kinds about devices; everything
 // else (plugins, platform, security, mass outages, automation problems)
-// is administrator information and only for rules owned by an
-// administrator, as non-administrators see device problems only.
+// is platform information (see platformHealth).
 var deviceHealthKinds = map[string]bool{
 	health.KindUnavailable: true, health.KindUnresponsive: true, health.KindStale: true,
 	health.KindBatteryLow: true, health.KindSignalWeak: true, devices.HealthCommandUnconfirmed: true,
@@ -183,8 +175,6 @@ func (v *validator) rule() error {
 		return fail(CodeInvalidValue, "name", "name is longer than %d characters", maxNameLen)
 	case utf8.RuneCountInString(a.Description) > maxDescLen:
 		return fail(CodeInvalidValue, "description", "description is longer than %d characters", maxDescLen)
-	case a.OwnerUserID == "":
-		return fail(CodeMissingField, "owner_user_id", "an owner is required")
 	}
 	switch a.Kind {
 	case KindEvent, KindState:
@@ -458,11 +448,6 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 	case "health":
 		if n.Kind == "" {
 			v.bad(CodeMissingField, path+".kind", "kind is required")
-		} else if !deviceHealthKinds[n.Kind] {
-			v.adminOwner(path+".kind", "health kind %q reports platform problems", n.Kind)
-		}
-		if n.PluginID != "" {
-			v.adminOwner(path+".plugin_id", "a plugin filter reveals platform details")
 		}
 		if n.CapabilityID != "" {
 			v.capRef(n.CapabilityID, path+".capability_id")
@@ -530,9 +515,7 @@ func (v *validator) leaf(n *Node, path string, trigger bool) {
 }
 
 // automationTargets checks the rules a node names (automation action:
-// self is refused, the rule's owner must be an administrator, as for
-// editing rules; the automation_active condition reads them as an
-// administrator as well, but may ask about itself).
+// self is refused; the automation_active condition may ask about itself).
 func (v *validator) automationTargets(n *Node, path string, action bool) {
 	if v.err != nil {
 		return
@@ -560,7 +543,6 @@ func (v *validator) automationTargets(n *Node, path string, action bool) {
 		}
 		seen[id] = true
 	}
-	v.adminOwner(path, "switching rules and reading their state is limited to administrators")
 }
 
 func (v *validator) automationExists(id string) bool {
@@ -622,25 +604,6 @@ func (v *validator) timerRef(id, path string) {
 	if tc, ok := v.refs.(TimerChecker); !ok || !v.exist("timer", id, tc.TimerExists) {
 		v.refFail(path, "timer", id)
 	}
-}
-
-// adminOwner fails with CodeOwnerNotAdmin unless the rule's owner is an
-// administrator (also if that cannot be told).
-func (v *validator) adminOwner(path, format string, args ...any) {
-	if v.err != nil {
-		return
-	}
-	if oc, ok := v.refs.(OwnerChecker); ok {
-		admin, err := oc.OwnerIsAdmin(v.ctx, v.a.OwnerUserID)
-		if err != nil {
-			v.err = err
-			return
-		}
-		if admin {
-			return
-		}
-	}
-	v.bad(CodeOwnerNotAdmin, path, format+"; the rule's owner must be an administrator", args...)
 }
 
 func (v *validator) sun(n *Node, path string, condition bool) {
@@ -809,11 +772,11 @@ func (v *validator) automationAction(n *Node, path string) {
 	v.automationTargets(n, path, true)
 }
 
-// taskFilter checks the optional filters of a task trigger: the rule's
-// owner needs view on the list (of the task).
+// taskFilter checks the optional filters of a task trigger: the list and
+// the task must exist.
 func (v *validator) taskFilter(n *Node, path string) {
 	if n.ListID != "" {
-		v.taskList(n.ListID, path+".list_id", TaskLevelView)
+		v.taskList(n.ListID, path+".list_id")
 	}
 	if n.TaskID != "" {
 		v.taskRef(n, path+".task_id")
@@ -821,10 +784,8 @@ func (v *validator) taskFilter(n *Node, path string) {
 	v.optionalTaskUser(n.PersonID, path+".person_id")
 }
 
-// taskRef checks a task filter: the task exists, lies on the list filter
-// (if any) and its list is visible to the owner. A task on a list the
-// owner cannot view is an unknown task, so the error names no list the
-// owner does not know.
+// taskRef checks a task filter: the task exists and lies on the list filter
+// (if any).
 func (v *validator) taskRef(n *Node, path string) {
 	if v.err != nil {
 		return
@@ -841,24 +802,18 @@ func (v *validator) taskRef(n *Node, path string) {
 	case !ok:
 		v.refFail(path, "task", n.TaskID)
 	default:
-		exists, allowed, err := tc.TaskListAllows(v.ctx, v.a.OwnerUserID, listID, TaskLevelView)
-		switch {
-		case err != nil:
-			v.err = err
-		case !exists || !allowed:
-			v.refFail(path, "task", n.TaskID)
-		case n.ListID != "" && listID != n.ListID:
+		if n.ListID != "" && listID != n.ListID {
 			v.bad(CodeInvalidValue, path, "task %q is not on list %q", n.TaskID, n.ListID)
 		}
 	}
 }
 
-// taskCreate checks a task_create action: the owner needs edit on the list.
+// taskCreate checks a task_create action: the list must exist.
 func (v *validator) taskCreate(n *Node, path string) {
 	if n.ListID == "" {
 		v.bad(CodeMissingField, path+".list_id", "list_id is required")
 	} else {
-		v.taskList(n.ListID, path+".list_id", TaskLevelEdit)
+		v.taskList(n.ListID, path+".list_id")
 	}
 	if title := strings.TrimSpace(n.Title); title == "" {
 		v.bad(CodeMissingField, path+".title", "title is required")
@@ -874,9 +829,8 @@ func (v *validator) taskCreate(n *Node, path string) {
 	v.optionalTaskUser(n.PersonID, path+".person_id")
 }
 
-// taskList checks that the task list exists and the rule's owner has at
-// least level on it.
-func (v *validator) taskList(listID, path, level string) {
+// taskList checks that the task list exists.
+func (v *validator) taskList(listID, path string) {
 	if v.err != nil {
 		return
 	}
@@ -885,19 +839,16 @@ func (v *validator) taskList(listID, path, level string) {
 		v.refFail(path, "task list", listID)
 		return
 	}
-	exists, allowed, err := tc.TaskListAllows(v.ctx, v.a.OwnerUserID, listID, level)
-	switch {
+	switch exists, err := tc.TaskListExists(v.ctx, listID); {
 	case err != nil:
 		v.err = err
 	case !exists:
 		v.refFail(path, "task list", listID)
-	case !allowed:
-		v.bad(CodeOwnerNoRight, path, "the rule's owner needs %s on task list %q", level, listID)
 	}
 }
 
 // calendarFilter checks the filters of a calendar trigger or condition:
-// the rule's owner needs view on every listed calendar.
+// every listed calendar must exist.
 func (v *validator) calendarFilter(n *Node, path string) {
 	if utf8.RuneCountInString(n.Match) > maxCalendarMatch {
 		v.bad(CodeInvalidValue, path+".match", "match is longer than %d characters", maxCalendarMatch)
@@ -911,8 +862,7 @@ func (v *validator) calendarFilter(n *Node, path string) {
 	}
 }
 
-// calendarRef checks that the calendar exists and the rule's owner can
-// view it.
+// calendarRef checks that the calendar exists.
 func (v *validator) calendarRef(id, path string) {
 	if v.err != nil {
 		return
@@ -926,14 +876,11 @@ func (v *validator) calendarRef(id, path string) {
 		v.refFail(path, "calendar", id)
 		return
 	}
-	exists, allowed, err := cc.CalendarAllows(v.ctx, v.a.OwnerUserID, id)
-	switch {
+	switch exists, err := cc.CalendarExists(v.ctx, id); {
 	case err != nil:
 		v.err = err
 	case !exists:
 		v.refFail(path, "calendar", id)
-	case !allowed:
-		v.bad(CodeOwnerNoRight, path, "the rule's owner needs view on calendar %q", id)
 	}
 }
 
@@ -993,11 +940,9 @@ func (v *validator) areaRef(id, path string) {
 	}
 }
 
-// mqttPublish checks an mqtt_publish action: for rules of administrators, a
-// concrete topic, a payload in the chosen format (a JSON payload must be
+// mqttPublish checks an mqtt_publish action: a concrete topic, a payload in the chosen format (a JSON payload must be
 // valid JSON with every placeholder inside a string) and a QoS.
 func (v *validator) mqttPublish(n *Node, path string) {
-	v.adminOwner(path, "publishing MQTT messages is limited to administrators")
 	if n.Topic == "" {
 		v.bad(CodeMissingField, path+".topic", "topic is required")
 	} else if err := mqtt.ValidPublishTopic(n.Topic); err != nil {

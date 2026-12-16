@@ -18,12 +18,6 @@ type fakeRefs struct {
 	devices map[string]bool
 	modes   map[string]bool
 	persons map[string]bool
-	// nonAdmins are owners that are no administrators (all others are).
-	nonAdmins map[string]bool
-}
-
-func (f *fakeRefs) OwnerIsAdmin(_ context.Context, id string) (bool, error) {
-	return !f.nonAdmins[id], nil
 }
 
 func newRefs() *fakeRefs {
@@ -48,7 +42,7 @@ func (f *fakeRefs) PersonExists(_ context.Context, id string) (bool, error) {
 }
 
 func rule(def string) Automation {
-	return Automation{Name: "Test", Kind: KindEvent, OwnerUserID: "u1", RunMode: RunQueued, QueueLimit: 10,
+	return Automation{Name: "Test", Kind: KindEvent, RunMode: RunQueued, QueueLimit: 10,
 		Override: DefaultOverride(), Origin: OriginManual, Definition: json.RawMessage(def)}
 }
 
@@ -181,7 +175,6 @@ func TestValidateFieldsAndOverride(t *testing.T) {
 	good := rule(eventDef(okTrigger, ``, okAction))
 	mut := func(f func(*Automation)) error { a := good; f(&a); return Validate(a, newRefs()) }
 	wantCode(t, mut(func(a *Automation) { a.Name = "  " }), CodeMissingField)
-	wantCode(t, mut(func(a *Automation) { a.OwnerUserID = "" }), CodeMissingField)
 	wantCode(t, mut(func(a *Automation) { a.Kind = "other" }), CodeInvalidValue)
 	wantCode(t, mut(func(a *Automation) { a.RunMode = "never" }), CodeInvalidValue)
 	wantCode(t, mut(func(a *Automation) { a.QueueLimit = 0 }), CodeInvalidValue)
@@ -249,7 +242,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) create(name, def string) Automation {
 	f.t.Helper()
-	a, err := f.svc.Create(context.Background(), NewRule{Name: name, Kind: KindEvent, OwnerUserID: "u1", Definition: json.RawMessage(def)})
+	a, err := f.svc.Create(context.Background(), NewRule{Name: name, Kind: KindEvent, Definition: json.RawMessage(def)})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -267,13 +260,13 @@ func TestCreateDefaultsAndGet(t *testing.T) {
 		t.Fatalf("override value: %#v", a.Override.Value)
 	}
 	got, err := f.svc.Get(context.Background(), a.ID)
-	if err != nil || got.Name != "Flur" || got.OwnerUserID != "u1" || got.CreatedAt.IsZero() {
+	if err != nil || got.Name != "Flur" || got.CreatedAt.IsZero() {
 		t.Fatalf("get: %+v %v", got, err)
 	}
 	if _, err := f.svc.Get(context.Background(), "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing: %v", err)
 	}
-	_, err = f.svc.Create(context.Background(), NewRule{Name: "X", Kind: KindEvent, OwnerUserID: "u1",
+	_, err = f.svc.Create(context.Background(), NewRule{Name: "X", Kind: KindEvent,
 		Definition: json.RawMessage(eventDef(`{"type":"nope"}`, ``, okAction))})
 	wantCode(t, err, CodeUnknownType)
 }
@@ -457,40 +450,26 @@ func TestValidateContinueFlagsAndConditionWait(t *testing.T) {
 	}
 }
 
-// Health triggers on platform problems (and plugin filters) read
-// administrator information: only for rules owned by an administrator;
-// a checker that cannot tell fails closed.
-func TestHealthTriggerPlatformKindsNeedAdminOwner(t *testing.T) {
-	platform := []string{
+// Rules run as the system: health triggers on platform problems (and plugin
+// filters), switching rules, reading their state and publishing MQTT messages
+// are valid for every rule (they were limited to rules owned by an
+// administrator before rules lost their owner).
+func TestPlatformFeaturesValidForEveryRule(t *testing.T) {
+	triggers := []string{
 		`{"type":"health","kind":"plugin_down"}`,
 		`{"type":"health","kind":"mass_outage","plugin_id":"hue"}`,
 		`{"type":"health","kind":"automation_failing"}`,
 		`{"type":"health","kind":"battery_low","plugin_id":"hue"}`,
-	}
-	device := []string{
 		`{"type":"health","kind":"battery_low"}`,
 		`{"type":"health","kind":"stale","device_id":"dev1","capability_id":"lamp"}`,
-		`{"type":"health","kind":"unavailable"}`,
-		`{"type":"health","kind":"command_unconfirmed"}`,
 	}
-	refs := newRefs()
-	refs.nonAdmins = map[string]bool{"u1": true}
-	for _, tr := range platform {
-		wantCode(t, Validate(rule(eventDef(tr, ``, okAction)), refs), CodeOwnerNotAdmin)
-		// An until of a wait is checked like a trigger.
-		wantCode(t, Validate(rule(eventDef(okTrigger, ``, `{"type":"wait","until":`+tr+`,"timeout_seconds":5}`)), refs), CodeOwnerNotAdmin)
+	for _, tr := range triggers {
 		if err := Validate(rule(eventDef(tr, ``, okAction)), newRefs()); err != nil {
-			t.Fatalf("admin owner, %s: %v", tr, err)
+			t.Errorf("%s: %v", tr, err)
+		}
+		// An until of a wait is checked like a trigger.
+		if err := Validate(rule(eventDef(okTrigger, ``, `{"type":"wait","until":`+tr+`,"timeout_seconds":5}`)), newRefs()); err != nil {
+			t.Errorf("wait for %s: %v", tr, err)
 		}
 	}
-	for _, tr := range device {
-		if err := Validate(rule(eventDef(tr, ``, okAction)), refs); err != nil {
-			t.Fatalf("non-admin owner, %s: %v", tr, err)
-		}
-	}
-	// A RefChecker that does not know owners fails closed.
-	wantCode(t, Validate(rule(eventDef(platform[0], ``, okAction)), noOwnerRefs{newRefs()}), CodeOwnerNotAdmin)
 }
-
-// noOwnerRefs hides OwnerIsAdmin of the wrapped checker.
-type noOwnerRefs struct{ RefChecker }

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"smarthome/internal/devices"
-	"smarthome/internal/policy"
 )
 
 // AreaExists makes fakeRefs an AreaChecker (rooms "room1" and "room2").
@@ -187,21 +186,19 @@ func TestCommandOnTheLightsOfARoom(t *testing.T) {
 	wantCalls(t, got, "k1:set_brightness map[value:25]", "k2:set_brightness map[value:25]")
 }
 
-// The owner's rights decide which lights of a room are reached: the ones the
-// owner may not see are left out, the ones the owner may only see are skipped.
-func TestRoomTargetsFollowTheOwnersRights(t *testing.T) {
+// Rules reach every light of a room (they run as the system): no light is
+// left out or skipped for missing rights; the lights of another room and
+// switches are not named. A room whose lights are all of a disabled device
+// has nothing to reach: skipped, not an error, and the lights are not named.
+func TestRoomTargetsReachEveryLight(t *testing.T) {
 	f := newEngineFixture(t)
 	k := addKitchen(t, f)
 	ctx := context.Background()
-	bob := f.user(t, "bob")
-	f.grant(t, bob, policy.TargetCapability, k.k1, policy.LevelControl)
-	f.grant(t, bob, policy.TargetCapability, k.k2, policy.LevelView)
-	f.grant(t, bob, policy.TargetCapability, f.caps["button"], policy.LevelView)
 	def := func(event, body string) string {
 		return fmt.Sprintf(`{"version":1,"triggers":[{"type":"event","capability_id":%q,"events":[%q]}],"conditions":[],"actions":[%s]}`, f.caps["button"], event, body)
 	}
 	mk := func(name, event, body string) Automation {
-		a, err := f.svc.Create(ctx, NewRule{Name: name, Kind: KindEvent, Enabled: true, OwnerUserID: bob.UserID, Definition: []byte(def(event, body))})
+		a, err := f.svc.Create(ctx, NewRule{Name: name, Kind: KindEvent, Enabled: true, Definition: []byte(def(event, body))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,13 +215,11 @@ func TestRoomTargetsFollowTheOwnersRights(t *testing.T) {
 		if tr.Result != ResultOK {
 			t.Fatalf("%s: %s %s", a.Name, tr.Result, tr.Steps)
 		}
-		ctrl := stepAt(t, tr, "actions[0].targets[0]")
-		if ctrl.Result != StepOK || ctrl.CapabilityID != k.k1 {
-			t.Fatalf("%s: the controllable light: %+v", a.Name, ctrl)
-		}
-		view := stepAt(t, tr, "actions[0].targets[1]")
-		if view.Result != StepSkipped || view.Reason != ReasonNoRight || view.CapabilityID != k.k2 {
-			t.Fatalf("%s: the light that may only be seen: %+v", a.Name, view)
+		for j, id := range []string{k.k1, k.k2} {
+			s := stepAt(t, tr, fmt.Sprintf("actions[0].targets[%d]", j))
+			if s.Result != StepOK || s.CapabilityID != id {
+				t.Fatalf("%s: light %d: %+v", a.Name, j, s)
+			}
 		}
 		for _, s := range steps(t, tr) {
 			if s.CapabilityID == k.bad || s.CapabilityID == k.ks {
@@ -234,21 +229,20 @@ func TestRoomTargetsFollowTheOwnersRights(t *testing.T) {
 	}
 	got := f.sim.takenWithArgs()
 	slices.Sort(got)
-	wantCalls(t, got, "k1:set_brightness map[value:70]", "k1:turn_off map[]")
+	wantCalls(t, got, "k1:set_brightness map[value:70]", "k1:turn_off map[]", "k2:set_brightness map[value:40]", "k2:turn_off map[]")
 
-	// Nothing the owner may reach: skipped, not an error, and the lights are not named.
-	carl := f.user(t, "carl")
-	f.grant(t, carl, policy.TargetCapability, f.caps["button"], policy.LevelView)
-	a, err := f.svc.Create(ctx, NewRule{Name: "Carl", Kind: KindEvent, Enabled: true, OwnerUserID: carl.UserID,
-		Definition: []byte(def("press", fmt.Sprintf(`{"type":"brightness_step","area_id":%q,"step":10}`, k.area)))})
-	if err != nil {
+	// The kitchen's device is disabled: nothing to reach.
+	var dev string
+	if err := f.db.QueryRow(`SELECT device_id FROM capabilities WHERE id = ?`, k.k1).Scan(&dev); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.eng.Reload(ctx, a.ID); err != nil {
+	off := true
+	if err := f.reg.UpdateDevice(ctx, dev, devices.DevicePatch{Disabled: &off}); err != nil {
 		t.Fatal(err)
 	}
+	f.settle(t)
 	f.press1(t)
-	tr := f.waitTraces(t, a.ID, 1)[0]
+	tr := f.waitTraces(t, step.ID, 2)[1]
 	if s := stepAt(t, tr, "actions[0]"); tr.Result != ResultOK || s.Result != StepSkipped || s.Reason != ReasonNoTarget || len(steps(t, tr)) != 1 {
 		t.Fatalf("no light: %s %s", tr.Result, tr.Steps)
 	}
@@ -373,7 +367,7 @@ func TestSwitchingTogglesOneAtATime(t *testing.T) {
 	ctx := context.Background()
 	target := f.rule(t, RunQueued, false, `{"type":"state","capability_id":"$lamp","to":"on"}`, ``, fanOn)
 	a := f.rule(t, RunQueued, true, pressTrigger, ``, fmt.Sprintf(`{"type":"automation","automation_ids":[%q],"toggle":true}`, target.ID))
-	r := &runner{e: f.eng, a: a, actor: f.owner}
+	r := &runner{e: f.eng, a: a, actor: f.admin}
 	n := &Node{Type: "automation", Toggle: true, AutomationIDs: []string{target.ID}}
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {

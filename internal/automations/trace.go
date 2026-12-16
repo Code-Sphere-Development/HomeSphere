@@ -51,10 +51,12 @@ const (
 // Reasons (Step.Reason, Trace.Error of dropped and refused runs). They are
 // codes; the UI translates them.
 const (
-	ReasonOwnerMissing  = "owner_missing"
-	ReasonOwnerDisabled = "owner_disabled"
-	// ReasonOwnerNotAdmin: a health trigger on platform problems of a rule
-	// whose owner is no (enabled) administrator.
+	// ReasonOwnerMissing, ReasonOwnerDisabled and ReasonOwnerNotAdmin are
+	// only found in traces written before rules lost their owner (they now
+	// run as the system); the UI still translates them, and the health
+	// problem automation_refused leaves them out.
+	ReasonOwnerMissing   = "owner_missing"
+	ReasonOwnerDisabled  = "owner_disabled"
 	ReasonOwnerNotAdmin  = "owner_not_admin"
 	ReasonNoRight        = "no_right"
 	ReasonDeviceDisabled = "device_disabled"
@@ -77,7 +79,7 @@ const (
 	// ReasonNotDimmable: a light that reports no brightness while on.
 	ReasonNotDimmable = "not_dimmable"
 	// ReasonNoTarget: an action aimed at the lights of a room (or a group)
-	// found none the rule's owner may control.
+	// found none the rule may control.
 	ReasonNoTarget = "no_target"
 	// ReasonReservedTopic: an MQTT topic of the core or a plugin.
 	ReasonReservedTopic = "reserved_topic"

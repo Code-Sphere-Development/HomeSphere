@@ -47,7 +47,7 @@ const (
 // time passes for time-dependent conditions, and while it waits for its
 // capabilities to be reported after loading.
 //
-// Evaluation: the condition (as the owner) selects the target (true) or the
+// Evaluation: the condition (as the system) selects the target (true) or the
 // else target (false); undetermined selects nothing. A target that already
 // has the commanded state is not commanded again. Changes of the target
 // itself do not cause an evaluation (a device switched by hand is not
@@ -207,15 +207,7 @@ func (s *stateRT) evaluate() {
 		info.Type = TriggerReconcile
 	}
 	rn := &runner{e: e, a: s.a, trig: info}
-	actor, reason, err := e.ownerActor(ctx, s.a)
-	if err != nil {
-		s.setReconciled()
-		rn.steps = append(rn.steps, Step{Path: "owner", Type: "owner", Result: StepRefused, Reason: reason,
-			Error: err.Error(), At: now})
-		s.finish(rn, now, "refused:"+reason, ResultRefused, reason, first)
-		return
-	}
-	rn.actor = actor
+	rn.actor = systemActor
 	if first {
 		if !waitOver && !s.ready(ctx) {
 			return

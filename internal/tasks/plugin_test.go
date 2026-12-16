@@ -403,7 +403,7 @@ func TestExternalCompletionFiresOnce(t *testing.T) {
 	if _, err := f.st.UpdateTask(ctx, func() Task { x := task; x.AssigneeID = "p1"; return x }()); err != nil {
 		t.Fatal(err)
 	}
-	f.arm("done", "admin", automations.Node{Type: "task_completed", ListID: l.ID})
+	f.arm("done", automations.Node{Type: "task_completed", ListID: l.ID})
 	stop := make(chan struct{})
 	go func() { f.auto.Run(ctx2(t, stop)) }()
 	defer close(stop)
@@ -507,8 +507,7 @@ func TestPluginTasksTriggerDue(t *testing.T) {
 	f := newPluginFixture(t)
 	l := f.adopt("l1") // i1 due 2026-11-25
 	f.auto.since = f.clock.Now()
-	f.arm("due", "admin", automations.Node{Type: "task_due", ListID: l.ID})
-	f.arm("blind", "u2", automations.Node{Type: "task_due"}) // u2 cannot view the plugin list
+	f.arm("due", automations.Node{Type: "task_due", ListID: l.ID})
 	f.clock.Set(time.Date(2026, 11, 25, 9, 30, 0, 0, time.UTC))
 	fs := f.check()
 	if len(fs) != 1 || fs[0].rule != "due" || fs[0].info.Detail["title"] != "Müll" {
@@ -524,8 +523,7 @@ func TestTaskCreateActionOnPluginList(t *testing.T) {
 	ctx := context.Background()
 	l := f.adopt("l1")
 	// The create action of an automation goes to the plugin like any write.
-	id, err := f.auto.CreateTask(ctx, policy.Actor{Subject: policy.Subject{UserID: "admin", IsAdmin: true}, UserID: "admin"},
-		automations.NewTask{ListID: l.ID, Title: "Vom Automaten"}, false)
+	id, err := f.auto.CreateTask(ctx, automations.NewTask{ListID: l.ID, Title: "Vom Automaten"}, false)
 	if err != nil || id == "" {
 		t.Fatalf("create: %q, %v", id, err)
 	}

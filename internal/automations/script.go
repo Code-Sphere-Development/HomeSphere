@@ -56,7 +56,7 @@ func (e *ScriptError) Unwrap() error { return e.cause }
 type ScriptAPI interface {
 	// State is the state of a capability: {available, availability,
 	// value, reported}. An unavailable or unknown capability is not an
-	// error; one that is missing or not visible to the owner is.
+	// error; one that is missing or not visible is.
 	State(capID string) (map[string]any, error)
 	// Command sends a command; the result is {ok, result, reason, ...}.
 	Command(capID, name string, args map[string]any) (map[string]any, error)

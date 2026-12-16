@@ -16,6 +16,9 @@ import (
 // rules by ID only, never by name or device.
 const (
 	KindAutomationBrokenReference = "automation_broken_reference"
+	// KindAutomationOwnerMissing is no longer reported (rules have no
+	// owner); the kind stays so that old references and translations
+	// remain valid.
 	KindAutomationOwnerMissing    = "automation_owner_missing"
 	KindAutomationEventsDropped   = "automation_events_dropped"
 	KindAutomationFailing         = "automation_failing"
@@ -30,7 +33,7 @@ const (
 	FailingRuns   = 3
 	FailingWindow = time.Hour
 	// RefusedRuns refused runs within RefusedWindow make a rule refused
-	// (the owner lacks a right, a security or PIN rule blocks a command).
+	// (a security or PIN rule blocks a command).
 	RefusedRuns   = 3
 	RefusedWindow = time.Hour
 	// droppedWindow: bus drops are reported for this long after the last.
@@ -44,17 +47,13 @@ const (
 //     recorded,
 //   - automation_broken_reference: enabled rules naming a deleted device,
 //     capability, mode or person,
-//   - automation_owner_missing: enabled rules whose owner was deleted or
-//     disabled; their runs are refused (trace owner_missing/owner_disabled)
-//     and they run again once the owner is enabled again or a new owner is
-//     set (Patch.OwnerUserID),
 //   - automation_events_dropped: the engine lost bus events within the
 //     last hour,
 //   - automation_failing: rules with at least FailingRuns failed runs in
 //     the last hour (result error only),
 //   - automation_refused: rules with at least RefusedRuns refused runs in
-//     the last hour; refusals for a missing or disabled owner are left out
-//     (automation_owner_missing reports them),
+//     the last hour; refusals of traces from before rules lost their owner
+//     (owner_missing, owner_disabled, owner_not_admin) are left out,
 //   - automation_no_location: sun triggers without a home location.
 func (e *Engine) Problems(ctx context.Context) []health.Problem {
 	var out []health.Problem
@@ -70,7 +69,7 @@ func (e *Engine) Problems(ctx context.Context) []health.Problem {
 	if err != nil {
 		return out
 	}
-	var flapIDs, flapCaps, ownerIDs, ownerUsers, locIDs []string
+	var flapIDs, flapCaps, locIDs []string
 	geoSet := e.geo().Set
 	for _, a := range list {
 		if a.PausedReason == PausedFlapping {
@@ -81,14 +80,6 @@ func (e *Engine) Problems(ctx context.Context) []health.Problem {
 		}
 		if !a.Enabled || a.PausedReason != "" {
 			continue
-		}
-		// A failed lookup is no evidence: only a missing or disabled
-		// account is reported.
-		if info, err := e.ownerLookup(ctx, a.OwnerUserID); err == nil && (info.missing || info.disabled) {
-			ownerIDs = append(ownerIDs, a.ID)
-			if !slices.Contains(ownerUsers, a.OwnerUserID) {
-				ownerUsers = append(ownerUsers, a.OwnerUserID)
-			}
 		}
 		if !geoSet && hasSunTrigger(a) {
 			locIDs = append(locIDs, a.ID)
@@ -106,9 +97,7 @@ func (e *Engine) Problems(ctx context.Context) []health.Problem {
 		out = append(out, health.Problem{Kind: kind, Severity: sev, Detail: d})
 	}
 	slices.Sort(flapCaps)
-	slices.Sort(ownerUsers)
 	add(KindAutomationFlapping, health.SeverityProblem, flapIDs, map[string]any{"capability_ids": flapCaps})
-	add(KindAutomationOwnerMissing, health.SeverityProblem, ownerIDs, map[string]any{"owner_user_ids": ownerUsers})
 	add(KindAutomationNoLocation, health.SeverityWarning, locIDs, nil)
 	if p, ok := e.uncoveredSensors(ctx, list); ok {
 		out = append(out, p)
@@ -237,10 +226,11 @@ func (s *Service) FailingRules(ctx context.Context, since time.Time, min int) (m
 	return s.countRuns(ctx, ResultError, since, min)
 }
 
-// RefusedRules is FailingRules for refused runs, leaving out refusals for a
-// missing or disabled owner.
+// RefusedRules is FailingRules for refused runs, leaving out the refusals
+// that only old traces carry: those of a rule owner who was missing,
+// disabled or no administrator (rules have no owner any more).
 func (s *Service) RefusedRules(ctx context.Context, since time.Time, min int) (map[string]int, error) {
-	return s.countRuns(ctx, ResultRefused, since, min, ReasonOwnerMissing, ReasonOwnerDisabled)
+	return s.countRuns(ctx, ResultRefused, since, min, ReasonOwnerMissing, ReasonOwnerDisabled, ReasonOwnerNotAdmin)
 }
 
 // countRuns counts, per enabled rule that is not paused, the runs with the

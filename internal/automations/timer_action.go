@@ -11,8 +11,7 @@ import (
 )
 
 // timerAction starts, pauses, cancels or finishes a timer helper as the
-// rule's owner, who needs control on the timer (its state capability) as for
-// any device; a timer that is gone ends the run (step missing). Like a
+// system (a timer of a disabled device cannot be controlled); a timer that is gone ends the run (step missing). Like a
 // command, it is audited with the rule as actor. It returns false if the
 // timer could not be controlled (the step says why).
 func (r *runner) timerAction(ctx context.Context, n *Node, path string) bool {
@@ -74,7 +73,7 @@ func (e *Engine) auditTimer(ctx context.Context, by Automation, n *Node, t helpe
 	if e.deps.Audit == nil {
 		return
 	}
-	entry := audit.AdminEntry(audit.Actor{Kind: "user", ID: by.OwnerUserID, Name: "Automation " + by.Name},
+	entry := audit.AdminEntry(audit.Actor{Kind: "system", Name: "Automation " + by.Name},
 		"timer."+n.Action, "timer", t.ID, t.Name, map[string]any{"by_automation": by.ID, "state": t.State})
 	entry.SecurityRelevant = false
 	if err := e.deps.Audit.Record(ctx, entry); err != nil {

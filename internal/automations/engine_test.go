@@ -192,7 +192,7 @@ type engineFixture struct {
 	notes  *fakeNotifier
 	mqtt   *fakeMQTT
 	audit  *audit.Log
-	owner  policy.Actor
+	admin  policy.Actor
 	caps   map[string]string // ext -> capability ID
 	marker int
 
@@ -275,8 +275,8 @@ func newEngineFixture(t *testing.T) *engineFixture {
 	f.report(t, "sensor", `{"on":true}`)
 	f.report(t, "lock", `{"locked":false}`)
 	f.report(t, "button", `{"event":"single","seq":0}`)
-	f.owner = f.adminUser(t, "owner")
-	f.grant(t, f.owner, policy.TargetAll, "", policy.LevelControl)
+	f.admin = f.adminUser(t, "admin")
+	f.grant(t, f.admin, policy.TargetAll, "", policy.LevelControl)
 	f.startEngine(t)
 	return f
 }
@@ -286,7 +286,7 @@ func newEngineFixture(t *testing.T) *engineFixture {
 func (f *engineFixture) startEngine(t *testing.T) {
 	t.Helper()
 	eng := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
-		Users: policy.NewIdentityLookup(f.ident), Notifier: f.notes, Clock: f.clock, Location: time.UTC, Audit: f.audit, MQTT: f.mqtt, TopicGuard: f.svc})
+		Notifier: f.notes, Clock: f.clock, Location: time.UTC, Audit: f.audit, MQTT: f.mqtt, TopicGuard: f.svc})
 	f.mu.Lock()
 	f.eng = eng
 	f.mu.Unlock()
@@ -438,7 +438,7 @@ func (f *engineFixture) rule(t *testing.T, mode string, allowSecurity bool, trig
 	t.Helper()
 	def := strings.NewReplacer("$lamp", f.caps["lamp"], "$fan", f.caps["fan"], "$sensor", f.caps["sensor"],
 		"$button", f.caps["button"], "$lock", f.caps["lock"]).Replace(eventDef(triggers, conditions, actions))
-	a, err := f.svc.Create(context.Background(), NewRule{Name: "Regel", Kind: KindEvent, Enabled: true, OwnerUserID: f.owner.UserID,
+	a, err := f.svc.Create(context.Background(), NewRule{Name: "Regel", Kind: KindEvent, Enabled: true,
 		RunMode: mode, AllowSecurity: allowSecurity, Definition: json.RawMessage(def)})
 	if err != nil {
 		t.Fatal(err)
@@ -621,44 +621,27 @@ func TestOnUndeterminedOverride(t *testing.T) {
 	}
 }
 
-// Review Focus 2: an owner who lost the right, was disabled or deleted gets
-// the actions refused, visibly in the trace; nothing is sent.
-func TestOwnerWithoutRightRefused(t *testing.T) {
+// Rules have no owner and run as the system: no user's rights, account
+// state or deletion refuses a run, and the trigger needs no view right.
+func TestRuleRunsAsSystemWhateverTheAccounts(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
+	// anna sees the button but may not control the fan: irrelevant.
 	anna := f.user(t, "anna")
-	// anna sees the button but may not control the fan.
 	g := f.grant(t, anna, policy.TargetCapability, f.caps["button"], policy.LevelView)
 	a := f.rule(t, RunQueued, false, pressTrigger, ``, fanOn)
-	owner := anna.UserID
-	if _, err := f.svc.Update(ctx, a.ID, a.Revision, Patch{OwnerUserID: &owner}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.eng.Reload(ctx, a.ID); err != nil {
-		t.Fatal(err)
-	}
+
 	f.press(t, "press")
 	tr := f.waitTraces(t, a.ID, 1)
-	if tr[0].Result != ResultRefused || !strings.Contains(tr[0].Error, ReasonNoRight) {
-		t.Fatalf("no control right: %s %q", tr[0].Result, tr[0].Error)
+	if tr[0].Result != ResultOK {
+		t.Fatalf("run: %s %q", tr[0].Result, tr[0].Error)
 	}
-	if s := stepAt(t, tr[0], "actions[0]"); s.Result != StepRefused || s.Reason != ReasonNoRight || s.CapabilityID != f.caps["fan"] {
-		t.Fatalf("step %+v", s)
-	}
-	wantCalls(t, f.sim.taken())
+	wantCalls(t, f.sim.taken(), "fan:turn_on")
 
-	// Without view on the trigger the run is refused before anything.
+	// Rights revoked, account disabled, then deleted: still runs.
 	if err := f.pst.Delete(ctx, g.ID); err != nil {
 		t.Fatal(err)
 	}
-	f.press(t, "press")
-	tr = f.waitTraces(t, a.ID, 2)
-	if tr[1].Result != ResultRefused || stepAt(t, tr[1], "trigger").Reason != ReasonNoRight {
-		t.Fatalf("no view on trigger: %s %s", tr[1].Result, tr[1].Steps)
-	}
-
-	// Disabled owner.
-	f.grant(t, anna, policy.TargetAll, "", policy.LevelControl)
 	u, err := f.ident.GetUser(ctx, anna.UserID)
 	if err != nil {
 		t.Fatal(err)
@@ -668,21 +651,22 @@ func TestOwnerWithoutRightRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.press(t, "press")
-	tr = f.waitTraces(t, a.ID, 3)
-	if tr[2].Result != ResultRefused || tr[2].Error != ReasonOwnerDisabled {
-		t.Fatalf("disabled owner: %s %q", tr[2].Result, tr[2].Error)
+	tr = f.waitTraces(t, a.ID, 2)
+	if tr[1].Result != ResultOK {
+		t.Fatalf("disabled account: %s %q", tr[1].Result, tr[1].Error)
 	}
-
-	// Deleted owner.
 	if err := f.ident.DeleteUser(ctx, anna.UserID); err != nil {
 		t.Fatal(err)
 	}
 	f.press(t, "press")
-	tr = f.waitTraces(t, a.ID, 4)
-	if tr[3].Result != ResultRefused || tr[3].Error != ReasonOwnerMissing {
-		t.Fatalf("deleted owner: %s %q", tr[3].Result, tr[3].Error)
+	tr = f.waitTraces(t, a.ID, 3)
+	if tr[2].Result != ResultOK {
+		t.Fatalf("deleted account: %s %q", tr[2].Result, tr[2].Error)
 	}
-	wantCalls(t, f.sim.taken())
+	wantCalls(t, f.sim.taken(), "fan:turn_on", "fan:turn_on")
+	if p, ok := problemOf(f.problems(t), KindAutomationOwnerMissing); ok {
+		t.Fatalf("owner problem %+v", p)
+	}
 }
 
 func TestSecurityCapRequiresAllowSecurity(t *testing.T) {
@@ -731,7 +715,7 @@ func TestSecurityCapRequiresAllowSecurity(t *testing.T) {
 	found := false
 	for _, e := range es {
 		if e.Action == audit.ActionCommand && e.TargetID == f.caps["lock"] && e.Result == devices.ResultOK {
-			found = strings.HasPrefix(e.ActorName, "Automation Regel (für ") && e.ActorID == f.owner.UserID
+			found = e.ActorName == "Automation Regel" && e.ActorKind == "system" && e.ActorID == ""
 		}
 	}
 	if !found {
@@ -947,19 +931,13 @@ func TestDryRunSendsNothing(t *testing.T) {
 	if f.clock.pending() != 0 {
 		t.Fatal("dry run armed a timer")
 	}
-	// A simulated trigger and an owner without control: refused, still nothing sent.
-	anna := f.user(t, "anna")
-	f.grant(t, anna, policy.TargetAll, "", policy.LevelView)
-	owner := anna.UserID
-	if a, err = f.svc.Update(ctx, a.ID, a.Revision, Patch{OwnerUserID: &owner}); err != nil {
-		t.Fatal(err)
-	}
+	// A simulated trigger: the actions would run (as the system), still nothing sent.
 	tr, err = f.eng.DryRun(ctx, a.ID, &TriggerInfo{Type: "event", CapabilityID: f.caps["button"], Event: "press"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tr.Result != ResultRefused || stepAt(t, tr, "actions[0]").Reason != ReasonNoRight {
-		t.Fatalf("dry run as viewer: %s %s", tr.Result, tr.Steps)
+	if tr.Result != ResultOK || stepAt(t, tr, "actions[0]").Result != StepWouldRun {
+		t.Fatalf("dry run with a simulated trigger: %s %s", tr.Result, tr.Steps)
 	}
 	wantCalls(t, f.sim.taken())
 }
@@ -1392,12 +1370,12 @@ func TestWaitArmsRecheckOnChangingEvent(t *testing.T) {
 	}
 }
 
-// Platform health reaches only rules of enabled administrators, also after
-// the owner was demoted (validation alone runs on writes only).
-func TestPlatformHealthRefusedAfterOwnerDemoted(t *testing.T) {
+// Platform health reaches every rule, also after the administrator who
+// created it was demoted.
+func TestPlatformHealthReachesEveryRule(t *testing.T) {
 	f := newEngineFixture(t)
 	ctx := context.Background()
-	f.adminUser(t, "second") // so the owner is not the last administrator
+	f.adminUser(t, "second") // so the first administrator is not the last one
 	hl := f.rule(t, RunQueued, false, `{"type":"health","kind":"mass_outage","plugin_id":"sim"}`, ``, `{"type":"stop"}`)
 	wait := f.rule(t, RunQueued, false, pressTrigger, ``, `{"type":"wait","until":{"type":"health","kind":"plugin_down"},"timeout_seconds":60}`)
 	outage := func() {
@@ -1406,10 +1384,10 @@ func TestPlatformHealthRefusedAfterOwnerDemoted(t *testing.T) {
 	}
 	outage()
 	if tr := f.waitTraces(t, hl.ID, 1); tr[0].Result != ResultOK {
-		t.Fatalf("admin owner: %s %s", tr[0].Result, tr[0].Error)
+		t.Fatalf("run: %s %s", tr[0].Result, tr[0].Error)
 	}
 
-	u, err := f.ident.GetUser(ctx, f.owner.UserID)
+	u, err := f.ident.GetUser(ctx, f.admin.UserID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1418,21 +1396,18 @@ func TestPlatformHealthRefusedAfterOwnerDemoted(t *testing.T) {
 		t.Fatal(err)
 	}
 	outage()
-	tr := f.waitTraces(t, hl.ID, 2)
-	if tr[1].Result != ResultRefused || tr[1].Error != ReasonOwnerNotAdmin || stepAt(t, tr[1], "trigger").Reason != ReasonOwnerNotAdmin {
-		t.Fatalf("demoted owner: %s %q %s", tr[1].Result, tr[1].Error, tr[1].Steps)
+	if tr := f.waitTraces(t, hl.ID, 2); tr[1].Result != ResultOK {
+		t.Fatalf("after the demotion: %s %q %s", tr[1].Result, tr[1].Error, tr[1].Steps)
 	}
 
-	// A wait on a platform problem is not satisfied either.
+	// A wait on a platform problem is satisfied as well.
 	f.press(t, "press")
 	f.settle(t)
 	f.bus.Publish(events.Event{Kind: events.KindHealth, Payload: health.ProblemEvent{Opened: true, Problem: health.Problem{Kind: health.KindPluginDown, PluginID: "sim"}}})
 	f.settle(t)
-	time.Sleep(200 * time.Millisecond)
-	for _, s := range f.traces(t, wait.ID) {
-		if strings.Contains(string(s.Steps), "satisfied") {
-			t.Fatalf("wait satisfied by a platform problem: %s", s.Steps)
-		}
+	tr := f.waitTraces(t, wait.ID, 1)
+	if !strings.Contains(string(tr[0].Steps), "satisfied") {
+		t.Fatalf("wait not satisfied by a platform problem: %s", tr[0].Steps)
 	}
 }
 

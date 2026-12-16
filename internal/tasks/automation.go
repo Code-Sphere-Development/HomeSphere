@@ -3,7 +3,6 @@ package tasks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"sync"
@@ -11,8 +10,6 @@ import (
 
 	"smarthome/internal/automations"
 	"smarthome/internal/events"
-	"smarthome/internal/identity"
-	"smarthome/internal/policy"
 )
 
 // Automation node types of the task lists (spec §9).
@@ -28,12 +25,10 @@ const automationBuffer = 256
 // Automations connects the task lists to the automation engine (spec §9):
 // it is the TriggerSource of task_due and task_completed, carries out
 // task_create (automations.TaskActions) and answers the task checks of
-// rule validation (automations.TaskChecker). Rules run as their owner: a
-// trigger fires only while the owner has view on the task's list, the
-// action needs edit.
+// rule validation (automations.TaskChecker). Rules run as the system: they
+// see and edit every list; a task a rule creates has no creator.
 type Automations struct {
 	st           *Store
-	users        policy.UserLookup
 	bus          *events.Bus
 	clock        automations.Clock
 	reminderTime func(context.Context) string
@@ -52,10 +47,10 @@ type Automations struct {
 
 // taskWatch is one armed task trigger of a rule.
 type taskWatch struct {
-	ruleID, owner string
-	idx           int
-	n             automations.Node
-	fire          func(automations.TriggerInfo)
+	ruleID string
+	idx    int
+	n      automations.Node
+	fire   func(automations.TriggerInfo)
 }
 
 // NewAutomations creates the bridge. Due instants are those of the
@@ -63,14 +58,14 @@ type taskWatch struct {
 // ReminderTimeSetting; nil or invalid: DefaultReminderTime); clock nil is
 // the wall clock; with a bus, Run follows completions and task changes and
 // task_create announces the new task (tasks_changed).
-func NewAutomations(st *Store, users policy.UserLookup, bus *events.Bus, clock automations.Clock, reminderTime func(context.Context) string) *Automations {
+func NewAutomations(st *Store, bus *events.Bus, clock automations.Clock, reminderTime func(context.Context) string) *Automations {
 	if clock == nil {
 		clock = realClock{}
 	}
 	if reminderTime == nil {
 		reminderTime = func(context.Context) string { return DefaultReminderTime }
 	}
-	return &Automations{st: st, users: users, bus: bus, clock: clock, reminderTime: reminderTime,
+	return &Automations{st: st, bus: bus, clock: clock, reminderTime: reminderTime,
 		watches: map[*taskWatch]struct{}{}, fired: map[string]bool{}}
 }
 
@@ -79,7 +74,7 @@ func (a *Automations) Arm(r automations.Automation, idx int, n automations.Node,
 	if n.Type != triggerTaskDue && n.Type != triggerTaskCompleted {
 		return nil, false
 	}
-	w := &taskWatch{ruleID: r.ID, owner: r.OwnerUserID, idx: idx, n: n, fire: fire}
+	w := &taskWatch{ruleID: r.ID, idx: idx, n: n, fire: fire}
 	a.mu.Lock()
 	a.watches[w] = struct{}{}
 	a.mu.Unlock()
@@ -209,8 +204,7 @@ func (a *Automations) checkDue(ctx context.Context) (time.Time, error) {
 }
 
 // dispatch fires the watches of type typ whose filters match the
-// occurrence oc, for the rules whose owner may view the task's list (a
-// rule whose owner lost it is skipped with a log line).
+// occurrence oc.
 func (a *Automations) dispatch(ctx context.Context, typ string, oc CompletedEvent) {
 	a.mu.Lock()
 	var ws []*taskWatch
@@ -228,46 +222,13 @@ func (a *Automations) dispatch(ctx context.Context, typ string, oc CompletedEven
 	detail := map[string]any{"list_id": oc.ListID, "task_id": oc.TaskID, "title": oc.Title, "due_date": oc.DueDate,
 		"person_id": oc.PersonID, "done_by": oc.DoneBy}
 	for _, w := range ws {
-		lvl, err := a.ownerLevel(ctx, w.owner, oc.ListID)
-		if err != nil {
-			slog.Error("tasks: automation trigger", "automation", w.ruleID, "list", oc.ListID, "err", err)
-			continue
-		}
-		if !lvl.AtLeast(LevelView) {
-			slog.Info("tasks: automation trigger skipped, the owner cannot view the list",
-				"automation", w.ruleID, "list", oc.ListID)
-			continue
-		}
 		w.fire(automations.TriggerInfo{Type: typ, Index: w.idx, Detail: maps.Clone(detail)})
 	}
 }
 
-// ownerLevel is a rule owner's level on a list; a missing owner has none,
-// a missing list is ErrNotFound.
-func (a *Automations) ownerLevel(ctx context.Context, userID, listID string) (Level, error) {
-	sub, err := a.users.GetSubject(ctx, userID)
-	if errors.Is(err, identity.ErrNotFound) {
-		sub = policy.Subject{UserID: userID, Disabled: true}
-	} else if err != nil {
-		return LevelNone, err
-	}
-	return a.st.LevelFor(ctx, sub, listID)
-}
-
-// TaskListAllows implements automations.TaskChecker.
-func (a *Automations) TaskListAllows(ctx context.Context, userID, listID, level string) (bool, bool, error) {
-	need := Level(level)
-	if !need.Valid() {
-		return false, false, fmt.Errorf("tasks: unknown level %q", level)
-	}
-	lvl, err := a.ownerLevel(ctx, userID, listID)
-	if errors.Is(err, ErrNotFound) {
-		return false, false, nil
-	}
-	if err != nil {
-		return false, false, err
-	}
-	return true, lvl.AtLeast(need), nil
+// TaskListExists implements automations.TaskChecker.
+func (a *Automations) TaskListExists(ctx context.Context, listID string) (bool, error) {
+	return exists(ctx, a.st.db, "task_lists", listID)
 }
 
 // TaskListOf implements automations.TaskChecker.
@@ -282,24 +243,21 @@ func (a *Automations) TaskListOf(ctx context.Context, taskID string) (string, bo
 	return t.ListID, true, nil
 }
 
-// CreateTask implements automations.TaskActions: the owner needs edit on
-// the list; the task is due DueInDays days after today (or undated) and
-// created by the owner.
-func (a *Automations) CreateTask(ctx context.Context, owner policy.Actor, nt automations.NewTask, dry bool) (string, error) {
-	lvl, err := a.st.LevelFor(ctx, owner.Subject, nt.ListID)
-	if errors.Is(err, ErrNotFound) {
-		return "", automations.ErrTaskListMissing
-	}
+// CreateTask implements automations.TaskActions: the task is due DueInDays
+// days after today (or undated) and has no creator (a rule acts as the
+// system); a missing list is ErrTaskListMissing.
+func (a *Automations) CreateTask(ctx context.Context, nt automations.NewTask, dry bool) (string, error) {
+	ok, err := exists(ctx, a.st.db, "task_lists", nt.ListID)
 	if err != nil {
 		return "", err
 	}
-	if !lvl.AtLeast(LevelEdit) {
-		return "", automations.ErrTaskNoRight
+	if !ok {
+		return "", automations.ErrTaskListMissing
 	}
 	if dry {
 		return "", nil
 	}
-	t := Task{ListID: nt.ListID, Title: nt.Title, Notes: nt.Notes, AssigneeID: nt.AssigneeID, CreatedBy: owner.UserID}
+	t := Task{ListID: nt.ListID, Title: nt.Title, Notes: nt.Notes, AssigneeID: nt.AssigneeID}
 	if nt.DueInDays != nil {
 		t.DueDate = a.st.Today().AddDays(*nt.DueInDays).String()
 	}

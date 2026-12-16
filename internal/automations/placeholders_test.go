@@ -38,7 +38,7 @@ func addThermometer(t *testing.T, f *engineFixture) (temp, text string) {
 }
 
 func engineIn(f *engineFixture, locale string) *Engine {
-	return NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help, Users: policy.NewIdentityLookup(f.ident),
+	return NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
 		Clock: f.clock, Location: time.UTC, Locale: func(context.Context) string { return locale }})
 }
 
@@ -71,7 +71,7 @@ func TestNotifyPlaceholders(t *testing.T) {
 func TestPlaceholdersEnglishAndDisplayWords(t *testing.T) {
 	f := newEngineFixture(t)
 	temp, _ := addThermometer(t, f)
-	r := &runner{e: engineIn(f, "en"), actor: f.owner,
+	r := &runner{e: engineIn(f, "en"), actor: f.admin,
 		trig: TriggerInfo{Type: "state", CapabilityID: temp, To: 21.456, At: time.Date(2026, 12, 24, 9, 5, 0, 0, time.UTC)}}
 	msg := Notification{Title: "{value}", Body: "{date} {time}; {state:" + f.caps["lamp"] + "}; {trigger_id}|"}
 	r.expandPlaceholders(context.Background(), &msg)
@@ -80,7 +80,7 @@ func TestPlaceholdersEnglishAndDisplayWords(t *testing.T) {
 	}
 	// The time zone of the instance applies.
 	loc, _ := time.LoadLocation("Europe/Berlin")
-	eng := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help, Users: policy.NewIdentityLookup(f.ident),
+	eng := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
 		Clock: f.clock, Location: loc})
 	r = &runner{e: eng, trig: TriggerInfo{At: time.Date(2026, 12, 24, 23, 30, 0, 0, time.UTC)}}
 	msg = Notification{Body: "{time} {date}"}
@@ -95,20 +95,20 @@ func TestPlaceholdersEnglishAndDisplayWords(t *testing.T) {
 func TestValuePlaceholderOfHealthAndEventTriggers(t *testing.T) {
 	f := newEngineFixture(t)
 	temp, _ := addThermometer(t, f)
-	r := &runner{e: f.eng, actor: f.owner, trig: TriggerInfo{Type: "health", Kind: "battery_low", CapabilityID: temp}}
+	r := &runner{e: f.eng, actor: f.admin, trig: TriggerInfo{Type: "health", Kind: "battery_low", CapabilityID: temp}}
 	msg := Notification{Body: "{value}"}
 	r.expandPlaceholders(context.Background(), &msg)
 	if msg.Body != "18 °C" {
 		t.Fatalf("health: %q", msg.Body)
 	}
-	r = &runner{e: f.eng, actor: f.owner, trig: TriggerInfo{Type: "event", Event: "double_press", CapabilityID: f.caps["button"]}}
+	r = &runner{e: f.eng, actor: f.admin, trig: TriggerInfo{Type: "event", Event: "double_press", CapabilityID: f.caps["button"]}}
 	msg = Notification{Body: "{value}"}
 	r.expandPlaceholders(context.Background(), &msg)
 	if msg.Body != "double_press" {
 		t.Fatalf("event: %q", msg.Body)
 	}
 	// Without a triggering capability there is nothing to show.
-	r = &runner{e: f.eng, actor: f.owner}
+	r = &runner{e: f.eng, actor: f.admin}
 	msg = Notification{Body: "{value} {capability} {area} {device}"}
 	r.expandPlaceholders(context.Background(), &msg)
 	if msg.Body != "? ? ? ?" || len(msg.CapabilityIDs) != 0 {
@@ -121,7 +121,7 @@ func TestValuePlaceholderOfHealthAndEventTriggers(t *testing.T) {
 func TestPlaceholdersDoNotInject(t *testing.T) {
 	f := newEngineFixture(t)
 	_, text := addThermometer(t, f)
-	r := &runner{e: f.eng, actor: f.owner, trig: TriggerInfo{CapabilityID: f.caps["lamp"]}}
+	r := &runner{e: f.eng, actor: f.admin, trig: TriggerInfo{CapabilityID: f.caps["lamp"]}}
 	msg := Notification{Title: "{state:" + text + "}", Body: "{foo} {STATE:x} {state:} { device } {{device}}"}
 	r.expandPlaceholders(context.Background(), &msg)
 	if msg.Title != "{device} {area} {state:x}" {

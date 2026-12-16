@@ -33,11 +33,10 @@ type DefaultCap struct {
 	DisplayType devices.DisplayType
 }
 
-// DefaultsInput is what EnsureDefaults needs from outside: the owner of the
-// rules (an enabled administrator), the capabilities present and the
-// language of the notification texts (English for "en…", else German).
+// DefaultsInput is what EnsureDefaults needs from outside: the capabilities
+// present and the language of the notification texts (English for "en…",
+// else German).
 type DefaultsInput struct {
-	OwnerUserID  string
 	Locale       string
 	Capabilities []DefaultCap
 	// OnChange, if set, is called with the ID of a default rule that was
@@ -91,7 +90,7 @@ var legacyBodies = map[string]map[string]string{
 
 var adminRecipients = &NotifyRecipients{Admins: true}
 
-func defaultRule(id, locale, owner string, def EventDefinition) NewRule {
+func defaultRule(id, locale string, def EventDefinition) NewRule {
 	t := defaultTexts["de"][id]
 	if strings.HasPrefix(locale, "en") {
 		t = defaultTexts["en"][id]
@@ -101,7 +100,7 @@ func defaultRule(id, locale, owner string, def EventDefinition) NewRule {
 			def.Actions[i].Title, def.Actions[i].Body = t.title, t.body
 		}
 	}
-	return NewRule{Name: t.name, Description: t.desc, Kind: KindEvent, OwnerUserID: owner,
+	return NewRule{Name: t.name, Description: t.desc, Kind: KindEvent,
 		Definition: mustJSON(def), Origin: OriginManual}
 }
 
@@ -109,8 +108,8 @@ func notifyNode(level, key string) Node {
 	return Node{Type: "notify", Level: level, Key: key, Recipients: adminRecipients}
 }
 
-func healthDefault(id, locale, owner, kind, level string) NewRule {
-	return defaultRule(id, locale, owner, EventDefinition{Version: DefinitionVersion,
+func healthDefault(id, locale, kind, level string) NewRule {
+	return defaultRule(id, locale, EventDefinition{Version: DefinitionVersion,
 		Triggers: []Node{{Type: "health", Kind: kind}},
 		Actions:  []Node{notifyNode(level, flagPrefix+id)}})
 }
@@ -118,7 +117,7 @@ func healthDefault(id, locale, owner, kind, level string) NewRule {
 // deviceDefault builds a rule triggered when one of caps turns "on"; away
 // adds the condition that nobody is home. ok is false without capabilities
 // (the default is then created once such devices exist).
-func deviceDefault(id, locale, owner string, caps []string, away bool, level string) (NewRule, bool) {
+func deviceDefault(id, locale string, caps []string, away bool, level string) (NewRule, bool) {
 	if len(caps) == 0 {
 		return NewRule{}, false
 	}
@@ -132,19 +131,15 @@ func deviceDefault(id, locale, owner string, caps []string, away bool, level str
 	if away {
 		def.Conditions = []Node{{Type: "presence", PersonID: "anyone", To: "absent"}}
 	}
-	return defaultRule(id, locale, owner, def), true
+	return defaultRule(id, locale, def), true
 }
 
 // EnsureDefaults creates the default rules (disabled) that were not created
 // before. Rules without a device base (water, smoke and CO sensors, doors
 // and windows)
 // are created at the first call that finds such capabilities, one rule
-// watching all of them. Without an owner nothing is created; call it again
-// later. A deleted default is not created again.
+// watching all of them. A deleted default is not created again.
 func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
-	if in.OwnerUserID == "" {
-		return nil
-	}
 	var water, smoke, openers []string
 	for _, c := range in.Capabilities {
 		switch c.DisplayType {
@@ -166,22 +161,22 @@ func (s *Service) EnsureDefaults(ctx context.Context, in DefaultsInput) error {
 		rule func() (NewRule, bool)
 	}{
 		{DefaultWaterLeak, func() (NewRule, bool) {
-			return deviceDefault(DefaultWaterLeak, in.Locale, in.OwnerUserID, water, false, LevelCritical)
+			return deviceDefault(DefaultWaterLeak, in.Locale, water, false, LevelCritical)
 		}},
 		{DefaultSmokeAlarm, func() (NewRule, bool) {
-			return deviceDefault(DefaultSmokeAlarm, in.Locale, in.OwnerUserID, smoke, false, LevelCritical)
+			return deviceDefault(DefaultSmokeAlarm, in.Locale, smoke, false, LevelCritical)
 		}},
 		{DefaultDeviceStale, func() (NewRule, bool) {
-			return healthDefault(DefaultDeviceStale, in.Locale, in.OwnerUserID, health.KindStale, LevelWarning), true
+			return healthDefault(DefaultDeviceStale, in.Locale, health.KindStale, LevelWarning), true
 		}},
 		{DefaultBatteryLow, func() (NewRule, bool) {
-			return healthDefault(DefaultBatteryLow, in.Locale, in.OwnerUserID, health.KindBatteryLow, LevelWarning), true
+			return healthDefault(DefaultBatteryLow, in.Locale, health.KindBatteryLow, LevelWarning), true
 		}},
 		{DefaultMassOutage, func() (NewRule, bool) {
-			return healthDefault(DefaultMassOutage, in.Locale, in.OwnerUserID, health.KindMassOutage, LevelCritical), true
+			return healthDefault(DefaultMassOutage, in.Locale, health.KindMassOutage, LevelCritical), true
 		}},
 		{DefaultOpenAway, func() (NewRule, bool) {
-			return deviceDefault(DefaultOpenAway, in.Locale, in.OwnerUserID, openers, true, LevelWarning)
+			return deviceDefault(DefaultOpenAway, in.Locale, openers, true, LevelWarning)
 		}},
 	}
 	// One default failing does not keep the others from being created.

@@ -209,8 +209,8 @@ func (t *translator) emit(path string) bool {
 }
 
 // Translate translates the configuration of a HA automation into an event
-// rule: disabled, origin ha_import, run mode from the HA mode. Owner and
-// OriginRef are the caller's. If no valid rule can be made (no usable
+// rule: disabled, origin ha_import, run mode from the HA mode. The
+// OriginRef is the caller's. If no valid rule can be made (no usable
 // trigger or action, bad configuration) the Definition is empty and the
 // gaps say why. The result is not validated against the platform's
 // references beyond what the resolver knows; callers validate it (Draft).

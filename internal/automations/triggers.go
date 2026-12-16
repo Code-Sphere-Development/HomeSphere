@@ -11,7 +11,6 @@ import (
 	"smarthome/internal/devices"
 	"smarthome/internal/health"
 	"smarthome/internal/helpers"
-	"smarthome/internal/ids"
 )
 
 // TriggerInfo describes what started a run (stored as the trace's
@@ -147,29 +146,16 @@ func (rt *ruleRT) onHealth(h healthInfo, at time.Time) {
 	}
 }
 
-// deliverHealth hands one health occurrence to the rule if its owner may
-// have it: platform problems only for administrators, device problems only
-// for capabilities the owner can see.
+// deliverHealth hands one health occurrence to the rule: platform problems
+// always, device problems for capabilities that are visible (not those of a
+// disabled device).
 func (rt *ruleRT) deliverHealth(t compiledTrigger, h healthInfo, at time.Time) {
 	info := TriggerInfo{Type: "health", Index: t.idx, Kind: h.kind, CapabilityID: h.capID, DeviceID: h.devID,
 		PluginID: h.pluginID, Detail: h.detail, At: at}
-	switch {
-	case platformHealth(t.node):
-		owner, known := rt.e.ownerPeek(rt.a.OwnerUserID)
-		if !known {
-			// Not cached (cleared by a role change or lost events):
-			// decided in the background, never dropped as a miss.
-			rt.fireIfPlatformOwner(info, h)
-			return
-		}
-		if !owner.readsPlatform() {
-			rt.refuseHealth(t.idx, h, at)
-			return
-		}
-	case h.capID != "":
-		// Device health of a capability the owner cannot see is
-		// skipped silently (the rule must not learn about it).
-		ok, known := rt.e.viewCached(rt.a.OwnerUserID, h.capID)
+	if !platformHealth(t.node) && h.capID != "" {
+		// Device health of a capability that is not visible (a disabled
+		// device) is skipped silently.
+		ok, known := rt.e.viewCached(h.capID)
 		if !known {
 			rt.fireIfVisible(info)
 			return
@@ -231,69 +217,18 @@ func (rt *ruleRT) onHealthResolved(h healthInfo) {
 	}
 }
 
-// fireIfPlatformOwner fires info in the background once the owner is
-// confirmed an enabled administrator (filling the cache); a confirmed
-// non-administrator or a failed lookup is refused (fail closed).
-func (rt *ruleRT) fireIfPlatformOwner(info TriggerInfo, h healthInfo) {
-	e := rt.e
-	e.bg.Add(1)
-	go func() {
-		defer e.bg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), ownerTimeout)
-		defer cancel()
-		if o, err := e.ownerLookup(ctx, rt.a.OwnerUserID); err == nil && o.readsPlatform() {
-			rt.fire(info)
-			return
-		}
-		rt.refuseHealth(info.Index, h, info.At)
-	}()
-}
-
-// fireIfVisible fires info in the background once the owner's view right
-// on its capability is confirmed (and cached).
+// fireIfVisible fires info in the background once its capability is
+// confirmed visible (and cached).
 func (rt *ruleRT) fireIfVisible(info TriggerInfo) {
 	e := rt.e
 	e.bg.Add(1)
 	go func() {
 		defer e.bg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), ownerTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), viewTimeout)
 		defer cancel()
-		if e.canView(ctx, rt.a.OwnerUserID, info.CapabilityID) {
+		if e.canView(ctx, info.CapabilityID) {
 			rt.fire(info)
 		}
-	}()
-}
-
-// refuseThrottle is how often a refused platform health occurrence is
-// traced per rule and trigger.
-const refuseThrottle = 10 * time.Minute
-
-// refuseHealth records that a platform health occurrence was not handed to
-// a rule whose owner is no administrator (any more): at most one trace per
-// rule and trigger per refuseThrottle, written off the event loop.
-func (rt *ruleRT) refuseHealth(idx int, h healthInfo, at time.Time) {
-	e := rt.e
-	key := rt.a.ID + "\x00" + strconv.Itoa(idx)
-	now := e.deps.Clock.Now()
-	e.refusedMu.Lock()
-	if last, ok := e.refusedAt[key]; ok && now.Sub(last) < refuseThrottle {
-		e.refusedMu.Unlock()
-		return
-	}
-	if e.refusedAt == nil {
-		e.refusedAt = map[string]time.Time{}
-	}
-	e.refusedAt[key] = now
-	e.refusedMu.Unlock()
-	fin := at
-	tr := Trace{ID: ids.New(), AutomationID: rt.a.ID, StartedAt: at, FinishedAt: &fin,
-		Trigger: mustJSON(TriggerInfo{Type: "health", Index: idx, ID: rt.triggerID(idx), Kind: h.kind, At: at}),
-		Steps:   mustJSON([]Step{{Path: "trigger", Type: "health", Result: StepRefused, Reason: ReasonOwnerNotAdmin, At: at}}),
-		Result:  ResultRefused, Error: ReasonOwnerNotAdmin}
-	e.bg.Add(1)
-	go func() {
-		defer e.bg.Done()
-		e.record(tr)
 	}()
 }
 

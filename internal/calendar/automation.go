@@ -2,7 +2,6 @@ package calendar
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -11,8 +10,6 @@ import (
 
 	"smarthome/internal/automations"
 	"smarthome/internal/events"
-	"smarthome/internal/identity"
-	"smarthome/internal/policy"
 	"smarthome/internal/store"
 )
 
@@ -43,19 +40,14 @@ const (
 // Automations connects the calendars to the automation engine (spec §10):
 // it is the TriggerSource of calendar_event, decides calendar_active
 // (automations.CalendarConditions) and answers the calendar checks of rule
-// validation (automations.CalendarChecker). Rules run as their owner: the
-// owner needs view on an occurrence's calendar for it to count; a private
-// occurrence counts for a filter with match only if the owner has edit,
-// and its title and location are left out of the trigger variables
-// otherwise.
+// validation (automations.CalendarChecker). Rules run as the system: they
+// see every calendar, private occurrences with their title and location
+// included.
 //
-// The plan is read from calendar_occurrences unmasked and the owner's
-// rights are applied here, at the time of the check that fires: the masked
-// API view (Store.Occurrences) cannot tell a public event from a private
-// one the owner may read.
+// The plan is read from calendar_occurrences unmasked (the masked API view,
+// Store.Occurrences, hides what private events show to people).
 type Automations struct {
 	st    *Store
-	users policy.UserLookup
 	bus   *events.Bus
 	clock automations.Clock
 	loc   func() *time.Location
@@ -69,23 +61,23 @@ type Automations struct {
 
 // calendarWatch is one armed calendar trigger of a rule.
 type calendarWatch struct {
-	ruleID, owner string
-	idx           int
-	n             automations.Node
-	fire          func(automations.TriggerInfo)
+	ruleID string
+	idx    int
+	n      automations.Node
+	fire   func(automations.TriggerInfo)
 }
 
 // NewAutomations creates the bridge. loc returns the platform time zone
 // (nil or a nil result: UTC) for the trigger variables; clock nil is the
 // wall clock; with a bus, Run replans on calendars_changed.
-func NewAutomations(st *Store, users policy.UserLookup, bus *events.Bus, clock automations.Clock, loc func() *time.Location) *Automations {
+func NewAutomations(st *Store, bus *events.Bus, clock automations.Clock, loc func() *time.Location) *Automations {
 	if clock == nil {
 		clock = wallClock{}
 	}
 	if loc == nil {
 		loc = func() *time.Location { return time.UTC }
 	}
-	return &Automations{st: st, users: users, bus: bus, clock: clock, loc: loc,
+	return &Automations{st: st, bus: bus, clock: clock, loc: loc,
 		wake: make(chan struct{}, 1), watches: map[*calendarWatch]struct{}{}}
 }
 
@@ -110,7 +102,7 @@ func (a *Automations) Arm(r automations.Automation, idx int, n automations.Node,
 	if n.Type != triggerCalendarEvent {
 		return nil, false
 	}
-	w := &calendarWatch{ruleID: r.ID, owner: r.OwnerUserID, idx: idx, n: n, fire: fire}
+	w := &calendarWatch{ruleID: r.ID, idx: idx, n: n, fire: fire}
 	a.mu.Lock()
 	a.watches[w] = struct{}{}
 	a.mu.Unlock()
@@ -194,91 +186,25 @@ func (o triggerOcc) edgeAt(edge string) time.Time {
 	return o.Start
 }
 
-// rights holds the inputs of the level decisions of one check: the access
-// entries of every calendar and the subjects of the owners.
-type rights struct {
-	a        *Automations
-	cals     map[string]bool
-	access   map[string][]AccessEntry
-	subjects map[string]policy.Subject
-}
-
-func (a *Automations) loadRights(ctx context.Context) (*rights, error) {
-	cals, err := a.st.ListCalendars(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	access, err := loadAccess(ctx, a.st.db, "")
-	if err != nil {
-		return nil, err
-	}
-	r := &rights{a: a, cals: make(map[string]bool, len(cals)), access: access, subjects: map[string]policy.Subject{}}
-	for _, c := range cals {
-		r.cals[c.ID] = true
-	}
-	return r, nil
-}
-
-// level is the owner's level on a calendar (none for a missing calendar
-// or owner).
-func (r *rights) level(ctx context.Context, owner, calID string) (Level, error) {
-	if !r.cals[calID] {
-		return LevelNone, nil
-	}
-	sub, ok := r.subjects[owner]
-	if !ok {
-		var err error
-		if sub, err = r.a.subject(ctx, owner); err != nil {
-			return LevelNone, err
-		}
-		r.subjects[owner] = sub
-	}
-	return Decide(r.access[calID], sub), nil
-}
-
-// subject is the current subject of a rule owner; a missing owner is a
-// disabled one.
-func (a *Automations) subject(ctx context.Context, userID string) (policy.Subject, error) {
-	sub, err := a.users.GetSubject(ctx, userID)
-	if errors.Is(err, identity.ErrNotFound) {
-		return policy.Subject{UserID: userID, Disabled: true}, nil
-	}
-	return sub, err
-}
-
 // matches reports whether occurrence o counts for a filter (calendar ids,
-// match) of an owner with level lvl on its calendar; masked is whether the
-// owner may not read its title (private, below edit).
-func matches(o triggerOcc, lvl Level, calIDs []string, match string) (ok, masked bool) {
+// match, a case-insensitive substring of the title).
+func matches(o triggerOcc, calIDs []string, match string) bool {
 	if len(calIDs) > 0 && !slices.Contains(calIDs, o.CalendarID) {
-		return false, false
+		return false
 	}
-	if !lvl.AtLeast(LevelView) {
-		return false, false
-	}
-	masked = o.Private && !lvl.AtLeast(LevelEdit)
-	if match == "" {
-		return true, masked
-	}
-	if masked {
-		// Firing or not would tell the owner whether the hidden title
-		// contains match.
-		return false, masked
-	}
-	return strings.Contains(strings.ToLower(o.Title), strings.ToLower(match)), masked
+	return match == "" || strings.Contains(strings.ToLower(o.Title), strings.ToLower(match))
 }
 
 // planned is one fire time of a watch.
 type planned struct {
-	w      *calendarWatch
-	o      triggerOcc
-	at     time.Time
-	masked bool
+	w  *calendarWatch
+	o  triggerOcc
+	at time.Time
 }
 
 // checkDue fires the calendar triggers whose fire time (edge + offset)
-// lies in [now-CatchUp, now] and that have not fired yet (trigger log),
-// after checking the owner's rights, and returns the next fire time within
+// lies in [now-CatchUp, now] and that have not fired yet (trigger log), and
+// returns the next fire time within
 // the horizon (now+maxTriggerSleep without one).
 func (a *Automations) checkDue(ctx context.Context) (time.Time, error) {
 	now := a.clock.Now()
@@ -303,10 +229,6 @@ func (a *Automations) checkDue(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	rs, err := a.loadRights(ctx)
-	if err != nil {
-		return time.Time{}, err
-	}
 	var due []planned
 	for _, w := range ws {
 		off := time.Duration(w.n.OffsetMin) * time.Minute
@@ -315,17 +237,7 @@ func (a *Automations) checkDue(ctx context.Context) (time.Time, error) {
 			if at.Before(now.Add(-CatchUp)) || at.After(now.Add(triggerHorizon)) {
 				continue
 			}
-			lvl, err := rs.level(ctx, w.owner, o.CalendarID)
-			if err != nil {
-				return time.Time{}, err
-			}
-			ok, masked := matches(o, lvl, w.n.CalendarIDs, w.n.Match)
-			if !ok {
-				if !at.After(now) && len(w.n.CalendarIDs) > 0 && slices.Contains(w.n.CalendarIDs, o.CalendarID) &&
-					!lvl.AtLeast(LevelView) {
-					slog.Info("calendar: automation trigger skipped, the owner cannot view the calendar",
-						"automation", w.ruleID, "calendar", o.CalendarID)
-				}
+			if !matches(o, w.n.CalendarIDs, w.n.Match) {
 				continue
 			}
 			if at.After(now) {
@@ -334,7 +246,7 @@ func (a *Automations) checkDue(ctx context.Context) (time.Time, error) {
 				}
 				continue
 			}
-			due = append(due, planned{w: w, o: o, at: at, masked: masked})
+			due = append(due, planned{w: w, o: o, at: at})
 		}
 	}
 	slices.SortStableFunc(due, func(x, y planned) int { return x.at.Compare(y.at) })
@@ -368,10 +280,6 @@ func (a *Automations) checkDue(ctx context.Context) (time.Time, error) {
 // event.location, event.all_day) and the occurrence's identity.
 func triggerDetail(p planned, edge string, loc *time.Location) map[string]any {
 	o := p.o
-	title, location := o.Title, o.Location
-	if p.masked {
-		title, location = "", ""
-	}
 	var start, end string
 	if o.AllDay {
 		// Dates of the first and the last day, as the API shows them.
@@ -389,76 +297,42 @@ func triggerDetail(p planned, edge string, loc *time.Location) map[string]any {
 		"edge":        edge,
 		"fire_at":     p.at.In(loc).Format(time.RFC3339),
 		"event": map[string]any{
-			"title":    title,
+			"title":    o.Title,
 			"calendar": o.CalendarName,
 			"start":    start,
 			"end":      end,
-			"location": location,
+			"location": o.Location,
 			"all_day":  o.AllDay,
 		},
 	}
 }
 
 // CalendarActive implements automations.CalendarConditions.
-func (a *Automations) CalendarActive(ctx context.Context, owner policy.Actor, calIDs []string, match string, now time.Time) (bool, error) {
-	sub := owner.Subject
-	levels := map[string]Level{}
+func (a *Automations) CalendarActive(ctx context.Context, calIDs []string, match string, now time.Time) (bool, error) {
 	for _, id := range calIDs {
-		lvl, err := a.st.LevelFor(ctx, sub, id)
-		if errors.Is(err, ErrNotFound) {
-			return false, automations.ErrCalendarMissing
-		}
+		ok, err := a.CalendarExists(ctx, id)
 		if err != nil {
 			return false, err
 		}
-		if !lvl.AtLeast(LevelView) {
-			return false, automations.ErrCalendarNoRight
+		if !ok {
+			return false, automations.ErrCalendarMissing
 		}
-		levels[id] = lvl
 	}
 	occs, err := a.st.runningOccurrences(ctx, now)
 	if err != nil {
 		return false, err
 	}
-	if len(occs) == 0 {
-		return false, nil
-	}
-	var entries map[string][]AccessEntry
 	for _, o := range occs {
-		lvl, ok := levels[o.CalendarID]
-		if !ok {
-			if len(calIDs) > 0 {
-				continue
-			}
-			if entries == nil {
-				if entries, err = loadAccess(ctx, a.st.db, ""); err != nil {
-					return false, err
-				}
-			}
-			lvl = Decide(entries[o.CalendarID], sub)
-			levels[o.CalendarID] = lvl
-		}
-		if ok, _ := matches(o, lvl, calIDs, match); ok {
+		if matches(o, calIDs, match) {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-// CalendarAllows implements automations.CalendarChecker.
-func (a *Automations) CalendarAllows(ctx context.Context, userID, calendarID string) (bool, bool, error) {
-	sub, err := a.subject(ctx, userID)
-	if err != nil {
-		return false, false, err
-	}
-	lvl, err := a.st.LevelFor(ctx, sub, calendarID)
-	if errors.Is(err, ErrNotFound) {
-		return false, false, nil
-	}
-	if err != nil {
-		return false, false, err
-	}
-	return true, lvl.AtLeast(LevelView), nil
+// CalendarExists implements automations.CalendarChecker.
+func (a *Automations) CalendarExists(ctx context.Context, calendarID string) (bool, error) {
+	return exists(ctx, a.st.db, "calendars", calendarID)
 }
 
 // ---- Store queries of the triggers ----

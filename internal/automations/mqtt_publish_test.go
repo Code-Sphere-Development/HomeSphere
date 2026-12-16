@@ -11,7 +11,6 @@ import (
 
 	"smarthome/internal/audit"
 	"smarthome/internal/mqtt"
-	"smarthome/internal/policy"
 )
 
 // fakeMQTT records what a rule publishes (no broker, no network).
@@ -81,10 +80,10 @@ func TestValidateMQTTPublish(t *testing.T) {
 	} {
 		wantCode(t, Validate(secRule(eventDef(okTrigger, ``, c.action)), newRefs()), c.code)
 	}
-	// Only for rules of administrators.
-	refs := newRefs()
-	refs.nonAdmins = map[string]bool{"u1": true}
-	wantCode(t, Validate(secRule(eventDef(okTrigger, ``, pub("a/b", `"x"`))), refs), CodeOwnerNotAdmin)
+	// Valid for every rule (they run as the system).
+	if err := Validate(secRule(eventDef(okTrigger, ``, pub("a/b", `"x"`))), newRefs()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMQTTPublishAction(t *testing.T) {
@@ -165,9 +164,10 @@ func TestMQTTPublishFailuresAndRights(t *testing.T) {
 	if err != nil || stepAt(t, dry, "actions[0]").Result != StepWouldRun || len(f.mqtt.take()) != 0 {
 		t.Fatalf("dry run: %v %s", err, dry.Steps)
 	}
-	// The owner is no administrator any more: refused at run time.
+	// The administrator who made the rule is no administrator any more: no
+	// difference, the rule publishes as the system.
 	f.adminUser(t, "second")
-	u, err := f.ident.GetUser(ctx, f.owner.UserID)
+	u, err := f.ident.GetUser(ctx, f.admin.UserID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +177,8 @@ func TestMQTTPublishFailuresAndRights(t *testing.T) {
 	}
 	f.press(t, "press")
 	tr = f.waitTraces(t, a.ID, 2)[1]
-	if tr.Result != ResultRefused || stepAt(t, tr, "actions[0]").Reason != ReasonOwnerNotAdmin || len(f.mqtt.take()) != 0 {
-		t.Fatalf("demoted owner: %s %s", tr.Result, tr.Steps)
+	if tr.Result != ResultOK || stepAt(t, tr, "actions[0]").Result != StepOK || len(f.mqtt.take()) != 1 {
+		t.Fatalf("after the demotion: %s %s", tr.Result, tr.Steps)
 	}
 }
 
@@ -186,7 +186,7 @@ func TestMQTTPublishFailuresAndRights(t *testing.T) {
 func TestMQTTPublishWithoutABroker(t *testing.T) {
 	f := newEngineFixture(t)
 	a := f.rule(t, RunQueued, true, pressTrigger, ``, pub("a/b", `"x"`))
-	plain := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help, Users: policy.NewIdentityLookup(f.ident),
+	plain := NewEngine(EngineDeps{Store: f.svc, Devices: f.reg, Bus: f.bus, Helpers: f.help,
 		Clock: f.clock, Location: time.UTC})
 	tr, err := plain.DryRun(context.Background(), a.ID, nil)
 	if err != nil || tr.Result != ResultError || stepAt(t, tr, "actions[0]").Reason != ReasonUnsupported {
@@ -205,7 +205,7 @@ func TestMQTTPublishGuardsTopicsAndNeedsPermission(t *testing.T) {
 	f.svc.UseTopicGuard(func(_ context.Context, topic string) error { return CheckReservedTopic(topic, []string{"zigbee2mqtt"}) })
 	ctx := context.Background()
 	wantCode(t, func() error {
-		_, err := f.svc.Draft(ctx, NewRule{Name: "x", Kind: KindEvent, OwnerUserID: f.owner.UserID, AllowSecurity: true,
+		_, err := f.svc.Draft(ctx, NewRule{Name: "x", Kind: KindEvent, AllowSecurity: true,
 			Definition: []byte(eventDef(`{"type":"event","capability_id":"`+f.caps["button"]+`","events":["press"]}`, ``, pub("zigbee2mqtt/bridge/request/permit_join", `"x"`)))})
 		return err
 	}(), CodeInvalidValue)

@@ -66,7 +66,7 @@ func TestConditionOnDisabledDeviceReason(t *testing.T) {
 	if err := f.db.QueryRow(`SELECT device_id FROM capabilities WHERE id = ?`, away).Scan(&dev); err != nil {
 		t.Fatal(err)
 	}
-	if !f.eng.canView(ctx, f.owner.UserID, away) {
+	if !f.eng.canView(ctx, away) {
 		t.Fatal("owner sees the capability")
 	}
 	off := true
@@ -74,7 +74,7 @@ func TestConditionOnDisabledDeviceReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.settle(t)
-	if f.eng.canView(ctx, f.owner.UserID, away) {
+	if f.eng.canView(ctx, away) {
 		t.Fatal("view cache must follow the device change")
 	}
 	f.press(t, "press")

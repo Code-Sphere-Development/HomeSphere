@@ -181,9 +181,8 @@ func scriptNode(t *testing.T, src string) string {
 	return string(b)
 }
 
-func TestScriptCommandAsOwner(t *testing.T) {
+func TestScriptCommandAsSystem(t *testing.T) {
 	f := newEngineFixture(t)
-	ctx := context.Background()
 	a := f.rule(t, RunQueued, false, pressTrigger, ``, scriptNode(t,
 		`var r = ctx.command("$lamp", "turn_on"); ctx.log("ok=" + r.ok + " " + r.result); return r.ok;`))
 	f.press(t, "press")
@@ -201,29 +200,20 @@ func TestScriptCommandAsOwner(t *testing.T) {
 		t.Fatalf("script step %+v", sc)
 	}
 
-	// An owner without the right to control: refused, nothing sent, the
-	// script sees it.
-	anna := f.user(t, "anna")
-	f.grant(t, anna, policy.TargetAll, "", policy.LevelView)
+	// A command on a security relevant capability without allow_security:
+	// refused, nothing sent, the script sees it (the rule's own switch
+	// still decides, not any user's rights).
 	b := f.rule(t, RunQueued, false, pressTrigger, ``, scriptNode(t,
-		`var r = ctx.command("$fan", "turn_on"); ctx.log(r.result + "/" + r.reason);`))
-	id := anna.UserID
-	b, err := f.svc.Update(ctx, b.ID, b.Revision, Patch{OwnerUserID: &id})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.eng.Reload(ctx, b.ID); err != nil {
-		t.Fatal(err)
-	}
+		`var r = ctx.command("$lock", "lock"); ctx.log(r.result + "/" + r.reason);`))
 	f.press(t, "press")
 	trs := f.waitTraces(t, b.ID, 1)
 	if trs[0].Result != ResultRefused {
 		t.Fatalf("%s %s", trs[0].Result, trs[0].Steps)
 	}
-	if s := stepAt(t, trs[0], "actions[0].commands[0]"); s.Result != StepRefused || s.Reason != ReasonNoRight {
+	if s := stepAt(t, trs[0], "actions[0].commands[0]"); s.Result != StepRefused || s.Reason != ReasonSecurity {
 		t.Fatalf("%+v", s)
 	}
-	if s := stepAt(t, trs[0], "actions[0]"); s.Result != StepOK || !strings.Contains(toJSON(t, s.Value), "refused/no_right") {
+	if s := stepAt(t, trs[0], "actions[0]"); s.Result != StepOK || !strings.Contains(toJSON(t, s.Value), "refused/security_not_allowed") {
 		t.Fatalf("script step %+v", s)
 	}
 	f.waitTraces(t, a.ID, 2)
