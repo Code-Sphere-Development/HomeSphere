@@ -17,17 +17,24 @@ import (
 // Groups (Spec 7.2 "Gruppen"): a group is a device with is_group = 1 and
 // exactly one capability, created only by CreateGroup (administrators).
 // Members are light or switch capabilities or other group capabilities;
-// cycles are rejected. Plugins never see groups: ingest, merge, assign and
+// cycles are rejected. A group is either switchable (lights and switches) or
+// a read-only contact group of window and door contacts (binary_sensor
+// capabilities shown as window or door, see IsOpening); the two kinds are
+// never mixed, nested groups included. Plugins never see groups: ingest, merge, assign and
 // split refuse them.
 //
 // Type and state of a group are derived and stored on its capability:
-//   - type is light if all members (recursively) are shown as lights, else
-//     switch. It is recomputed in the same transaction as every change that
+//   - type is binary_sensor for a contact group (all members are opening
+//     contacts or contact groups), else light if all members (recursively) are
+//     shown as lights, else switch. A contact group has no commands and its
+//     display type is derived: attributes.display_hint is door if all its
+//     contacts are doors, else window (a display override wins). It is recomputed in the same transaction as every change that
 //     can affect it (membership, display override, device category, plugin
 //     display hints, members deleted) by syncGroupsTx.
 //   - state is {"on", "on_count", "member_count"} over the direct members; a
 //     member counts as on only while it is available and reports on=true
-//     (unavailable is never "on"). Availability is available if at least one
+//     (unavailable is never "on"). For a contact group "on" means open: open
+//     as soon as one visible member is open, "n of m open". Availability is available if at least one
 //     member is, unknown if any member is unknown or there are no members,
 //     else unavailable. It is recomputed when a member reports state
 //     (propagateGroupStateTx) and on structural changes (syncGroupsTx).
@@ -44,6 +51,18 @@ var groupExtraCommands = map[string]bool{"set_brightness": true, "set_color_temp
 
 func groupMemberType(t CapType) bool { return t == CapLight || t == CapSwitch }
 
+// IsOpening reports whether c, on a device of the given category, is an
+// opening contact: a binary_sensor shown as window or door. It is the
+// definition the opening lists, counters and the Sicherheit dashboard use
+// and decides which capabilities a contact group takes.
+func IsOpening(c Capability, deviceCategory string) bool {
+	if c.Type != CapBinarySensor {
+		return false
+	}
+	d := EffectiveDisplayType(c, deviceCategory)
+	return d == "door" || d == "window"
+}
+
 type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
@@ -53,22 +72,23 @@ type groupGraph struct {
 	members map[string][]string // group capability -> member capabilities, in order
 	isGroup map[string]bool     // capability IDs of all group capabilities
 	device  map[string]string   // group capability -> group device
+	typ     map[string]CapType  // group capability -> its (derived) type
 }
 
 func loadGroupGraph(ctx context.Context, q querier) (groupGraph, error) {
-	g := groupGraph{members: map[string][]string{}, isGroup: map[string]bool{}, device: map[string]string{}}
-	rows, err := q.QueryContext(ctx, `SELECT c.id, c.device_id FROM capabilities c JOIN devices d ON d.id = c.device_id
+	g := groupGraph{members: map[string][]string{}, isGroup: map[string]bool{}, device: map[string]string{}, typ: map[string]CapType{}}
+	rows, err := q.QueryContext(ctx, `SELECT c.id, c.device_id, c.type FROM capabilities c JOIN devices d ON d.id = c.device_id
 		WHERE d.is_group = 1 ORDER BY c.id`)
 	if err != nil {
 		return g, err
 	}
 	for rows.Next() {
-		var id, dev string
-		if err := rows.Scan(&id, &dev); err != nil {
+		var id, dev, typ string
+		if err := rows.Scan(&id, &dev, &typ); err != nil {
 			rows.Close()
 			return g, err
 		}
-		g.isGroup[id], g.device[id] = true, dev
+		g.isGroup[id], g.device[id], g.typ[id] = true, dev, CapType(typ)
 	}
 	if err := closeRows(rows); err != nil {
 		return g, err
@@ -302,8 +322,9 @@ func (r *Registry) GroupMembers(ctx context.Context, groupID string) ([]string, 
 }
 
 // setGroupMembersTx validates and stores the members of a group capability:
-// at least one, no duplicates, each a light, switch or group capability, and
-// no cycles (ErrGroupCycle).
+// at least one, no duplicates, each a light, switch, opening contact or
+// group capability, no cycles (ErrGroupCycle), and not both switchable and
+// contact members (a group is one or the other).
 func setGroupMembersTx(ctx context.Context, tx *sql.Tx, groupCapID string, memberIDs []string) error {
 	if len(memberIDs) == 0 {
 		return fmt.Errorf("%w: %w: a group needs at least one member", ErrInvalid, ErrGroupEmpty)
@@ -313,6 +334,7 @@ func setGroupMembersTx(ctx context.Context, tx *sql.Tx, groupCapID string, membe
 		return err
 	}
 	seen := map[string]bool{}
+	contacts, switchables := 0, 0
 	for _, m := range memberIDs {
 		if seen[m] {
 			return fmt.Errorf("%w: %w: duplicate member %s", ErrInvalid, ErrGroupMember, m)
@@ -321,17 +343,35 @@ func setGroupMembersTx(ctx context.Context, tx *sql.Tx, groupCapID string, membe
 		if g.reaches(m, groupCapID) {
 			return ErrGroupCycle
 		}
-		var typ string
-		err := tx.QueryRowContext(ctx, `SELECT type FROM capabilities WHERE id = ?`, m).Scan(&typ)
+		var category string
+		c, err := scanCapability(tx.QueryRowContext(ctx, `SELECT `+capCols+`, d.category FROM capabilities c
+			JOIN devices d ON d.id = c.device_id WHERE c.id = ?`, m), &category)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: %w: unknown member %s", ErrInvalid, ErrGroupMember, m)
 		}
 		if err != nil {
 			return err
 		}
-		if !g.isGroup[m] && !groupMemberType(CapType(typ)) {
-			return fmt.Errorf("%w: %w: %s capabilities cannot be group members", ErrInvalid, ErrGroupMember, typ)
+		switch {
+		case g.isGroup[m]:
+			if g.typ[m] == CapBinarySensor {
+				contacts++
+			} else {
+				switchables++
+			}
+		case groupMemberType(c.Type):
+			switchables++
+		case c.Type == CapBinarySensor:
+			if !IsOpening(c, category) {
+				return fmt.Errorf("%w: %w: only binary_sensor capabilities shown as window or door can be group members", ErrInvalid, ErrGroupMember)
+			}
+			contacts++
+		default:
+			return fmt.Errorf("%w: %w: %s capabilities cannot be group members", ErrInvalid, ErrGroupMember, c.Type)
 		}
+	}
+	if contacts > 0 && switchables > 0 {
+		return fmt.Errorf("%w: %w: a group holds either lights and switches or windows and doors, not both", ErrInvalid, ErrGroupMember)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM group_members WHERE group_capability_id = ?`, groupCapID); err != nil {
 		return err
@@ -377,39 +417,90 @@ func syncGroupsTx(ctx context.Context, tx *sql.Tx, eff *effects) error {
 	if err := closeRows(rows); err != nil {
 		return err
 	}
-	isLight := map[string]bool{}
+	isLight, isContact := map[string]bool{}, map[string]bool{}
 	now := time.Now()
 	for _, grp := range g.postOrder() {
 		ms := g.members[grp]
-		light := len(ms) > 0
+		light, contact := len(ms) > 0, len(ms) > 0
+		opening := true // every member is an opening contact (or contact group)
 		for _, m := range ms {
 			if g.isGroup[m] {
 				light = light && isLight[m]
-			} else if l, ok := leaves[m]; !ok || EffectiveDisplayType(l.c, l.category) != "light" {
-				light = false
+				contact = contact && isContact[m]
+				continue
 			}
+			l, ok := leaves[m]
+			light = light && ok && EffectiveDisplayType(l.c, l.category) == "light"
+			contact = contact && ok && l.c.Type == CapBinarySensor
+			opening = opening && ok && IsOpening(l.c, l.category)
 		}
-		isLight[grp] = light
+		// A contact group stays one while a member stops being shown as
+		// window or door (the group is not turned into a switch group
+		// holding sensors); it is created and changed only with openings.
+		contact = contact && (opening || g.typ[grp] == CapBinarySensor)
+		isLight[grp], isContact[grp] = light && !contact, contact
 		typ := CapSwitch
-		if light {
+		switch {
+		case contact:
+			typ = CapBinarySensor
+		case light:
 			typ = CapLight
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE capabilities SET type = ? WHERE id = ? AND type <> ?`, string(typ), grp, string(typ))
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
+		changed, _ := res.RowsAffected()
+		hint := ""
+		if contact {
+			hint = contactHint(g.leaves(grp), leaves)
+		}
+		if n, err := setGroupHintTx(ctx, tx, grp, hint); err != nil {
+			return err
+		} else if n > 0 {
+			changed++
+		}
+		if changed > 0 {
 			eff.device(g.device[grp])
 		}
-		ev, changed, err := recomputeGroupStateTx(ctx, tx, grp, g.device[grp], now)
+		ev, evChanged, err := recomputeGroupStateTx(ctx, tx, grp, g.device[grp], now)
 		if err != nil {
 			return err
 		}
-		if changed {
+		if evChanged {
 			eff.states = append(eff.states, ev)
 		}
 	}
 	return nil
+}
+
+// contactHint is the automatic display type of a contact group: door if all
+// its contacts are doors, else window.
+func contactHint(leafIDs []string, leaves map[string]leafDisplay) string {
+	for _, id := range leafIDs {
+		if l, ok := leaves[id]; !ok || EffectiveDisplayType(l.c, l.category) != "door" {
+			return "window"
+		}
+	}
+	return "door"
+}
+
+// setGroupHintTx stores the derived display hint of a group capability in
+// its attributes ("" removes it; groups that never had one stay untouched)
+// and returns the number of rows changed.
+func setGroupHintTx(ctx context.Context, tx *sql.Tx, capID, hint string) (int64, error) {
+	var res sql.Result
+	var err error
+	if hint == "" {
+		res, err = tx.ExecContext(ctx, `UPDATE capabilities SET attributes = '{}' WHERE id = ? AND attributes <> '{}'`, capID)
+	} else {
+		b, _ := json.Marshal(map[string]string{"display_hint": hint})
+		res, err = tx.ExecContext(ctx, `UPDATE capabilities SET attributes = ? WHERE id = ? AND attributes <> ?`, string(b), capID, string(b))
+	}
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // propagateGroupStateTx recomputes the state of the groups containing capID

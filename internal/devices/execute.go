@@ -447,7 +447,7 @@ func (r *Registry) OfferedCommands(ctx context.Context, a policy.Actor, capID st
 	if best == policy.LevelNone {
 		return nil, ErrNotFound
 	}
-	return groupCommands(leaves), nil
+	return groupCommands(t.cap.Type, leaves), nil
 }
 
 // groupLeaf is a member capability of a group with the actor's level on it.
@@ -483,10 +483,14 @@ func (r *Registry) groupLeaves(ctx context.Context, eval func(policy.CapRef) pol
 	return out, best, nil
 }
 
-// groupCommands is what a group offers: the switch commands plus the extra
-// commands supported by at least one visible member. Invisible members do
+// groupCommands is what a group of type t offers: none for a contact group,
+// else the switch commands plus the extra commands supported by at least one
+// visible member. Invisible members do
 // not count, so the answer reveals nothing about them.
-func groupCommands(leaves []groupLeaf) []CommandSpec {
+func groupCommands(t CapType, leaves []groupLeaf) []CommandSpec {
+	if t == CapBinarySensor {
+		return nil // a contact group only reports
+	}
 	extras := map[string]bool{}
 	for _, l := range leaves {
 		if l.lv < policy.LevelView {
@@ -756,7 +760,7 @@ func (ec *execCtx) executeGroup(ctx context.Context, gt execTarget, cmd Command)
 		ec.record(ctx, gt, cmd, ResultForbidden, nil)
 		return ExecResult{}, nil, ErrNotFound
 	}
-	norm, err := validateCommand(groupCommands(leaves), cmd)
+	norm, err := validateCommand(groupCommands(gt.cap.Type, leaves), cmd)
 	if err != nil {
 		ec.record(ctx, gt, cmd, ResultInvalidCommand, nil)
 		return ExecResult{}, nil, err
