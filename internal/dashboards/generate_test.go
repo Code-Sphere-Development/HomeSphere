@@ -51,6 +51,25 @@ func TestGenerateLightingIncludesOutletDisplayedAsLight(t *testing.T) {
 	}
 }
 
+// A contact group (windows, doors) repeats its members: the generated
+// Sicherheit dashboard is the same with or without it.
+func TestGenerateSecurityIgnoresContactGroups(t *testing.T) {
+	room := &devices.Area{ID: "a1", Name: "Wohnzimmer"}
+	vis := []devices.DeviceView{
+		devView("d1", "Fenster", room, capView("c-win", "Kontakt", devices.CapBinarySensor, "window", policy.LevelView)),
+		devView("d2", "Tür", room, capView("c-door", "Kontakt", devices.CapBinarySensor, "door", policy.LevelView)),
+	}
+	grp := devView("g1", "Alle Fenster", nil, capView("c-group", "Gruppe", devices.CapBinarySensor, "window", policy.LevelView))
+	grp.IsGroup = true
+	for _, ff := range []FormFactor{FFPhone, FFDesktop} {
+		without := Generate("security", vis, nil, ff)
+		with := Generate("security", append(append([]devices.DeviceView{}, vis...), grp), nil, ff)
+		if !reflect.DeepEqual(with, without) {
+			t.Errorf("%s: a contact group changed the Sicherheit dashboard: %v vs %v", ff, widgetIDs(with), widgetIDs(without))
+		}
+	}
+}
+
 func TestGenerateTemplateMapping(t *testing.T) {
 	var caps []devices.CapabilityView
 	add := func(id string, typ devices.CapType, disp devices.DisplayType) {

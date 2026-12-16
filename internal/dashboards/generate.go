@@ -287,6 +287,11 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 			if !tpl.shows[c.DisplayType] || c.Level < policy.LevelView {
 				continue
 			}
+			// A contact group (windows, doors) repeats its members: it never
+			// joins a generated dashboard, so Sicherheit stays as it is.
+			if d.IsGroup && c.Type == devices.CapBinarySensor {
+				continue
+			}
 			if climate && !d.IsGroup && isClimateValue(c.DisplayType) {
 				vals = append(vals, c)
 				continue
