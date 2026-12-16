@@ -101,7 +101,10 @@ func (s *Service) pickPrimary(ctx context.Context, list []devices.Zone) (string,
 		if z.RadiusM != nil {
 			r = *z.RadiusM
 		}
-		if d := Haversine(lat, lon, *z.Latitude, *z.Longitude); d <= float64(r) {
+		// Overlapping circles are enough: a Bereich right beside the home of the
+		// settings is that home (a second "Zuhause" next to it is what the
+		// change removes); it grows below to cover the old circle.
+		if d := Haversine(lat, lon, *z.Latitude, *z.Longitude); d <= float64(r+radius) {
 			cands = append(cands, cand{z, d})
 		}
 	}

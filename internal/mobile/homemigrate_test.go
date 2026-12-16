@@ -148,8 +148,11 @@ func TestMigrateHomePicksAZone(t *testing.T) {
 			f.newZone(t, "A", 52.5, 13.4, 50, false)
 			f.newZone(t, "B", 52.5, 13.4, 50, false)
 		}, ""}, // checked below: the smaller ID
-		{"the circle must contain the point", func(f *fixture) {
-			f.newZone(t, "Zu klein", 52.5009, 13.4, 50, false) // about 100 m away
+		{"overlapping circles are enough", func(f *fixture) {
+			f.newZone(t, "Nebenan", 52.5009, 13.4, 50, false) // about 100 m away: overlaps the home circle (100 m)
+		}, "Nebenan"},
+		{"a zone apart from the home circle is not the home", func(f *fixture) {
+			f.newZone(t, "Weit weg", 52.503, 13.4, 50, false) // about 330 m away
 		}, "Zuhause"},
 	} {
 		f := newFixture(t)
