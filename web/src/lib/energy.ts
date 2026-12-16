@@ -117,10 +117,28 @@ export function formatEnergy(kwh: number): string {
 export const ENERGY_RANGES = ['day', 'week', 'month', 'year'] as const;
 export type EnergyRange = (typeof ENERGY_RANGES)[number];
 
+export interface EnergyTop {
+  device_id: string;
+  name: string;
+  kwh: number;
+}
+
 export interface EnergyPeriod {
   start: string;
   kwh: number;
+  /** The (up to three) biggest consumers of the period. */
+  top?: EnergyTop[];
 }
+
+/** The range so far against the same stretch of the range before it (finished hours only). */
+export interface EnergyCompare {
+  kwh: number;
+  prev_kwh: number;
+  has_prev: boolean;
+}
+
+/** The ranges the core answers: the four of the switch and "mtd" (this month so far, for the cost card). */
+export type StatRange = EnergyRange | 'mtd';
 
 export interface EnergyDevice {
   device_id: string;
@@ -129,7 +147,7 @@ export interface EnergyDevice {
 }
 
 export interface EnergyData {
-  range: EnergyRange;
+  range: StatRange;
   period: 'hour' | 'day' | 'month';
   from: string;
   to: string;
@@ -138,21 +156,26 @@ export interface EnergyData {
   /** How many energy counters were summed. */
   meters: number;
   total: EnergyPeriod[];
+  /** The periods one range earlier, aligned with `total` (absent for "mtd"). */
+  prev_total?: EnergyPeriod[];
+  compare?: EnergyCompare;
   devices: EnergyDevice[];
+  /** Electricity price in ct/kWh; null/absent: none set. */
+  price_ct_per_kwh?: number | null;
 }
 
 /** The range both consumption widgets show (one switch for the dashboard). */
 export const energyRange = writable<EnergyRange>('week');
 
 const CACHE_MS = 20_000;
-const cache = new Map<EnergyRange, { at: number; data: Promise<EnergyData> }>();
+const cache = new Map<StatRange, { at: number; data: Promise<EnergyData> }>();
 
 /**
  * The consumption of a range. Widgets on one dashboard ask for the same
  * range at the same time: they share one request, and an answer is reused
  * for a few seconds. `force` asks again (after a change of devices or access).
  */
-export function loadEnergy(range: EnergyRange, force = false, now = Date.now()): Promise<EnergyData> {
+export function loadEnergy(range: StatRange, force = false, now = Date.now()): Promise<EnergyData> {
   const hit = cache.get(range);
   if (!force && hit && now - hit.at < CACHE_MS) return hit.data;
   const data = request<EnergyData>('GET', `/energy/consumption?range=${range}`);
@@ -166,6 +189,7 @@ export function loadEnergy(range: EnergyRange, force = false, now = Date.now()):
 /** Forgets the shared answers (tests; access or devices changed). */
 export function resetEnergyCache(): void {
   cache.clear();
+  trendCache = null;
 }
 
 /** The periods as the rows StatChart draws (meter bars). */
@@ -216,4 +240,23 @@ export function topDevices(devices: EnergyDevice[], limit: number, otherName: st
     rows.push({ deviceId: null, name: otherName, kwh, share: share(kwh) });
   }
   return rows;
+}
+
+export interface PowerTrend {
+  points: { ts: string; watts: number }[];
+  peak: number;
+}
+
+let trendCache: { at: number; data: Promise<PowerTrend> } | null = null;
+
+/** The summed power of the last hour (one request; reused for a minute). */
+export function loadPowerTrend(force = false, now = Date.now()): Promise<PowerTrend> {
+  if (!force && trendCache && now - trendCache.at < 60_000) return trendCache.data;
+  const data = request<PowerTrend>('GET', '/energy/power-trend');
+  const entry = { at: now, data };
+  trendCache = entry;
+  data.catch(() => {
+    if (trendCache === entry) trendCache = null;
+  });
+  return data;
 }
