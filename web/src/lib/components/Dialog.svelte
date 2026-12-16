@@ -13,6 +13,8 @@
    * the dialog cancels, too. sheet: on a phone the dialog is a sheet from the
    * bottom, only as high as its content (at most 90 % of the screen, the body
    * scrolls inside) instead of a full-screen page; wide screens are unchanged.
+   * fill: (with a footer) a fixed-height frame whose body neither pads nor
+   * scrolls: the content lays itself out and scrolls its own panes.
    */
   let {
     title,
@@ -24,7 +26,8 @@
     xwide = false,
     closable = false,
     backdropCancel = false,
-    sheet = false
+    sheet = false,
+    fill = false
   }: {
     title: string;
     /** Optional rich heading (e.g. with a link); title stays the accessible name. */
@@ -38,6 +41,7 @@
     closable?: boolean;
     backdropCancel?: boolean;
     sheet?: boolean;
+    fill?: boolean;
   } = $props();
 
   const id = `dlg-${Math.random().toString(36).slice(2)}`;
@@ -96,7 +100,7 @@
     downOnBackdrop = false;
   }}
 >
-  <div class="dialog" class:wide class:xwide class:framed={!!footer} class:sheet role="dialog" aria-modal="true" aria-labelledby={titleContent ? undefined : id} aria-label={titleContent ? title : undefined} bind:this={box} {onkeydown} tabindex="-1">
+  <div class="dialog" class:wide class:xwide class:framed={!!footer} class:sheet class:fill={fill && !!footer} role="dialog" aria-modal="true" aria-labelledby={titleContent ? undefined : id} aria-label={titleContent ? title : undefined} bind:this={box} {onkeydown} tabindex="-1">
     <div class="head">
       <h2 {id} bind:this={heading}>{#if titleContent}{@render titleContent()}{:else}{title}{/if}</h2>
       {#if closable}
@@ -240,6 +244,17 @@
   @media (prefers-reduced-motion: reduce) {
     .dialog.sheet {
       animation: none;
+    }
+  }
+  .framed.fill .body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+  }
+  @media (min-width: 601px) {
+    .dialog.fill {
+      height: min(48rem, calc(100dvh - 2rem));
     }
   }
   .dialog.wide {
