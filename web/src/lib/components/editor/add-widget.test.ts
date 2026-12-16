@@ -398,3 +398,23 @@ test('Plugin widgets bound to a display type are offered for devices with it; sa
   await fireEvent.click(within(dialog).getByRole('radio', { name: /^Demo-Temperatur/ }));
   expect(within(dialog).getByText(/Vorschau gibt es nach dem Hinzufügen/)).toBeTruthy();
 });
+
+test('the preview of a desk reaches the other values of its device: the height in cm, not only the cover', async () => {
+  const st = (reported: Record<string, unknown>) => ({ availability: 'available', reported, reported_at: null, desired: null, desired_at: null, pending: false, unconfirmed: false });
+  const desk = device(
+    'd-desk',
+    'Schreibtisch',
+    [
+      cap('c-cover', 'desk', { type: 'cover', name: 'Schreibtisch', commands: ['open', 'close', 'stop', 'set_position'], state: st({ operation: 'idle', position: 100 }) }),
+      cap('c-height', 'sensor', { type: 'sensor', name: 'Tisch Position', commands: [], level: 'view', attributes: { unit: 'cm' }, state: st({ value: 72 }) }),
+      cap('c-target', 'number', { type: 'number', name: 'Tisch Zielposition', commands: ['set_value'], attributes: { unit: 'cm', min: 72, max: 122, step: 0.5 }, state: st({ value: 72 }) })
+    ],
+    { area: wohnzimmer, category: 'desk' }
+  );
+  const { dialog } = open({ devices: [desk] });
+  await fireEvent.click(option(dialog, /^Schreibtisch/));
+  expect(looks(dialog)[0]).toBe('Schreibtisch');
+  const preview = dialog.querySelector('[role="img"]') as HTMLElement;
+  await waitFor(() => expect(preview.textContent).toContain('72'));
+  expect(preview.textContent).toContain('cm');
+});

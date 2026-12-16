@@ -134,7 +134,8 @@
   });
   const bound = $derived.by(() => {
     if (!draft || !spec) return [];
-    let b = boundCapabilities(draft.ref, devices);
+    // With the type: a widget such as the desk also reaches the other capabilities of its device (as on the dashboard).
+    let b = boundCapabilities({ ...draft.ref, type: draft.type }, devices);
     if (spec.binding === 'device' && spec.displayTypes) b = ofTypes(b, configuredTypes(draft.config, spec.displayTypes));
     return b;
   });
