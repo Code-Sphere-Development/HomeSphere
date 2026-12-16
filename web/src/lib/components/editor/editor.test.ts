@@ -1200,3 +1200,134 @@ test('edit mode: a chip moved to the end keeps the keyboard focus on its other m
   await fireEvent.click(right);
   await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('„Info: Probleme“ nach links'));
 });
+
+// --- the chips are previews with their controls, reordered by dragging ------------------
+
+const chipIds = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.chips [data-chip]')].map((e) => e.dataset.chip);
+
+/** Lays the chips out in rows of `perRow` 100 x 40 boxes (happy-dom has no layout). */
+function layoutChips(container: HTMLElement, perRow = 3) {
+  container.querySelectorAll<HTMLElement>('.chips [data-chip]').forEach((el, i) => {
+    const x = (i % perRow) * 110;
+    const y = Math.floor(i / perRow) * 60;
+    el.getBoundingClientRect = () => ({ left: x, top: y, right: x + 100, bottom: y + 40, width: 100, height: 40, x, y, toJSON: () => ({}) }) as DOMRect;
+  });
+}
+
+const pointer = (el: Element, type: string, x: number, y: number, over: PointerEventInit = {}) =>
+  fireEvent(el, new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', button: 0, clientX: x, clientY: y, ...over }));
+
+async function chipEditor(subheader: V3Tab['subheader']) {
+  serveTabs({ phone: { tabs: [egTab(subheader), ogTab()], revision: 1 } });
+  routes['PUT /admin/dashboards/dash1/layouts/phone'] = () => json({ revision: 2 });
+  const r = renderEditor([]);
+  await screen.findAllByRole('button', { name: '„Info: Probleme“ nach links' });
+  layoutChips(r.container);
+  return r;
+}
+const threeChips = () => [{ id: 'i1', type: 'info_health' }, { id: 'i2', type: 'info_tasks' }, { id: 'i3', type: 'info_health' }];
+
+test('edit mode: a chip is the real chip (its content, not a text line) with a bar of controls', async () => {
+  const { container } = await chipEditor(threeChips());
+  const chip = container.querySelector<HTMLElement>('.chips [data-chip="i1"]')!;
+  expect(chip.getAttribute('data-widget')).toBe('i1'); // rendered by ChipFrame
+  expect(chip.querySelector('.surface')?.hasAttribute('inert')).toBe(true);
+  expect(within(chip).getByRole('button', { name: '„Info: Probleme“ nach rechts' })).toBeTruthy();
+  expect(within(chip).getByRole('button', { name: '„Info: Probleme“ entfernen' })).toBeTruthy();
+});
+
+test('edit mode: the all-off chip shows but a click on it sends nothing', async () => {
+  const l = cap('l1', 'light', { state: { availability: 'available', reported: { on: true }, reported_at: null, desired: null, desired_at: null, pending: false, unconfirmed: false } });
+  serveTabs({ phone: { tabs: [egTab([{ id: 'i1', type: 'lights_off' }, { id: 'i2', type: 'info_health' }]), ogTab()], revision: 1 } });
+  renderEditor([dev(l, 'Lampe')]);
+  const chip = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('.chips [data-chip="i1"]');
+    if (!el) throw new Error('no chip');
+    return el;
+  });
+  await fireEvent.click(chip);
+  for (const b of chip.querySelectorAll('.surface button')) await fireEvent.click(b);
+  expect(calls.filter((c) => c.method === 'POST')).toEqual([]);
+});
+
+test('edit mode: a conditional chip is marked, and dimmed while its condition does not hold', async () => {
+  const sw = cap('s1', 'switch');
+  serveTabs({
+    phone: {
+      tabs: [egTab([{ id: 'i1', type: 'info_health', visible_if: { capability_id: 's1', op: 'eq', value: 'on' } } as V3Tab['subheader'][number], { id: 'i2', type: 'info_tasks' }]), ogTab()],
+      revision: 1
+    }
+  });
+  const { container } = renderEditor([dev(sw, 'Schalter')]);
+  const chip = await waitFor(() => {
+    const el = container.querySelector<HTMLElement>('.chips [data-chip="i1"]');
+    if (!el) throw new Error('no chip');
+    return el;
+  });
+  expect(chip.querySelector('.cond-badge')?.textContent).toBe('bedingt');
+  expect(chip.classList.contains('dimmed')).toBe(true); // the switch is off
+  expect(container.querySelector('.chips [data-chip="i2"] .cond-badge')).toBeNull();
+});
+
+test('chips are reordered by dragging: the nearest position in the wrapped rows, one undo step', async () => {
+  const { container } = await chipEditor(threeChips());
+  const first = container.querySelector('.chips [data-chip="i1"]')!;
+  pointer(first, 'pointerdown', 20, 20);
+  pointer(first, 'pointermove', 40, 22);
+  await waitFor(() => expect(container.querySelector('.chips [data-chip="i1"]')!.classList.contains('dragging')).toBe(true));
+  pointer(first, 'pointermove', 280, 25); // right half of the third chip
+  await waitFor(() => expect(container.querySelector('.chips [data-chip="i3"]')!.classList.contains('drop-after')).toBe(true));
+  pointer(first, 'pointerup', 280, 25);
+  await waitFor(() => expect(chipIds(container)).toEqual(['i2', 'i3', 'i1']));
+  await fireEvent.click(screen.getByRole('button', { name: 'Rückgängig' }));
+  await waitFor(() => expect(chipIds(container)).toEqual(['i1', 'i2', 'i3']));
+  expect((screen.getByRole('button', { name: 'Rückgängig' }) as HTMLButtonElement).disabled).toBe(true); // a single step
+});
+
+test('chip drag: a tap without movement changes nothing; Escape cancels', async () => {
+  const { container } = await chipEditor(threeChips());
+  const first = container.querySelector('.chips [data-chip="i1"]')!;
+  pointer(first, 'pointerdown', 20, 20);
+  pointer(first, 'pointermove', 23, 21); // under the threshold
+  pointer(first, 'pointerup', 23, 21);
+  expect(chipIds(container)).toEqual(['i1', 'i2', 'i3']);
+  expect((screen.getByRole('button', { name: 'Rückgängig' }) as HTMLButtonElement).disabled).toBe(true);
+
+  pointer(first, 'pointerdown', 20, 20);
+  pointer(first, 'pointermove', 60, 25);
+  pointer(first, 'pointermove', 240, 25);
+  await fireEvent.keyDown(window, { key: 'Escape' });
+  pointer(first, 'pointerup', 240, 25);
+  expect(chipIds(container)).toEqual(['i1', 'i2', 'i3']);
+  expect(container.querySelector('.chips .dragging')).toBeNull();
+});
+
+test('chip drag with a finger needs a short hold; moving first leaves the page scrolling', async () => {
+  const { container } = await chipEditor(threeChips());
+  const first = container.querySelector('.chips [data-chip="i1"]')!;
+  const touch = { pointerType: 'touch' };
+  vi.useFakeTimers();
+  try {
+    pointer(first, 'pointerdown', 20, 20, touch);
+    pointer(first, 'pointermove', 20, 80, touch); // scroll
+    vi.advanceTimersByTime(600);
+    pointer(first, 'pointerup', 20, 80, touch);
+    expect(chipIds(container)).toEqual(['i1', 'i2', 'i3']);
+
+    pointer(first, 'pointerdown', 20, 20, touch);
+    vi.advanceTimersByTime(500); // held
+    pointer(first, 'pointermove', 280, 25, touch);
+    pointer(first, 'pointerup', 280, 25, touch);
+  } finally {
+    vi.useRealTimers();
+  }
+  await waitFor(() => expect(chipIds(container)).toEqual(['i2', 'i3', 'i1']));
+});
+
+test('chips move with Alt + arrow keys on their controls and announce the position of the total', async () => {
+  const { container } = await chipEditor(threeChips());
+  const right = within(container.querySelector<HTMLElement>('.chips [data-chip="i1"]')!).getByRole('button', { name: '„Info: Probleme“ nach rechts' });
+  await fireEvent.keyDown(right, { key: 'ArrowRight', altKey: true });
+  await waitFor(() => expect(chipIds(container)).toEqual(['i2', 'i1', 'i3']));
+  await waitFor(() => expect(screen.getByText(/an Position 2 von 3 verschoben/)).toBeTruthy());
+});

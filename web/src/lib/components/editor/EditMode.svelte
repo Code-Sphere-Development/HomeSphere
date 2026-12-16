@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { mdiArrowDown, mdiArrowLeft, mdiArrowRight, mdiArrowUp, mdiCog, mdiDelete, mdiDrag, mdiDragVariant, mdiPencil, mdiPlus } from '@mdi/js';
+  import { mdiArrowDown, mdiArrowLeft, mdiArrowRight, mdiArrowUp, mdiCog, mdiDelete, mdiDrag, mdiPencil, mdiPlus } from '@mdi/js';
   import { onDestroy, onMount, tick } from 'svelte';
   import { beforeNavigate, goto } from '$app/navigation';
   import { Confirmer } from '$lib/admin/confirm.svelte';
@@ -15,6 +15,11 @@
   import '$lib/widgets/builtin';
   import { boundCapabilities } from '$lib/widgets/host';
   import { foreignWidgetsState } from '$lib/widgets/loader';
+  import { visibleIfOf } from '$lib/visibility';
+  import { states } from '$lib/ws';
+  import type { SubWidget } from '$lib/dashboards';
+  import ChipFrame from '../dashboard/ChipFrame.svelte';
+  import { chipConditionOk, conditionIds, resolveChip } from '../dashboard/chips';
   import { getWidget, listWidgets, widgetRevision } from '$lib/widgets/registry';
   import ConfirmHost from '../admin/ConfirmHost.svelte';
   import Dialog from '../Dialog.svelte';
@@ -172,7 +177,10 @@
   }
 
   // Live states for the previews.
-  const capIds = $derived([...new Set([...infos.values()].flatMap((i) => i.bound.map((b) => b.cap.id)))]);
+  const capsById = $derived(new Map(devices.flatMap((d) => d.capabilities.map((c) => [c.id, c] as const))));
+  // The info chips are previews too: their values and the capabilities their conditions read.
+  const chipCaps = $derived(drafts.subheader.flatMap((c) => resolveChip(c as SubWidget, devices)?.bound.map((b) => b.cap.id) ?? []));
+  const capIds = $derived([...new Set([...[...infos.values()].flatMap((i) => i.bound.map((b) => b.cap.id)), ...chipCaps, ...conditionIds(drafts.subheader)])]);
   const watcher = createCapabilityWatcher();
   $effect(() => watcher.set(capIds));
   $effect(() => () => watcher.stop());
@@ -544,45 +552,104 @@
     if (next === chips) return;
     drafts.applySubheader(next);
     notice = '';
-    say(t('editor.announce.chip_moved', { title: chipTitle(c), n: next.indexOf(c) + 1 }));
+    say(t('editor.announce.chip_moved', { title: chipTitle(c), n: next.indexOf(c) + 1, total: next.length }));
     refocusMove(`[data-chip="${CSS.escape(c.id)}"]`, delta);
   }
 
-  // Reordering the chips by dragging their handle (the ←/→ buttons stay for the keyboard).
-  // Info chips only live in the subheader and grid tiles only in sections (the
-  // widget kind decides), so a drag never crosses between the zones.
-  let chipDrag = $state<{ id: string; pointer: number; over: string | null; before: boolean } | null>(null);
+  // Reordering the chips by dragging them (pointer events with capture: mouse and touch; the
+  // arrow buttons and Alt/Ctrl + arrow keys stay for the keyboard). Info chips only live in the
+  // subheader and grid tiles only in sections, so a drag never crosses between the zones.
+  // A short tap does not drag: the mouse needs DRAG_PX of movement, a finger a short hold
+  // (moving before that is the page scrolling).
+  const DRAG_PX = 6;
+  const HOLD_MS = 350;
+  type ChipDrag = { id: string; pointer: number; touch: boolean; sx: number; sy: number; active: boolean; over: string | null; before: boolean };
+  let chipDrag = $state<ChipDrag | null>(null);
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  const chipScroll = createAutoScroll();
+  onDestroy(() => {
+    chipScroll.stop();
+    clearTimeout(holdTimer);
+  });
+
+  const stopTouchScroll = (e: TouchEvent) => {
+    if (e.cancelable) e.preventDefault();
+  };
+
+  function endChipDrag() {
+    clearTimeout(holdTimer);
+    chipScroll.stop();
+    window.removeEventListener('touchmove', stopTouchScroll);
+    chipDrag = null;
+  }
+
+  function activateChipDrag(el: HTMLElement) {
+    if (!chipDrag || chipDrag.active) return;
+    chipDrag = { ...chipDrag, active: true };
+    try {
+      el.setPointerCapture?.(chipDrag.pointer);
+    } catch {
+      // a pointer that is already gone
+    }
+    window.addEventListener('touchmove', stopTouchScroll, { passive: false });
+  }
 
   function chipDragStart(e: PointerEvent, id: string) {
-    if (!editable || e.button !== 0) return;
-    e.preventDefault();
-    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    chipDrag = { id, pointer: e.pointerId, over: null, before: true };
+    if (!editable || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+    const touch = e.pointerType !== 'mouse';
+    const el = e.currentTarget as HTMLElement;
+    chipDrag = { id, pointer: e.pointerId, touch, sx: e.clientX, sy: e.clientY, active: false, over: null, before: true };
+    if (touch) holdTimer = setTimeout(() => activateChipDrag(el), HOLD_MS);
+  }
+
+  /** The chip nearest to the pointer in the wrapped row layout, and whether the pointer is before its middle. */
+  function chipTarget2d(x: number, y: number, dragged: string): { id: string; before: boolean } | null {
+    let best: { id: string; before: boolean; d: number } | null = null;
+    for (const el of canvas?.querySelectorAll<HTMLElement>('.chips [data-chip]') ?? []) {
+      const id = el.dataset.chip;
+      if (!id || id === dragged) continue;
+      const r = el.getBoundingClientRect();
+      const dx = Math.max(r.left - x, 0, x - r.right);
+      const dy = Math.max(r.top - y, 0, y - r.bottom);
+      // Rows weigh more than columns: the pointer belongs to the row it is in first.
+      const d = dx * dx + dy * dy * 4;
+      if (!best || d < best.d) best = { id, before: x < r.left + r.width / 2, d };
+    }
+    return best ? { id: best.id, before: best.before } : null;
   }
 
   function chipDragMove(e: PointerEvent) {
     if (!chipDrag || e.pointerId !== chipDrag.pointer) return;
-    const el = document.elementFromPoint?.(e.clientX, e.clientY)?.closest<HTMLElement>('[data-chip]');
-    const id = el?.dataset.chip;
-    if (!el || !id || id === chipDrag.id) {
-      chipDrag = { ...chipDrag, over: null };
-      return;
+    if (!chipDrag.active) {
+      const far = Math.hypot(e.clientX - chipDrag.sx, e.clientY - chipDrag.sy) >= DRAG_PX;
+      if (!far) return;
+      if (chipDrag.touch) return endChipDrag(); // the page scrolls
+      activateChipDrag(e.currentTarget as HTMLElement);
     }
-    const r = el.getBoundingClientRect();
-    chipDrag = { ...chipDrag, over: id, before: e.clientX - r.left < r.width / 2 };
+    chipScroll.update(e.clientY);
+    const target = chipTarget2d(e.clientX, e.clientY, chipDrag!.id);
+    chipDrag = { ...chipDrag!, over: target?.id ?? null, before: target?.before ?? true };
   }
 
   function chipDragEnd(e: PointerEvent) {
     if (!chipDrag || e.pointerId !== chipDrag.pointer) return;
-    const { id, over, before } = chipDrag;
-    chipDrag = null;
-    if (!over) return;
+    const { id, over, before, active } = chipDrag;
+    endChipDrag();
+    if (!active || !over) return;
     const next = reorderChip(chips, id, over, before);
     if (next === chips) return;
     drafts.applySubheader(next);
     notice = '';
     const c = chips.find((x) => x.id === id);
-    if (c) say(t('editor.announce.chip_moved', { title: chipTitle(c), n: next.findIndex((x) => x.id === id) + 1 }));
+    if (c) say(t('editor.announce.chip_moved', { title: chipTitle(c), n: next.findIndex((x) => x.id === id) + 1, total: next.length }));
+  }
+
+  /** Alt/Ctrl + left/right on a chip's controls moves it like the buttons. */
+  function chipKey(e: KeyboardEvent, c: SubWidgetV3) {
+    if (!editable || !(e.altKey || e.ctrlKey || e.metaKey) || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    e.preventDefault();
+    moveChipBy(c, e.key === 'ArrowLeft' ? -1 : 1);
   }
 
   /** What an info_value chip is bound to, as text ("" : nothing). */
@@ -603,6 +670,10 @@
     if (change.areaId !== undefined) {
       if (change.areaId) next.area_id = change.areaId;
       else delete next.area_id;
+    }
+    if (change.visibleIf !== undefined) {
+      if (change.visibleIf) next.visible_if = change.visibleIf;
+      else delete next.visible_if;
     }
     drafts.applySubheader(chips.map((x) => (x.id === c.id ? next : x)));
     notice = '';
@@ -700,6 +771,11 @@
 
   // Undo/redo shortcuts, not while typing into a field or a dialog is open.
   function onWindowKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && chipDrag?.active) {
+      e.preventDefault();
+      endChipDrag();
+      return;
+    }
     if (e.key === 'Escape' && selectedId && !paletteOpen && !configOpen && !chipConfigId && !tabDialog && !confirmer.current) {
       selectedId = null;
       return;
@@ -842,35 +918,64 @@
           <ul class="chips">
             {#each chips as c, i (c.id)}
               {@const title = chipTitle(c)}
-              <li
-                class="chip"
-                class:broken={chipBroken(c) !== null}
-                class:dragging={chipDrag?.id === c.id}
-                class:drop-before={chipDrag?.over === c.id && chipDrag.before}
-                class:drop-after={chipDrag?.over === c.id && !chipDrag.before}
-                data-chip={c.id}
-              >
-                {#if editable}
-                  <span
-                    class="chip-grip"
-                    title={t('editor.subheader.drag', { title })}
-                    aria-hidden="true"
-                    onpointerdown={(e) => chipDragStart(e, c.id)}
-                    onpointermove={chipDragMove}
-                    onpointerup={chipDragEnd}
-                    onpointercancel={() => (chipDrag = null)}><Icon path={mdiDragVariant} size="1.1em" /></span
-                  >
-                {/if}
-                <span class="chip-title">{title}</span>
+              {@const r = resolveChip(c as SubWidget, devices)}
+              {@const conditional = !!visibleIfOf(c)}
+              {@const dimmed = conditional && !chipConditionOk(c, capsById, $states)}
+              {@const drop = chipDrag?.active && chipDrag.over === c.id ? (chipDrag.before ? 'before' : 'after') : ''}
+              {#snippet bar()}
                 {#if editable}
                   <button type="button" class="secondary icon" disabled={i === 0} aria-label={t('editor.subheader.left', { title })} data-move="-1"
-                    onclick={() => moveChipBy(c, -1)}><Icon path={mdiArrowLeft} size="1em" /></button>
+                    onclick={() => moveChipBy(c, -1)}><Icon path={mdiArrowLeft} size="1.1em" /></button>
                   <button type="button" class="secondary icon" disabled={i === chips.length - 1} aria-label={t('editor.subheader.right', { title })} data-move="1"
-                    onclick={() => moveChipBy(c, 1)}><Icon path={mdiArrowRight} size="1em" /></button>
+                    onclick={() => moveChipBy(c, 1)}><Icon path={mdiArrowRight} size="1.1em" /></button>
                   <button type="button" class="secondary icon" aria-label={t('editor.settings_of', { title })}
-                    onclick={() => (chipConfigId = c.id)}><Icon path={mdiCog} size="1em" /></button>
+                    onclick={() => (chipConfigId = c.id)}><Icon path={mdiCog} size="1.1em" /></button>
+                  <button type="button" class="secondary icon" aria-label={t('editor.subheader.remove', { title })}
+                    onclick={() => removeChip(c)}><Icon path={mdiDelete} size="1.1em" /></button>
                 {/if}
-              </li>
+              {/snippet}
+              {#if r}
+                <ChipFrame
+                  widget={c as SubWidget}
+                  entry={r.entry}
+                  bound={r.bound}
+                  formFactor={drafts.ff}
+                  onDetails={() => {}}
+                  preview
+                  {conditional}
+                  {dimmed}
+                  dragging={chipDrag?.active === true && chipDrag.id === c.id}
+                  {drop}
+                  {bar}
+                  title={t('editor.subheader.drag', { title })}
+                  data-chip={c.id}
+                  onpointerdown={(e: PointerEvent) => chipDragStart(e, c.id)}
+                  onpointermove={chipDragMove}
+                  onpointerup={chipDragEnd}
+                  onpointercancel={endChipDrag}
+                  onkeydown={(e: KeyboardEvent) => chipKey(e, c)}
+                />
+              {:else}
+                <!-- A chip that cannot be shown (unknown type, nothing the viewer may see): its name, to fix or remove it. -->
+                <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                <li
+                  class="chip-fallback"
+                  class:broken={chipBroken(c) !== null}
+                  class:dragging={chipDrag?.active === true && chipDrag.id === c.id}
+                  class:drop-before={drop === 'before'}
+                  class:drop-after={drop === 'after'}
+                  data-chip={c.id}
+                  title={t('editor.subheader.drag', { title })}
+                  onpointerdown={(e) => chipDragStart(e, c.id)}
+                  onpointermove={chipDragMove}
+                  onpointerup={chipDragEnd}
+                  onpointercancel={endChipDrag}
+                  onkeydown={(e) => chipKey(e, c)}
+                >
+                  <span class="chip-title">{title}</span>
+                  <div class="bar">{@render bar()}</div>
+                </li>
+              {/if}
             {/each}
             {#if editable}
               <li>
@@ -1347,47 +1452,52 @@
   .chips {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
+    align-items: flex-start;
+    gap: var(--space-3) var(--space-2);
     list-style: none;
     margin: 0;
     padding: 0;
   }
-  .chip-grip {
-    display: inline-flex;
+  /* A chip without a preview (broken): its name and the same controls. */
+  .chip-fallback {
+    display: flex;
+    flex-direction: column;
     align-items: center;
-    padding: var(--space-2) 2px var(--space-2) var(--space-2);
-    color: var(--color-text-muted);
-    cursor: grab;
-    touch-action: none;
-  }
-  .chip.dragging {
-    opacity: 0.5;
-  }
-  .chip.drop-before {
-    box-shadow: -3px 0 0 0 var(--color-accent);
-  }
-  .chip.drop-after {
-    box-shadow: 3px 0 0 0 var(--color-accent);
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 2px 2px 2px var(--space-1);
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
     border: 1px solid var(--color-border);
-    border-radius: 999px;
+    border-radius: var(--radius-l);
     background: var(--color-surface);
     font-size: var(--font-size-s);
+    cursor: grab;
+    user-select: none;
   }
-  .chip.broken {
+  .chip-fallback.broken {
     border-color: var(--color-problem);
+  }
+  .chip-fallback.dragging {
+    opacity: 0.5;
+  }
+  .chip-fallback.drop-before {
+    box-shadow: -3px 0 0 0 var(--color-accent);
+  }
+  .chip-fallback.drop-after {
+    box-shadow: 3px 0 0 0 var(--color-accent);
   }
   .chip-title {
     margin-inline-end: var(--space-1);
   }
-  .chip .icon {
-    padding: var(--space-1);
+  /* The controls under a chip: touch targets of 44 px. */
+  .chips :global(.bar) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
+  }
+  .chips :global(.bar .icon) {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: var(--space-2);
     border-radius: 999px;
   }
   .field {
