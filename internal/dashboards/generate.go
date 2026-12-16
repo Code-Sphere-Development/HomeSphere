@@ -821,18 +821,23 @@ func bindingSatisfied(w WidgetV2, binding string) bool {
 // deliberately on the safe side (the card does not scroll at its default size).
 const (
 	mediaPad       = 24  // padding of the card
-	mediaGap       = 8   // between two blocks
-	mediaHeader    = 40  // name and state (two lines)
-	mediaNow       = 80  // cover with title
-	mediaRow       = 44  // transport row, volume row
-	mediaField     = 62  // a labelled select
-	mediaLabel     = 26  // "Fernbedienung" with its gap
-	mediaDpad      = 204 // round d-pad
+	mediaGap       = 4   // least gap between two blocks; the card spreads the rest of the frame over the gaps
+	mediaHeader    = 41  // name and state (two lines)
+	mediaNowCover  = 80  // cover beside title and artist
+	mediaNowIdle   = 19  // "Nichts wird abgespielt"
+	mediaNowText   = 43  // title and artist
+	mediaNowAlbum  = 62  // title, artist and album
+	mediaProgress  = 19  // progress bar with times
+	mediaRow       = 44  // transport row, toggles row, volume row with a mute key
+	mediaVolume    = 22  // volume slider alone
+	mediaField     = 61  // a labelled select
+	mediaLabel     = 19  // "Fernbedienung"
+	mediaDpad      = 192 // round d-pad (12 rem)
 	mediaKeyRow    = 56  // back/home/menu, extra keys
 	mediaRocker    = 110 // a rocker with both keys (two keys and the caption); with one key 66
 	mediaRound     = 64  // play/pause alone
 	mediaRemoteGap = 12
-	mediaSlack     = 8
+	mediaSlack     = 4
 	mediaCols      = 4 // the full phone, a third of a desktop
 	// A tablet column is only about 60 px wide: four columns (240 px) would wrap the
 	// rockers and the transport row, so a card takes the whole grid there.
@@ -861,10 +866,33 @@ func mediaSize(c devices.CapabilityView) Size {
 		return false
 	}
 	count := func(key string) int { arr, _ := a[key].([]any); return len(arr) }
-	px, blocks := mediaPad+mediaHeader+mediaNow+2*mediaRow, 4
-	// Shuffle and repeat around the transport keys: five keys, which wrap in a narrow card.
+	// What the card draws: header, now playing (a cover only when the device reports
+	// one now, text lines only for what it reports), the progress bar when
+	// position and duration are reported, the transport row, shuffle/repeat in a
+	// row of their own, the volume row (with a mute key when offered).
+	var rep map[string]any
+	if len(c.State.Reported) > 0 {
+		_ = json.Unmarshal(c.State.Reported, &rep)
+	}
+	has := func(key string) bool { v, ok := rep[key]; s, isStr := v.(string); return ok && (!isStr || s != "") }
+	now := mediaNowIdle
+	switch {
+	case has("media_image_url"):
+		now = mediaNowCover
+	case has("media_album"):
+		now = mediaNowAlbum
+	case has("media_title") || has("media_artist"):
+		now = mediaNowText
+	}
+	px, blocks := mediaPad+mediaHeader+now+mediaRow+mediaVolume, 4
+	if listed("supported_commands", "mute") {
+		px += mediaRow - mediaVolume
+	}
+	if has("position") && has("duration") {
+		px, blocks = px+mediaProgress, blocks+1
+	}
 	if listed("supported_commands", "shuffle") || listed("supported_commands", "repeat") {
-		px += mediaRow + mediaGap
+		px, blocks = px+mediaRow, blocks+1
 	}
 	if listed("supported_commands", "select_source") && count("source_list") > 0 {
 		px, blocks = px+mediaField, blocks+1
@@ -873,7 +901,7 @@ func mediaSize(c devices.CapabilityView) Size {
 		px, blocks = px+mediaField, blocks+1
 	}
 	if listed("supported_commands", "send_key") {
-		px, blocks = px+mediaLabel+mediaRemote(a), blocks+1
+		px, blocks = px+mediaLabel+mediaGap+mediaRemote(a), blocks+1
 	}
 	px += (blocks-1)*mediaGap + mediaSlack
 	return Size{W: mediaCols, H: min(max((px+gridGapPx+gridRowPx+gridGapPx-1)/(gridRowPx+gridGapPx), 3), maxMediaRows)} // (the same safe-side rounding as rowsHeight)

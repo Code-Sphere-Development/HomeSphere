@@ -171,7 +171,7 @@
   }
   .dpad {
     position: relative;
-    width: max(10.5rem, min(12.75rem, 100%));
+    width: max(10.5rem, min(12rem, 100%));
     aspect-ratio: 1;
     border-radius: 50%;
     background: var(--color-surface);

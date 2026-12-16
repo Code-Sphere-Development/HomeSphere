@@ -158,16 +158,20 @@
     {/if}
 
     <div class="buttons">
-      {#if has('shuffle')}
-        <button type="button" class="secondary" disabled={locked} aria-pressed={shuffle} aria-label={host.t('controls.shuffle')} onclick={() => run('shuffle', { shuffle: !shuffle })}>
-          <Icon path={mdiShuffle} size="1.3rem" />
-        </button>
-      {/if}
       {#each [{ name: 'previous', icon: mdiSkipPrevious }, play, { name: 'next', icon: mdiSkipNext }].filter((c) => has(c.name)) as c (c.name)}
         <button type="button" class="secondary" disabled={locked} aria-label={host.t(`commands.${c.name}`)} onclick={() => run(c.name)}>
           <Icon path={c.icon} size="1.5rem" />
         </button>
       {/each}
+    </div>
+    <!-- shuffle and repeat in a row of their own: the transport row never wraps in a narrow card, so the card's height is predictable -->
+    {#if has('shuffle') || has('repeat')}
+      <div class="buttons toggles">
+      {#if has('shuffle')}
+        <button type="button" class="secondary" disabled={locked} aria-pressed={shuffle} aria-label={host.t('controls.shuffle')} onclick={() => run('shuffle', { shuffle: !shuffle })}>
+          <Icon path={mdiShuffle} size="1.3rem" />
+        </button>
+      {/if}
       {#if has('repeat')}
         <button
           type="button"
@@ -180,7 +184,8 @@
           <Icon path={repeat === 'one' ? mdiRepeatOnce : repeat === 'all' ? mdiRepeat : mdiRepeatOff} size="1.3rem" />
         </button>
       {/if}
-    </div>
+      </div>
+    {/if}
 
     {#if has('set_volume') || has('mute')}
       <div class="volume">
@@ -249,8 +254,9 @@
     overflow: auto;
     padding: var(--space-3);
     display: grid;
-    align-content: start;
-    gap: var(--space-2);
+    /* the rest of a tall frame goes between the blocks, not as a hole at the bottom */
+    align-content: space-between;
+    gap: var(--space-1);
   }
   header {
     display: flex;
