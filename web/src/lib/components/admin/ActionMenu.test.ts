@@ -96,3 +96,16 @@ test('a disabled entry does nothing', async () => {
   expect(run).not.toHaveBeenCalled();
   expect(screen.queryByRole('menu')).not.toBeNull();
 });
+
+test('the open list lives directly in <body> (a sticky table cell would otherwise cover it) and leaves with the menu', async () => {
+  const { unmount } = render(ActionMenu, { props: { label: 'Weitere Aktionen', name: 'Regel', items: [{ label: 'Bearbeiten', onclick: () => {} }] } });
+  await fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen: Regel' }));
+  const menu = await screen.findByRole('menu');
+  expect(menu.parentElement).toBe(document.body);
+  await fireEvent.keyDown(menu, { key: 'Escape' });
+  expect(screen.queryByRole('menu')).toBeNull();
+  await fireEvent.click(screen.getByRole('button', { name: 'Weitere Aktionen: Regel' }));
+  expect(await screen.findByRole('menu')).toBeTruthy();
+  unmount();
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+});

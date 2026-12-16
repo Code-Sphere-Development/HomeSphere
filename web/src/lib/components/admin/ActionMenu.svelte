@@ -91,6 +91,16 @@
     item.onclick?.();
   }
 
+  /**
+   * The list lives directly in <body> while it is open: the cell of a table's
+   * actions is sticky and so a stacking context of its own, in which the list
+   * would end up under the cells of the rows that follow, whatever its z-index.
+   */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
+
   function outside(e: PointerEvent) {
     if (!open) return;
     const n = e.target as Node;
@@ -127,6 +137,7 @@
       style:top="{pos.top}px"
       style:right="{pos.right}px"
       bind:this={list}
+      use:portal
       onkeydown={onListKey}
     >
       {#each items as item (item.label)}
