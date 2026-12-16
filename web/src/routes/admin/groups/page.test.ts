@@ -61,3 +61,10 @@ test('editing ticks the existing members and does not offer the group itself', a
   expect((screen.getByLabelText('Dose 1') as HTMLInputElement).checked).toBe(false);
   expect(screen.queryByLabelText('Wohnzimmer')).toBeNull();
 });
+
+test('the page belongs to Automatisierung: no tab row of "Geräte & Dienste"', async () => {
+  render(Page);
+  await screen.findByRole('heading', { level: 1, name: 'Gruppen' });
+  expect(screen.queryByRole('navigation')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Integrationen' })).toBeNull();
+});

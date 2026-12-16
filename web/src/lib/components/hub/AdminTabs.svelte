@@ -5,7 +5,7 @@
 
   /**
    * The tab row of an area of the Verwaltung shown as tabs: "Geräte & Dienste"
-   * (Integrationen · Geräte · Gruppen, the default) or "Räume" (Räume · Etagen ·
+   * (Integrationen · Geräte · Entitäten, the default) or "Räume" (Räume · Etagen ·
    * Bereiche). Each tab is a route; the current one (the longest tab address the
    * path is at or below) is marked with aria-current. On a phone the row scrolls
    * sideways.
