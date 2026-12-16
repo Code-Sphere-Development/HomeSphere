@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { currentState, sendCommand } from '$lib/devices';
   import type { SubWidget } from '$lib/dashboards';
   import type { FormFactor } from '$lib/formfactor';
@@ -22,13 +22,33 @@
     entry,
     bound,
     formFactor,
-    onDetails
+    onDetails,
+    preview = false,
+    conditional = false,
+    dimmed = false,
+    dragging = false,
+    drop = '',
+    bar,
+    ...rest
   }: {
     widget: SubWidget;
     entry: RegisteredWidget;
     bound: BoundCapability[];
     formFactor: FormFactor;
     onDetails: (capId: string, readOnly: boolean) => void;
+    /** Edit mode: the chip is only shown (nothing is sent, no details open, no focus inside). */
+    preview?: boolean;
+    /** The chip has a visibility condition (a badge says so). */
+    conditional?: boolean;
+    /** The condition does not hold now (edit mode shows the chip dimmed). */
+    dimmed?: boolean;
+    /** Edit mode: the chip's controls, in a small bar below it. */
+    bar?: Snippet;
+    /** Edit mode: this chip is being dragged / the drop marker stands before or after it. */
+    dragging?: boolean;
+    drop?: '' | 'before' | 'after';
+    /** Event handlers and data attributes for the chip's list item (the editor's drag). */
+    [key: string]: unknown;
   } = $props();
 
   const readOnly = $derived(widget.read_only ?? false);
@@ -45,7 +65,7 @@
   /** Only the "all off" chip commands, one capability at a time, never past a confirmation or a PIN. */
   async function runCommand(id: string, name: string, args: Record<string, unknown>) {
     const b = byId.get(id);
-    if (widget.type !== 'lights_off' || !b || readOnly || b.cap.level !== 'control' || !(b.cap.commands ?? []).includes(name)) return 'refused' as const;
+    if (preview || widget.type !== 'lights_off' || !b || readOnly || b.cap.level !== 'control' || !(b.cap.commands ?? []).includes(name)) return 'refused' as const;
     if (b.cap.security_relevant || b.cap.require_pin || b.cap.type === 'lock') return 'refused' as const;
     if (currentState(b.cap, live.get(id)).availability === 'unavailable') return 'refused' as const;
     try {
@@ -63,7 +83,9 @@
       return b ? currentState(b.cap, live.get(id)) : undefined;
     },
     run: runCommand,
-    openDetails: (id: string) => onDetails(id, readOnly)
+    openDetails: (id: string) => {
+      if (!preview) onDetails(id, readOnly);
+    }
   };
   // A new host only when the guarded capabilities change (not on every device reload).
   const hostKey = $derived(bound.map((b) => `${b.cap.id}:${b.cap.level}`).join('|'));
@@ -81,20 +103,44 @@
   );
 </script>
 
-<li class="chip" data-widget={widget.id} data-type={widget.type}>
-  <svelte:boundary>
-    <entry.component {config} {bound} size={{ w: 1, h: 1 }} {formFactor} {readOnly} {host} />
-    {#snippet failed()}
-      <span class="broken" title={t('dashboard.widget_error')}>–</span>
-    {/snippet}
-  </svelte:boundary>
+<li
+  class="chip"
+  class:dimmed
+  class:dragging
+  class:drop-before={drop === 'before'}
+  class:drop-after={drop === 'after'}
+  class:editing={!!bar}
+  data-widget={widget.id}
+  data-type={widget.type}
+  {...rest}
+>
+  <div class="surface" inert={preview}>
+    <svelte:boundary>
+      <entry.component {config} {bound} size={{ w: 1, h: 1 }} {formFactor} {readOnly} {host} />
+      {#snippet failed()}
+        <span class="broken" title={t('dashboard.widget_error')}>–</span>
+      {/snippet}
+    </svelte:boundary>
+  </div>
+  {#if conditional}
+    <span class="cond-badge" title={dimmed ? t('editor.visibility.badge_hidden_hint') : t('editor.visibility.badge_hint')}>{t('editor.visibility.badge')}</span>
+  {/if}
+  {#if bar}<div class="bar">{@render bar()}</div>{/if}
 </li>
 
 <style>
   .chip {
+    position: relative;
     display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
     min-width: 0;
     max-width: 100%;
+  }
+  .surface {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
     border-radius: var(--radius-l);
     background: var(--dash-card, var(--color-surface-raised));
     -webkit-backdrop-filter: var(--dash-card-blur, none);
@@ -107,6 +153,42 @@
       flex: 1 1 auto;
       min-width: min(100%, 8.5rem);
     }
+  }
+  .chip.dimmed .surface {
+    opacity: 0.45;
+  }
+  /* Edit mode: a conditional chip is marked like a conditional tile. */
+  .cond-badge {
+    position: absolute;
+    top: -0.45rem;
+    inset-inline-end: var(--space-2);
+    padding: 0 var(--space-2);
+    border-radius: 999px;
+    background: var(--color-accent-soft);
+    color: var(--color-text);
+    font-size: var(--font-size-s);
+    line-height: 1.4;
+    pointer-events: none;
+  }
+  .chip.dragging {
+    opacity: 0.5;
+  }
+  .chip.drop-before {
+    box-shadow: -3px 0 0 0 var(--color-accent);
+  }
+  .chip.drop-after {
+    box-shadow: 3px 0 0 0 var(--color-accent);
+  }
+  .chip.editing {
+    cursor: grab;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px;
   }
   .broken {
     padding: var(--space-2) var(--space-3);

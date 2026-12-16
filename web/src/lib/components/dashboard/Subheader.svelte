@@ -5,11 +5,10 @@
   import { t } from '$lib/i18n';
   import { createCapabilityWatcher } from '$lib/live';
   import '$lib/widgets/builtin';
-  import { aggregated } from '$lib/widgets/aggregate';
   import { provideChipSiblings } from '$lib/widgets/chip-siblings';
-  import type { BoundCapability } from '$lib/widgets/contract';
-  import { boundCapabilities } from '$lib/widgets/host';
-  import { getWidget, widgetRevision, zoneOf, type RegisteredWidget } from '$lib/widgets/registry';
+  import { widgetRevision } from '$lib/widgets/registry';
+  import { states } from '$lib/ws';
+  import { chipConditionOk, conditionIds, resolveChip, type ResolvedChip } from './chips';
   import ChipFrame from './ChipFrame.svelte';
   import DetailsOverlay from './DetailsOverlay.svelte';
 
@@ -19,7 +18,10 @@
    * viewer gets): a chip bound to a capability shows only when the viewer
    * sees it; count and average chips aggregate only the viewer's own
    * capabilities. Without a chip to show it renders nothing (takes no room).
-   * Live states are subscribed for exactly the capabilities the chips use.
+   * Live states are subscribed for exactly the capabilities the chips use,
+   * and those their visibility conditions (`visible_if`) read: a chip whose
+   * condition does not hold is not rendered (the row closes up; with no chip
+   * left the whole row goes).
    */
   let {
     subheader,
@@ -34,23 +36,23 @@
     controls?: boolean;
   } = $props();
 
-  type Chip = { widget: SubWidget; entry: RegisteredWidget; bound: BoundCapability[] };
-
-  const chips = $derived.by(() => {
+  /** The chips that can be shown at all (before their conditions). */
+  const resolved = $derived.by(() => {
     void $widgetRevision;
-    const out: Chip[] = [];
+    const out: ResolvedChip[] = [];
     for (const widget of subheader) {
-      const entry = getWidget(widget.type);
-      // Only info types belong here (grid widgets never render in the subheader).
-      if (!entry || zoneOf(entry.spec) !== 'subheader') continue;
-      const bound = entry.spec.binding === 'none' ? aggregated(widget, devices) : boundCapabilities(widget, devices);
-      if (entry.spec.binding !== 'none' && bound.length === 0) continue;
+      const r = resolveChip(widget, devices);
+      if (!r) continue;
       // "All off" is a control: not in a kiosk, not for a viewer who may control none of the lights.
-      if (widget.type === 'lights_off' && (!controls || !bound.some((b) => b.cap.level === 'control'))) continue;
-      out.push({ widget, entry, bound });
+      if (widget.type === 'lights_off' && (!controls || !r.bound.some((b) => b.cap.level === 'control'))) continue;
+      out.push(r);
     }
     return out;
   });
+  const capsById = $derived(new Map(devices.flatMap((d) => d.capabilities.map((c) => [c.id, c] as const))));
+  const condIds = $derived(conditionIds(resolved.map((c) => c.widget)));
+  /** The chips to render: the conditional ones only while their condition holds. */
+  const chips = $derived(resolved.filter((c) => chipConditionOk(c.widget, capsById, $states)));
 
   // Unnamed info_value chips per device: those of one device need their value named to be told apart.
   provideChipSiblings(
@@ -58,7 +60,8 @@
       chips.filter((c) => c.widget.type === 'info_value' && !(typeof c.widget.config?.name === 'string' && c.widget.config.name.trim()) && c.bound[0]?.device.id === deviceId).length
   );
 
-  const ids = $derived([...new Set(chips.flatMap((c) => c.bound.map((b) => b.cap.id)))]);
+  // The shown chips' capabilities and those the conditions read (a hidden chip's own values are not needed until it shows).
+  const ids = $derived([...new Set([...chips.flatMap((c) => c.bound.map((b) => b.cap.id)), ...condIds])]);
   const watcher = createCapabilityWatcher();
   $effect(() => watcher.set(ids));
   $effect(() => () => watcher.stop());

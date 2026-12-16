@@ -11,6 +11,7 @@ export const VISIBLE_OPS = ['eq', 'ne', 'gt', 'lt'] as const;
 
 /**
  * The comparable value of a capability state: `value` of a sensor, else
+ * `option` of a select (also the helper timer: idle/active/paused),
  * `on` as "on"/"off" (switches, binary sensors), `locked` as
  * "locked"/"unlocked", else `state` or `mode`. undefined: nothing to compare.
  */
@@ -22,7 +23,7 @@ export function stateValue(reported: unknown): string | number | boolean | undef
   if (typeof on === 'boolean') return on ? 'on' : 'off';
   const locked = field(reported, 'locked');
   if (typeof locked === 'boolean') return locked ? 'locked' : 'unlocked';
-  for (const k of ['state', 'mode']) {
+  for (const k of ['option', 'state', 'mode']) {
     const s = field(reported, k);
     if (typeof s === 'string') return s;
   }

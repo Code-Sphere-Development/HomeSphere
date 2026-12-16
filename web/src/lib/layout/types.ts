@@ -50,6 +50,7 @@ export interface SubWidgetV3 {
   area_id?: string;
   config?: unknown;
   read_only?: boolean;
+  visible_if?: VisibleIf;
 }
 
 /** One tab of a version 3 layout: its subheader and its sections. */

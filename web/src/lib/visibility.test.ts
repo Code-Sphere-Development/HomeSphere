@@ -48,3 +48,19 @@ describe('visibleIfOf', () => {
     expect(visibleIfOf({ visible_if: { capability_id: 'a', op: 'eq', value: null } })).toBeUndefined();
   });
 });
+
+describe('the timer helper (a select reporting option, duration, remaining, finishes_at)', () => {
+  const timer = (option: string) => st({ option, duration: 5400, remaining: 1200, finishes_at: '2026-12-16T12:00:00Z' });
+  it('delivers its state', () => {
+    expect(stateValue({ option: 'active', duration: 5400, remaining: 1200 })).toBe('active');
+    expect(stateValue({ option: 'paused', duration: 5400, remaining: 1200 })).toBe('paused');
+  });
+  it('"runs" is active only; "runs or paused" is not idle', () => {
+    expect(isVisible(cond('eq', 'active'), timer('active'))).toBe(true);
+    expect(isVisible(cond('eq', 'active'), timer('paused'))).toBe(false);
+    expect(isVisible(cond('eq', 'active'), timer('idle'))).toBe(false);
+    expect(isVisible(cond('ne', 'idle'), timer('active'))).toBe(true);
+    expect(isVisible(cond('ne', 'idle'), timer('paused'))).toBe(true);
+    expect(isVisible(cond('ne', 'idle'), timer('idle'))).toBe(false);
+  });
+});

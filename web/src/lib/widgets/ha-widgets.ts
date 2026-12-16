@@ -134,7 +134,7 @@ export function parseSeconds(v: unknown): number | undefined {
 
 /** The timer state at `nowMs`. Active without a usable `finishes_at` falls back to the static `remaining`. */
 export function timerView(reported: unknown, nowMs: number): TimerView {
-  const value = str(reported, 'value');
+  const value = str(reported, 'value') ?? str(reported, 'option'); // sensor timers report value, the helper timer (a select) option
   const remaining = parseSeconds(field(reported, 'remaining'));
   if (value === 'active') {
     const at = Date.parse(str(reported, 'finishes_at') ?? '');

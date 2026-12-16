@@ -117,6 +117,7 @@ export interface SubWidget {
   area_id?: string;
   config?: Record<string, unknown>;
   read_only?: boolean; // only set for the viewer's level when reading
+  visible_if?: VisibleIf;
 }
 
 /** One tab of a layout: its subheader and its sections. */
