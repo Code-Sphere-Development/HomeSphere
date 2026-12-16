@@ -10,13 +10,12 @@
   import { CATEGORIES, categoryCounts, inCategory, searchPalette, type Category, type PaletteEntry } from './palette';
 
   /**
-   * "Add widget": a gallery of cards over devices, capabilities, groups,
-   * areas and widget types (cards sorted by name), filtered by a search and
-   * by category. Each card shows an illustrative preview (the widget's icon
-   * in a frame as big as its default size on the grid) with its size, and the
-   * widget type suggested for a capability; other fitting types can be
-   * chosen instead. "Info hinzufügen" (the subheader) uses it with the info
-   * entries and without a target section (chips have no size).
+   * "Info hinzufügen" (the subheader): a gallery of cards over the info chips
+   * (sorted by name), filtered by a search and by category. Chips have no
+   * size, section or shape and are limited in number, so they keep this
+   * smaller dialog; widgets for the grid are added with AddWidget (with a
+   * live preview). A card shows an illustrative preview (the type's icon) and
+   * the type suggested for a capability; other fitting types can be chosen.
    */
   let {
     entries,

@@ -533,10 +533,11 @@ test('edit mode: adding a light from the palette uses the suggested light widget
   serveDashboard({ phone: { layout: layoutOf([]), revision: 1, inherited_from: null } });
   const { container } = renderEditor([dev(lamp, 'Wohnzimmerlampe')]);
   await fireEvent.click((await screen.findAllByRole('button', { name: 'Widget hinzufügen' }))[0]);
-  await fireEvent.input(screen.getByLabelText('Suche'), { target: { value: 'decke' } });
-  const select = screen.getByLabelText('Widget-Typ für Wohnzimmerlampe: Decke') as HTMLSelectElement;
-  expect(select.value).toBe('light');
-  await fireEvent.click(screen.getByRole('button', { name: 'Wohnzimmerlampe: Decke hinzufügen' }));
+  await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'decke' } });
+  await fireEvent.click(screen.getByRole('option', { name: /^Wohnzimmerlampe/ }));
+  // the suggested type is preselected (the first of the looks)
+  expect((screen.getByRole('radio', { name: /^Licht/ }) as HTMLInputElement).checked).toBe(true);
+  await fireEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }));
   await waitFor(() => expect(container.querySelector('[data-edit-tile]')).not.toBeNull());
   const tile = container.querySelector<HTMLElement>('[data-edit-tile]')!;
   expect(tile.getAttribute('aria-label')).toContain('Licht: Wohnzimmerlampe: Decke');

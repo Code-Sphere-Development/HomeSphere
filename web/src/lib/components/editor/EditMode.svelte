@@ -8,7 +8,7 @@
   import type { Area, Device } from '$lib/devices';
   import { errorMessage } from '$lib/errors';
   import type { FormFactor } from '$lib/formfactor';
-  import { sortAreas } from '$lib/floors';
+  import { sortAreas, type Floor } from '$lib/floors';
   import { locale, t } from '$lib/i18n';
   import { columns, measureChrome, move, moveToSectionAt, place, resize, sectionCols, setSectionWidth, type LayoutV2, type SubWidgetV3, type WidgetV2 } from '$lib/layout';
   import { createCapabilityWatcher } from '$lib/live';
@@ -52,8 +52,10 @@
     viewChrome,
     widthChoices
   } from './ops';
-  import Palette from './Palette.svelte';
+  import AddWidget from './AddWidget.svelte';
+  import ChipPalette from './ChipPalette.svelte';
   import Toolbar from './Toolbar.svelte';
+  import type { Draft } from './adder';
   import { paletteEntries, type PaletteEntry } from './palette';
   import { displayName } from '$lib/text';
 
@@ -96,6 +98,7 @@
 
   let areas = $state<Area[]>([]);
   let areasKnown = $state(false);
+  let floors = $state<Floor[]>([]);
   let selectedId = $state<string | null>(null);
   let configOpen = $state(false);
   let paletteOpen = $state(false);
@@ -124,6 +127,7 @@
     listAreasWithFloors()
       .then((r) => {
         areas = sortAreas(r.areas, r.floors);
+        floors = r.floors;
         areasKnown = true;
       })
       .catch(() => (areasKnown = false));
@@ -217,7 +221,7 @@
     dragId = w.id;
     preview = previewResize(layout, w.id, size.w, size.h, cols, limitsOf(infos.get(w.id)?.entry?.spec));
   }
-  const sectionChoices = $derived(layout?.sections.map((s) => ({ id: s.id, title: s.title })) ?? []);
+  const sectionChoices = $derived(layout?.sections.map((s) => ({ id: s.id, title: s.title, area_id: s.area_id })) ?? []);
 
   function say(text: string) {
     // Re-set so the same message is announced again.
@@ -438,11 +442,14 @@
   // --- palette -------------------------------------------------------------
 
   const subheaderTypes = (f: { displayType?: string } = {}) => listWidgets({ ...f, zone: 'subheader' });
-  const entries = $derived.by(() => {
+  // The info chips have their own, smaller dialog (no section, size or shape); widgets use AddWidget.
+  const chipEntries = $derived.by(() => {
     void $widgetRevision; // foreign widgets arrive later
-    if (!paletteOpen) return [];
-    return paletteZone === 'subheader' ? paletteEntries(devices, areas, subheaderTypes) : paletteEntries(devices, areas);
+    if (!paletteOpen || paletteZone !== 'subheader') return [];
+    return paletteEntries(devices, areas, subheaderTypes);
   });
+  /** The dashboard's background as CSS, for the canvas of the preview (an image background: the page colour). */
+  const previewBackground = $derived(dashboard.background?.kind === 'preset' ? `var(--dash-bg-${dashboard.background.preset})` : '');
 
   function openPalette(zone: 'grid' | 'subheader') {
     paletteZone = zone;
@@ -450,9 +457,14 @@
   }
   const paletteSection = $derived(selected?.section.id ?? layout?.sections.at(-1)?.id ?? '');
 
-  function add(entry: PaletteEntry, type: string, sectionId: string) {
-    const reg = getWidget(type);
-    if (!layout || !reg) return;
+  /**
+   * Adds the widget the dialog composed to the section (a new one for ""),
+   * as one undo step. `keepOpen` ("Hinzufügen und weiter"): the dialog stays,
+   * the tile is not selected. Returns the section it went into.
+   */
+  function add(draft: Draft, label: string, sectionId: string, keepOpen: boolean): string | undefined {
+    const reg = getWidget(draft.type);
+    if (!layout || !reg) return undefined;
     let l: LayoutV2 = layout;
     let sid = l.sections.some((s) => s.id === sectionId) ? sectionId : '';
     if (!sid) {
@@ -461,15 +473,17 @@
       sid = r.id;
     }
     const id = newId(l, 'w', drafts.usedIds);
-    const w: WidgetV2 = { id, type, ...defaultSize(reg.spec, drafts.ff, cols), ...entry.ref };
+    const w: WidgetV2 = { id, type: draft.type, w: draft.w, h: draft.h, ...draft.ref, ...(draft.config ? { config: draft.config } : {}) };
     apply(addWidget(l, sid, w, cols));
+    say(t('editor.announce.added', { title: label }));
+    if (keepOpen) return sid;
     paletteOpen = false;
     selectedId = id;
-    say(t('editor.announce.added', { title: entry.label }));
-    // A widget with settings opens them right away: bind it, name it, done.
+    // A widget that is bound to nothing and has settings opens them right away (text, lists); a bound one is done.
     const props = (reg.spec.configSchema as { properties?: object } | undefined)?.properties;
-    if (props && Object.keys(props).length > 0) configOpen = true;
+    if (reg.spec.binding === 'none' && props && Object.keys(props).length > 0) configOpen = true;
     else focusTile(id);
+    return sid;
   }
 
   // --- subheader (info chips) ----------------------------------------------
@@ -1042,8 +1056,8 @@
   {/if}
 
   {#if paletteOpen && paletteZone === 'subheader'}
-    <Palette
-      {entries}
+    <ChipPalette
+      entries={chipEntries}
       title={t('editor.subheader.add')}
       searchHint={t('editor.subheader.search_hint')}
       formFactor={drafts.ff}
@@ -1052,7 +1066,18 @@
       oncancel={() => (paletteOpen = false)}
     />
   {:else if paletteOpen}
-    <Palette {entries} sections={sectionChoices} sectionId={paletteSection} formFactor={drafts.ff} {cols} onadd={add} oncancel={() => (paletteOpen = false)} />
+    <AddWidget
+      {devices}
+      {areas}
+      {floors}
+      sections={sectionChoices}
+      sectionId={paletteSection}
+      formFactor={drafts.ff}
+      {cols}
+      background={previewBackground}
+      onadd={add}
+      oncancel={() => (paletteOpen = false)}
+    />
   {/if}
 {/if}
 

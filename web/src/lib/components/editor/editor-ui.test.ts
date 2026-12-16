@@ -7,7 +7,7 @@ import { locale } from '$lib/i18n';
 import type { LayoutV2 } from '$lib/layout';
 import '$lib/widgets/builtin';
 import EditMode from './EditMode.svelte';
-import Palette from './Palette.svelte';
+import ChipPalette from './ChipPalette.svelte';
 import { CATEGORIES, categoryCounts, categoryOfType, inCategory, paletteEntries } from './palette';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: vi.fn(), goto: vi.fn() }));
@@ -233,29 +233,25 @@ test('the grid is visible while editing: one cell per column and row, plus a spa
 
 // --- gallery -------------------------------------------------------------------------------
 
-test('gallery: categories with counts, filtering, search, sizes; adding a widget with settings opens its settings modal', async () => {
+test('add dialog: the overviews tab lists the widgets bound to nothing; adding one with settings opens its settings modal', async () => {
   serve([]);
   renderEditor();
   await fireEvent.click((await screen.findAllByRole('button', { name: 'Widget hinzufügen' }))[0]);
   const dialog = await screen.findByRole('dialog');
-  const cats = within(dialog).getByRole('group', { name: 'Kategorien' });
-  expect(within(cats).getByRole('button', { name: /^Alle/ }).getAttribute('aria-pressed')).toBe('true');
-  expect(within(cats).getByRole('button', { name: /^Energie/ })).toBeTruthy();
-  expect(within(cats).getByRole('button', { name: /^Kalender & Aufgaben/ })).toBeTruthy();
+  await fireEvent.click(within(dialog).getByRole('tab', { name: 'Übersichten' }));
+  const list = within(dialog).getByRole('listbox', { name: 'Übersichten' });
+  expect(within(list).getByRole('option', { name: /^Aktuelle Leistung/ })).toBeTruthy();
+  expect(within(list).getByRole('group', { name: 'Energie' })).toBeTruthy();
+  expect(within(list).getByRole('group', { name: 'Kalender & Aufgaben' })).toBeTruthy();
 
-  await fireEvent.click(within(cats).getByRole('button', { name: /^Energie/ }));
-  expect(within(dialog).getByText('Aktuelle Leistung')).toBeTruthy();
-  expect(within(dialog).queryByText('Uhr')).toBeNull();
-  expect(within(dialog).getAllByText(/^Größe \d+ × \d+/).length).toBeGreaterThan(0);
-
-  await fireEvent.click(within(cats).getByRole('button', { name: /^Alle/ }));
   await fireEvent.input(within(dialog).getByRole('searchbox'), { target: { value: 'termine' } });
-  expect(within(dialog).getByText('Termine')).toBeTruthy();
-  expect(within(dialog).queryByText('Uhr')).toBeNull();
+  expect(within(list).getByRole('option', { name: /^Termine/ })).toBeTruthy();
+  expect(within(list).queryByRole('option', { name: /^Uhr/ })).toBeNull();
 
   await fireEvent.input(within(dialog).getByRole('searchbox'), { target: { value: 'text' } });
-  await fireEvent.click(within(dialog).getByRole('button', { name: 'Text hinzufügen' }));
-  // the gallery closes, the new tile's settings open (it has a text field)
+  await fireEvent.click(within(list).getByRole('option', { name: /^Text/ }));
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Hinzufügen' }));
+  // the dialog closes, the new tile's settings open (it has a text field)
   await waitFor(() => expect(screen.getByRole('dialog', { name: /^Einstellungen von/ })).toBeTruthy());
 });
 
@@ -277,7 +273,7 @@ test('gallery: categories are by what a widget shows; plugin widgets have their 
 
 test('gallery: with no match the list says so; the category falls back to all', async () => {
   const onadd = vi.fn();
-  render(Palette, { entries: paletteEntries([], []), sections: [{ id: 's1', title: 'A' }], onadd, oncancel: vi.fn() });
+  render(ChipPalette, { entries: paletteEntries([], []), sections: [{ id: 's1', title: 'A' }], onadd, oncancel: vi.fn() });
   const dialog = screen.getByRole('dialog');
   await fireEvent.click(within(dialog).getByRole('button', { name: /^Energie/ }));
   await fireEvent.input(within(dialog).getByRole('searchbox'), { target: { value: 'uhr' } });
