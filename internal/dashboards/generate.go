@@ -341,7 +341,11 @@ func Generate(template string, visible []devices.DeviceView, lists []TaskList, f
 			areaID, title = e.dev.Area.ID, e.dev.Area.Name
 		}
 		if k := len(secs); k == 0 || secs[k-1].AreaID != areaID {
-			secs = append(secs, SectionV2{ID: "s" + strconv.Itoa(k+1), Title: title, AreaID: areaID, Widgets: []WidgetV2{}})
+			sec := SectionV2{ID: "s" + strconv.Itoa(k+1), Title: title, AreaID: areaID, Widgets: []WidgetV2{}}
+			if template == TemplateLighting {
+				sec.Action = SectionActionLightsOff // "Aus" in the heading of each room
+			}
+			secs = append(secs, sec)
 		}
 		n++
 		s := &secs[len(secs)-1]
@@ -434,6 +438,9 @@ func subheaderFor(template string, visible []devices.DeviceView, lists []TaskLis
 		}
 	case TemplateLighting:
 		chip("info_count", "light")
+		if has["light"] {
+			add("lights_off", SubWidget{}, nil) // "Alle aus"
+		}
 	case TemplateMedia:
 		chip("info_count", "media_player")
 	case TemplateCovers:

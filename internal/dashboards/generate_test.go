@@ -676,7 +676,7 @@ func TestGenerateSubheaders(t *testing.T) {
 	}{
 		{"climate", nil, []string{"i1:info_average::" + cfg("temperature")}},
 		{"security", nil, []string{"i1:info_count::" + cfg("window"), "i2:info_value:c-al-a:"}},
-		{"lighting", nil, []string{"i1:info_count::" + cfg("light")}},
+		{"lighting", nil, []string{"i1:info_count::" + cfg("light"), "i2:lights_off::"}},
 		{"media", nil, []string{}},
 		{"todo", nil, []string{}},
 		{"todo", []TaskList{{ID: "l1"}}, []string{"i1:info_tasks::"}},
@@ -886,5 +886,51 @@ func TestGenerateEnergyShowsOnlyWhatTheViewerSees(t *testing.T) {
 	}
 	if l := Generate("energy", nil, nil, FFTablet); len(l.Tabs[0].Sections) != 0 {
 		t.Errorf("nothing visible: %+v", l)
+	}
+}
+
+// The Beleuchtung dashboard puts "Aus" into the heading of every room and
+// "Alle aus" into the subheader; no other template gets either.
+func TestGenerateLightingLightsOffAction(t *testing.T) {
+	room := &devices.Area{ID: "a1", Name: "Wohnzimmer"}
+	vis := []devices.DeviceView{
+		devView("d1", "Lampe", room, capView("c-light", "Licht", devices.CapLight, "light", policy.LevelControl)),
+		devView("d2", "Stehlampe", nil, capView("c-lamp", "Licht", devices.CapLight, "light", policy.LevelControl)),
+		devView("d3", "Fernseher", room, capView("c-media", "Player", devices.CapMediaPlayer, "media_player", policy.LevelControl)),
+	}
+	for _, ff := range []FormFactor{FFPhone, FFTablet, FFDesktop} {
+		l := Generate("lighting", vis, nil, ff)
+		if len(l.Tabs[0].Sections) != 2 {
+			t.Fatalf("%s: sections %+v", ff, l.Tabs[0].Sections)
+		}
+		for _, s := range l.Tabs[0].Sections {
+			if s.Action != SectionActionLightsOff {
+				t.Errorf("%s: section %s action %q", ff, s.ID, s.Action)
+			}
+		}
+		var types []string
+		for _, c := range l.Tabs[0].Subheader {
+			types = append(types, c.Type)
+		}
+		if !reflect.DeepEqual(types, []string{"info_count", "lights_off"}) {
+			t.Errorf("%s: chips %v", ff, types)
+		}
+	}
+	// Without a light: no chip either.
+	if sub := Generate("lighting", vis[2:], nil, FFDesktop).Tabs[0].Subheader; len(sub) != 0 {
+		t.Errorf("no lights: chips %+v", sub)
+	}
+	for _, tpl := range []string{"media", "security", "climate", "covers", "health"} {
+		l := Generate(tpl, vis, nil, FFDesktop)
+		for _, s := range l.Tabs[0].Sections {
+			if s.Action != "" {
+				t.Errorf("%s: action %q", tpl, s.Action)
+			}
+		}
+		for _, c := range l.Tabs[0].Subheader {
+			if c.Type == "lights_off" {
+				t.Errorf("%s: lights_off chip", tpl)
+			}
+		}
 	}
 }

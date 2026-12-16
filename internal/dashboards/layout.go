@@ -147,13 +147,19 @@ func EmptyLayout() LayoutV2 { return singleTab(false, nil) }
 // their order and wrap when a row is full, so narrow ones stand side by
 // side. Its widget grid has as many columns as the section is wide.
 type SectionV2 struct {
-	ID          string     `json:"id"`
-	Title       string     `json:"title"`
-	AreaID      string     `json:"area_id"`
-	Collapsible bool       `json:"collapsible"`
-	W           int        `json:"w,omitempty"`
-	Widgets     []WidgetV2 `json:"widgets"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	AreaID      string `json:"area_id"`
+	Collapsible bool   `json:"collapsible"`
+	// Action is a button in the section heading acting on the section's
+	// widgets ("" or SectionActionLightsOff); the web decides what it may do.
+	Action  string     `json:"action,omitempty"`
+	W       int        `json:"w,omitempty"`
+	Widgets []WidgetV2 `json:"widgets"`
 }
+
+// SectionActionLightsOff switches off the lights shown in the section.
+const SectionActionLightsOff = "lights_off"
 
 // Cols is the width of the section's widget grid on a dashboard of cols
 // columns: its own width, at most cols (0 or wider: the full width).
@@ -546,6 +552,9 @@ func validate(ctx context.Context, l LayoutV2, cols int, known WidgetCatalog, re
 				return layoutErr(CodeInvalidConfig, "section id %q empty or duplicate", s.ID)
 			}
 			sectionIDs[s.ID] = true
+			if s.Action != "" && s.Action != SectionActionLightsOff {
+				return layoutErr(CodeInvalidConfig, "section %s: unknown action %q", s.ID, s.Action)
+			}
 			if s.W < 0 || s.W > cols {
 				return layoutErr(CodeOutOfGrid, "section %s: width %d outside 0 (full) to %d columns", s.ID, s.W, cols)
 			}
