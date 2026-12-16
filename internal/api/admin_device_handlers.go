@@ -24,6 +24,10 @@ func deviceError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, devices.ErrNotFound):
 		notFound(w, r)
+	case errors.Is(err, devices.ErrPrimaryNeedsPlace):
+		writeError(w, http.StatusBadRequest, CodeZonePrimaryPlace, "the primary zone needs a location")
+	case errors.Is(err, devices.ErrPrimaryInUse):
+		writeError(w, http.StatusConflict, CodeZonePrimaryDelete, "the primary zone cannot be deleted; choose another zone first")
 	case errors.Is(err, devices.ErrGroupCycle):
 		writeError(w, http.StatusBadRequest, CodeGroupCycle, "groups must not contain themselves")
 	case errors.Is(err, devices.ErrGroupEmpty):

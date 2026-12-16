@@ -31,13 +31,14 @@ type zoneView struct {
 	Longitude   *float64 `json:"longitude"`
 	RadiusM     *int     `json:"radius_m"`
 	IsHome      bool     `json:"is_home"`
+	IsPrimary   bool     `json:"is_primary"`
 	RoomCount   int      `json:"room_count"`
 	DeviceCount int      `json:"device_count"`
 }
 
 func viewZone(z devices.Zone) zoneView {
 	return zoneView{ID: z.ID, Name: z.Name, Icon: z.Icon, Address: z.Address, Latitude: z.Latitude, Longitude: z.Longitude,
-		RadiusM: z.RadiusM, IsHome: z.IsHome, RoomCount: z.RoomCount, DeviceCount: z.DeviceCount}
+		RadiusM: z.RadiusM, IsHome: z.IsHome, IsPrimary: z.IsPrimary, RoomCount: z.RoomCount, DeviceCount: z.DeviceCount}
 }
 
 // patchField is an optional JSON value: Set tells whether the field was
@@ -105,6 +106,7 @@ func (s *server) adminCreateZone(w http.ResponseWriter, r *http.Request) {
 		Longitude *float64 `json:"longitude"`
 		RadiusM   *int     `json:"radius_m"`
 		IsHome    bool     `json:"is_home"`
+		IsPrimary bool     `json:"is_primary"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -118,7 +120,7 @@ func (s *server) adminCreateZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	z, err := s.deps.Devices.CreateZone(r.Context(), devices.ZoneInput{Name: name, Icon: req.Icon, Address: req.Address,
-		Latitude: req.Latitude, Longitude: req.Longitude, RadiusM: req.RadiusM, IsHome: req.IsHome})
+		Latitude: req.Latitude, Longitude: req.Longitude, RadiusM: req.RadiusM, IsHome: req.IsHome, IsPrimary: req.IsPrimary})
 	if err != nil {
 		deviceError(w, r, err)
 		return
@@ -126,6 +128,12 @@ func (s *server) adminCreateZone(w http.ResponseWriter, r *http.Request) {
 	var details map[string]any
 	if z.Latitude != nil {
 		details = map[string]any{"latitude": *z.Latitude, "longitude": *z.Longitude, "radius_m": *z.RadiusM}
+	}
+	if z.IsHome {
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["is_home"], details["is_primary"] = z.IsHome, z.IsPrimary
 	}
 	s.resyncPresence(r)
 	s.recordAdmin(r, "zone.create", "zone", z.ID, z.Name, details)
@@ -142,6 +150,7 @@ func (s *server) adminPatchZone(w http.ResponseWriter, r *http.Request) {
 		Longitude patchField[float64] `json:"longitude"`
 		RadiusM   patchField[int]     `json:"radius_m"`
 		IsHome    *bool               `json:"is_home"`
+		IsPrimary *bool               `json:"is_primary"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -183,6 +192,9 @@ func (s *server) adminPatchZone(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.IsHome != nil {
 		p.IsHome, changes["is_home"] = req.IsHome, *req.IsHome
+	}
+	if req.IsPrimary != nil {
+		p.IsPrimary, changes["is_primary"] = req.IsPrimary, *req.IsPrimary
 	}
 	id := chi.URLParam(r, "id")
 	if err := s.deps.Devices.UpdateZone(ctx, id, p); err != nil {

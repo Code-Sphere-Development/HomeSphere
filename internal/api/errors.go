@@ -54,6 +54,9 @@ const (
 	CodeGroupEmpty         = "group_empty"
 	CodeGroupMemberInvalid = "group_member_invalid"
 	CodeGroupCycle         = "group_cycle"
+	// Primary zone: it needs a location (400) and cannot be deleted (409).
+	CodeZonePrimaryPlace  = "zone_primary_place"
+	CodeZonePrimaryDelete = "zone_primary_delete"
 )
 
 // maxBodyBytes bounds JSON request bodies.

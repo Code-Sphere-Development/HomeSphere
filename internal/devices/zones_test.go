@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -143,4 +144,123 @@ func TestRoomsInZones(t *testing.T) {
 	if n := f.count(t, `SELECT COUNT(*) FROM devices WHERE area_id = ?`, k.ID); n != 1 {
 		t.Fatalf("device lost its room: %d", n)
 	}
+}
+
+// TestZonePrimaryRules: at most one primary zone (also under concurrent
+// changes), a location is required, the primary zone always counts as home,
+// is not deletable and sorts first.
+func TestZonePrimaryRules(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	yes, no := true, false
+	if _, err := f.reg.CreateZone(ctx, ZoneInput{Name: "A", IsPrimary: true}); !errors.Is(err, ErrPrimaryNeedsPlace) || !errors.Is(err, ErrInvalid) {
+		t.Fatalf("primary without a place: %v", err)
+	}
+	a, err := f.reg.CreateZone(ctx, ZoneInput{Name: "Wohnung", Latitude: fp(52.5), Longitude: fp(13.4), IsPrimary: true})
+	if err != nil || !a.IsPrimary || !a.IsHome {
+		t.Fatalf("create primary: %+v %v", a, err)
+	}
+	b, _ := f.reg.CreateZone(ctx, ZoneInput{Name: "Arbeit", Latitude: fp(52.6), Longitude: fp(13.4)})
+	c, _ := f.reg.CreateZone(ctx, ZoneInput{Name: "Ohne Ort"})
+	primaries := func() []string {
+		t.Helper()
+		var out []string
+		list, err := f.reg.ListZones(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, z := range list {
+			if z.IsPrimary {
+				out = append(out, z.Name)
+				if !z.IsHome {
+					t.Fatalf("%s is primary but not home", z.Name)
+				}
+			}
+		}
+		return out
+	}
+	if p := primaries(); len(p) != 1 || p[0] != "Wohnung" {
+		t.Fatalf("primaries %v", p)
+	}
+	// Without a location: no.
+	if err := f.reg.UpdateZone(ctx, c.ID, ZonePatch{IsPrimary: &yes}); !errors.Is(err, ErrPrimaryNeedsPlace) {
+		t.Fatalf("primary without place: %v", err)
+	}
+	if p := primaries(); len(p) != 1 || p[0] != "Wohnung" {
+		t.Fatalf("a refused change must not move the mark: %v", p)
+	}
+	// The location of the primary zone stays.
+	if err := f.reg.UpdateZone(ctx, a.ID, ZonePatch{SetLocation: true}); !errors.Is(err, ErrPrimaryNeedsPlace) {
+		t.Fatalf("remove the location of the primary: %v", err)
+	}
+	// is_home cannot be cleared while primary.
+	if err := f.reg.UpdateZone(ctx, a.ID, ZonePatch{IsHome: &no}); err != nil {
+		t.Fatal(err)
+	}
+	if z := f.zone(t, a.ID); !z.IsHome || !z.IsPrimary {
+		t.Fatalf("%+v", z)
+	}
+	// Moving the mark.
+	if err := f.reg.UpdateZone(ctx, b.ID, ZonePatch{IsPrimary: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	if p := primaries(); len(p) != 1 || p[0] != "Arbeit" {
+		t.Fatalf("primaries %v", p)
+	}
+	if z := f.zone(t, a.ID); z.IsPrimary || !z.IsHome {
+		t.Fatalf("the former primary stays a home zone: %+v", z)
+	}
+	// Creating a primary zone takes the mark from the other one.
+	d, err := f.reg.CreateZone(ctx, ZoneInput{Name: "Neu", Latitude: fp(1), Longitude: fp(2), IsPrimary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := primaries(); len(p) != 1 || p[0] != "Neu" {
+		t.Fatalf("primaries %v", p)
+	}
+	// Sorted: the primary one first, then by name.
+	list, _ := f.reg.ListZones(ctx)
+	var names []string
+	for _, z := range list {
+		names = append(names, z.Name)
+	}
+	if want := []string{"Neu", "Arbeit", "Ohne Ort", "Wohnung"}; !reflect.DeepEqual(names, want) {
+		t.Fatalf("order %v, want %v", names, want)
+	}
+	// The primary one cannot be deleted, the others can.
+	if err := f.reg.DeleteZone(ctx, d.ID); !errors.Is(err, ErrPrimaryInUse) {
+		t.Fatalf("delete primary: %v", err)
+	}
+	if err := f.reg.DeleteZone(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Taking the mark away is allowed; then it can be deleted.
+	if err := f.reg.UpdateZone(ctx, d.ID, ZonePatch{IsPrimary: &no}); err != nil {
+		t.Fatal(err)
+	}
+	if p := primaries(); len(p) != 0 {
+		t.Fatalf("primaries %v", p)
+	}
+	if err := f.reg.DeleteZone(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The database refuses a second primary zone whatever the code does.
+	if _, err := f.db.ExecContext(ctx, `UPDATE zones SET is_primary = 1`); err == nil {
+		t.Fatal("two primary zones in the database")
+	}
+}
+
+func (f *fixture) zone(t *testing.T, id string) Zone {
+	t.Helper()
+	list, err := f.reg.ListZones(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, z := range list {
+		if z.ID == id {
+			return z
+		}
+	}
+	t.Fatalf("zone %s missing", id)
+	return Zone{}
 }

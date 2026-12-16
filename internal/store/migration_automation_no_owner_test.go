@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -78,12 +79,13 @@ func TestMigrationAutomationNoOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	const target = "0071_automation_no_owner.sql"
-	if names[len(names)-1] != target {
-		t.Fatalf("migration 0071 is not the last one (last %q)", names[len(names)-1])
+	at := slices.Index(names, target)
+	if at < 0 {
+		t.Fatalf("migration 0071 not found")
 	}
-	// The schema of the version before: all migrations but 0071, recorded
+	// The schema of the version before: all migrations before 0071, recorded
 	// like a database of that version (or an older backup of it).
-	for _, n := range names[:len(names)-1] {
+	for _, n := range names[:at] {
 		body, err := migrationFS.ReadFile("migrations/" + n)
 		if err != nil {
 			t.Fatal(err)

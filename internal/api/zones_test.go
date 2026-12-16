@@ -1,7 +1,9 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -115,5 +117,79 @@ func TestZoneIsHome(t *testing.T) {
 	q := admin.do("POST", "/api/v1/admin/zones", map[string]any{"name": "Arbeit"})
 	if q.body["is_home"] != false {
 		t.Fatalf("default: %s", q.raw)
+	}
+}
+
+// TestZonePrimary: at most one primary zone, it needs a location, counts as
+// home, is listed first, cannot be deleted or lose its location while it is
+// primary, and changes are audited.
+func TestZonePrimary(t *testing.T) {
+	e := newEnv(t)
+	admin, _ := e.signedIn("admin", true)
+	user, _ := e.signedIn("anna", false)
+	if r := admin.do("POST", "/api/v1/admin/zones", map[string]any{"name": "Ohne Ort", "is_primary": true}); r.status != http.StatusBadRequest || r.errCode() != "zone_primary_place" {
+		t.Fatalf("primary without a place: %d %s", r.status, r.raw)
+	}
+	a := admin.do("POST", "/api/v1/admin/zones", map[string]any{"name": "Wohnung", "latitude": 52.5, "longitude": 13.4, "is_primary": true})
+	if a.status != http.StatusCreated || a.body["is_primary"] != true || a.body["is_home"] != true {
+		t.Fatalf("create primary: %d %s", a.status, a.raw)
+	}
+	aid := a.body["id"].(string)
+	b := admin.do("POST", "/api/v1/admin/zones", map[string]any{"name": "Arbeit", "latitude": 52.6, "longitude": 13.4})
+	if b.body["is_primary"] != false {
+		t.Fatalf("default: %s", b.raw)
+	}
+	bid := b.body["id"].(string)
+	// The list: the primary one first, although "Arbeit" comes first by name.
+	if l := listOf(admin.do("GET", "/api/v1/admin/zones", nil), "zones"); len(l) != 2 || l[0]["id"] != aid {
+		t.Fatalf("order: %v", l)
+	}
+	// Not deletable, location stays, is_home stays on while primary.
+	if r := admin.do("DELETE", "/api/v1/admin/zones/"+aid, nil); r.status != http.StatusConflict || r.errCode() != "zone_primary_delete" {
+		t.Fatalf("delete primary: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", "/api/v1/admin/zones/"+aid, map[string]any{"latitude": nil, "longitude": nil, "radius_m": nil}); r.status != http.StatusBadRequest || r.errCode() != "zone_primary_place" {
+		t.Fatalf("remove the place: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", "/api/v1/admin/zones/"+aid, map[string]any{"is_home": false}); r.status != 200 || r.body["is_home"] != true || r.body["is_primary"] != true {
+		t.Fatalf("is_home stays: %d %s", r.status, r.raw)
+	}
+	// Another zone becomes primary: the first one is not any more.
+	if r := admin.do("PATCH", "/api/v1/admin/zones/"+bid, map[string]any{"is_primary": true}); r.status != 200 || r.body["is_primary"] != true {
+		t.Fatalf("switch: %d %s", r.status, r.raw)
+	}
+	var primaries int
+	for _, z := range listOf(admin.do("GET", "/api/v1/admin/zones", nil), "zones") {
+		if z["is_primary"] == true {
+			primaries++
+			if z["id"] != bid {
+				t.Fatalf("wrong primary: %v", z)
+			}
+		}
+		if z["id"] == aid && z["is_home"] != true {
+			t.Fatalf("the former primary keeps counting as home: %v", z)
+		}
+	}
+	if primaries != 1 {
+		t.Fatalf("%d primaries", primaries)
+	}
+	// The former one can be deleted now; the primary flag can be taken away.
+	if r := admin.do("DELETE", "/api/v1/admin/zones/"+aid, nil); r.status != http.StatusNoContent {
+		t.Fatalf("delete former: %d %s", r.status, r.raw)
+	}
+	if r := admin.do("PATCH", "/api/v1/admin/zones/"+bid, map[string]any{"is_primary": false}); r.status != 200 || r.body["is_primary"] != false {
+		t.Fatalf("unset: %d %s", r.status, r.raw)
+	}
+	if r := user.do("PATCH", "/api/v1/admin/zones/"+bid, map[string]any{"is_primary": true}); r.status != http.StatusForbidden {
+		t.Fatalf("as user: %d", r.status)
+	}
+	var audited bool
+	for _, en := range e.auditEntries() {
+		if raw, ok := en.Details.(json.RawMessage); ok && en.Action == "zone.update" && strings.Contains(string(raw), `"is_primary"`) {
+			audited = true
+		}
+	}
+	if !audited {
+		t.Error("is_primary not audited")
 	}
 }
