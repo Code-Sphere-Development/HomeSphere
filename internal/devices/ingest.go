@@ -299,6 +299,9 @@ func (r *Registry) UpsertFromPlugin(ctx context.Context, pluginID string, d Plug
 		if err := followDeviceNameTx(ctx, tx, devID, d.Name, eff); err != nil {
 			return err
 		}
+		if err := followDeviceModelTx(ctx, tx, devID, d, eff); err != nil {
+			return err
+		}
 		if err := replaceIdentifiers(ctx, tx, pluginID, d.ExternalID, idents); err != nil {
 			return err
 		}
@@ -497,6 +500,38 @@ func followDeviceNameTx(ctx context.Context, tx *sql.Tx, devID, reported string,
 	res, err := tx.ExecContext(ctx, `UPDATE devices SET plugin_name = ?,
 		name = CASE WHEN name = plugin_name THEN ? ELSE name END
 		WHERE id = ? AND is_group = 0 AND plugin_name IS NOT ?`, reported, reported, devID, reported)
+	if err != nil {
+		return err
+	}
+	if c, _ := res.RowsAffected(); c > 0 {
+		eff.device(devID)
+	}
+	return nil
+}
+
+// followDeviceModelTx takes over the manufacturer and model a plugin reports
+// for a device it already has: a plugin may learn the model only after the
+// device was created (Bambu Lab: from the firmware's answer). Empty values
+// change nothing, and a device with several plugin sources keeps what it has
+// (the sources would overwrite each other).
+func followDeviceModelTx(ctx context.Context, tx *sql.Tx, devID string, d PluginDevice, eff *effects) error {
+	man, model := strings.TrimSpace(d.Manufacturer), strings.TrimSpace(d.Model)
+	if man == "" && model == "" {
+		return nil
+	}
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM plugin_devices WHERE device_id = ?`, devID).Scan(&n); err != nil {
+		return err
+	}
+	if n != 1 {
+		return nil
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE devices SET
+		manufacturer = CASE WHEN ? != '' THEN ? ELSE manufacturer END,
+		model = CASE WHEN ? != '' THEN ? ELSE model END
+		WHERE id = ? AND is_group = 0 AND (
+			(? != '' AND manufacturer IS NOT ?) OR (? != '' AND model IS NOT ?))`,
+		man, man, model, model, devID, man, man, model, model)
 	if err != nil {
 		return err
 	}

@@ -107,3 +107,28 @@ func TestSharedDeviceKeepsName(t *testing.T) {
 		t.Fatalf("name = %q", d.Name)
 	}
 }
+
+// Manufacturer and model follow the plugin: it may learn the model only
+// after the device exists. Empty values keep what is stored.
+func TestModelFollowsPlugin(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	report := func(man, model string) DeviceDetail {
+		f.upsert(t, "bambu", PluginDevice{ExternalID: "a", Name: "Drucker", Manufacturer: man, Model: model,
+			Capabilities: []PluginCapability{{ExternalID: "a.1", Key: "light", Name: "Licht", Type: CapSwitch}}})
+		d, err := f.reg.GetDevice(ctx, f.deviceOf(t, "bambu", "a"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if d := report("Bambu Lab", "Bambu-Lab-Drucker"); d.Model != "Bambu-Lab-Drucker" {
+		t.Fatalf("created %+v", d)
+	}
+	if d := report("Bambu Lab", "P3C"); d.Model != "P3C" || d.Manufacturer != "Bambu Lab" {
+		t.Fatalf("model did not follow: %+v", d)
+	}
+	if d := report("", ""); d.Model != "P3C" || d.Manufacturer != "Bambu Lab" {
+		t.Fatalf("empty report changed the model: %+v", d)
+	}
+}
