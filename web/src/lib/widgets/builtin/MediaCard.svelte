@@ -266,6 +266,8 @@
     overflow: auto;
     padding: var(--space-3);
     display: grid;
+    /* one column that may shrink: otherwise the longest option of a select widens the whole card */
+    grid-template-columns: minmax(0, 1fr);
     /* the rest of a tall frame goes between the blocks, not as a hole at the bottom */
     align-content: space-between;
     gap: var(--space-1);
@@ -362,6 +364,12 @@
   .field {
     display: grid;
     gap: 0.15rem;
+    min-width: 0;
+  }
+  .field select {
+    max-width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
   }
   .buttons {
     flex-wrap: wrap;

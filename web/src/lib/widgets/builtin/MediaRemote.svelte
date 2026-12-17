@@ -70,6 +70,7 @@
     overflow: auto;
     padding: var(--space-3);
     display: grid;
+    grid-template-columns: minmax(0, 1fr); /* shrinkable: a long option must not widen the card */
     align-content: start;
     gap: var(--space-3);
   }
@@ -81,5 +82,11 @@
   .field {
     display: grid;
     gap: 0.15rem;
+    min-width: 0;
+  }
+  .field select {
+    max-width: 100%;
+    min-width: 0;
+    text-overflow: ellipsis;
   }
 </style>
