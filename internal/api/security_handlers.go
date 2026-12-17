@@ -332,7 +332,15 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := req.Scope.Validate(); err != nil {
+		if req.Scope.Admin && len(req.Scope.Targets) > 0 {
+			invalidInput(w, "administration access cannot be limited to targets")
+			return
+		}
 		invalidInput(w, "invalid scope")
+		return
+	}
+	if req.Scope.Admin && !a.isAdmin() {
+		writeError(w, http.StatusForbidden, CodeForbidden, "only administrators may grant administration access")
 		return
 	}
 	scopeJSON, err := json.Marshal(req.Scope)
@@ -347,6 +355,10 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		internalError(w, r, err)
+		return
+	}
+	if req.Scope.Admin && (!u.IsAdmin || u.Disabled) {
+		invalidInput(w, "administration access needs an administrator as the token's user")
 		return
 	}
 	token, t, err := s.deps.Identity.CreateToken(ctx, u.ID, name, scopeJSON, req.ExpiresAt)

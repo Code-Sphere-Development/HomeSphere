@@ -78,7 +78,7 @@ func (s *server) pluginStatus(ctx context.Context, id string) (plugins.PluginSta
 func (s *server) pluginRightsOf(r *http.Request, id string) (pluginRights, error) {
 	ctx := r.Context()
 	a := authFrom(ctx)
-	rights := pluginRights{admin: a.actor.Kind == policy.ActorUser && a.user.IsAdmin}
+	rights := pluginRights{admin: a.isAdmin()}
 	if !rights.admin {
 		lv, err := s.deps.Devices.PluginLevel(ctx, a.actor, id)
 		if err != nil {

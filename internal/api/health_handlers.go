@@ -76,7 +76,7 @@ type healthView struct {
 // device problems of capabilities they can see.
 func (s *server) healthViewer(w http.ResponseWriter, r *http.Request) (health.Viewer, bool) {
 	a := authFrom(r.Context())
-	if a.actor.Kind == policy.ActorUser && a.user.IsAdmin {
+	if a.isAdmin() {
 		return health.Viewer{Admin: true}, true
 	}
 	list, ok := s.visibleDevices(w, r)

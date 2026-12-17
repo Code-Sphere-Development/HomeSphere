@@ -11,8 +11,11 @@ import (
 )
 
 // Validate checks a scope: every target has a known kind and, except for
-// TargetAll, an ID.
+// TargetAll, an ID; administration access excludes targets.
 func (s TokenScope) Validate() error {
+	if s.Admin && len(s.Targets) > 0 {
+		return errors.New("policy: administration access cannot be limited to targets")
+	}
 	for _, t := range s.Targets {
 		if !t.Kind.Valid() {
 			return fmt.Errorf("policy: unknown scope target kind %q", t.Kind)

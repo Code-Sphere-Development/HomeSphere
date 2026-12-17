@@ -514,9 +514,11 @@ func (s *server) adminRoutes(r chi.Router) {
 	if s.deps.Notify != nil {
 		s.notifyGroupRoutes(r)
 	}
-	r.Get("/tokens", s.listTokens)
-	r.Post("/tokens", s.createToken)
-	r.Delete("/tokens/{id}", s.deleteToken)
+	// API tokens are managed with a signed-in session only: a token (even
+	// one with the Admin right) can neither create nor revoke tokens.
+	r.With(requireSession).Get("/tokens", s.listTokens)
+	r.With(requireSession).Post("/tokens", s.createToken)
+	r.With(requireSession).Delete("/tokens/{id}", s.deleteToken)
 	r.Get("/invites", s.listInvites)
 	r.Post("/invites", s.createInvite)
 	r.Delete("/invites/{id}", s.deleteInvite)

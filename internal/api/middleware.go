@@ -772,7 +772,27 @@ func mfaGate(next http.Handler) http.Handler {
 	})
 }
 
-// requireAdmin admits signed-in administrators only, never API tokens.
+// isAdmin reports whether the request may act as an administrator, for
+// read decisions without a method check: a signed-in administrator, or an
+// API token with the explicit Admin right whose user is currently an
+// enabled administrator (the user's state is read per request, so
+// withdrawing the role or disabling the user takes effect at once).
+func (a *authInfo) isAdmin() bool {
+	if a == nil || a.user.Disabled || !a.user.IsAdmin {
+		return false
+	}
+	switch a.actor.Kind {
+	case policy.ActorUser:
+		return true
+	case policy.ActorToken:
+		return a.actor.Scope != nil && a.actor.Scope.Admin
+	}
+	return false
+}
+
+// requireAdmin admits signed-in administrators and API tokens with the
+// Admin right (see isAdmin). A read-only token passes for GET and HEAD
+// only. Personal and token management stay behind requireSession.
 func requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := authFrom(r.Context())
@@ -780,8 +800,13 @@ func requireAdmin(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, CodeUnauthenticated, "authentication required")
 			return
 		}
-		if a.actor.Kind != policy.ActorUser || !a.user.IsAdmin {
+		if !a.isAdmin() {
 			writeError(w, http.StatusForbidden, CodeForbidden, "administrators only")
+			return
+		}
+		if a.actor.Kind == policy.ActorToken && a.actor.Scope.ReadOnly &&
+			r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeError(w, http.StatusForbidden, CodeForbidden, "this API token is read-only")
 			return
 		}
 		next.ServeHTTP(w, r)

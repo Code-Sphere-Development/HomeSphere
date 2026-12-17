@@ -382,7 +382,7 @@ func (s *server) pluginError(w http.ResponseWriter, r *http.Request, err error) 
 			code = "plugin_" + pe.Code
 		}
 		msg := "the plugin refused the request"
-		if a := authFrom(r.Context()); a != nil && a.actor.Kind == policy.ActorUser && a.user.IsAdmin && pe.Message != "" {
+		if a := authFrom(r.Context()); a.isAdmin() && pe.Message != "" {
 			msg = pe.Message
 		}
 		writeError(w, http.StatusBadGateway, code, msg)

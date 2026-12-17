@@ -20,7 +20,6 @@ import (
 	"smarthome/internal/apps"
 	"smarthome/internal/audit"
 	"smarthome/internal/plugins"
-	"smarthome/internal/policy"
 )
 
 // OAuth for plugins. A plugin that signs a user in with an OAuth service
@@ -328,7 +327,7 @@ func (s *server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
-	if a.actor.Kind != policy.ActorUser || !a.user.IsAdmin {
+	if !a.isAdmin() {
 		writeError(w, http.StatusForbidden, CodeForbidden, "administrators only")
 		return
 	}

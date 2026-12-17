@@ -7,11 +7,18 @@ type ScopeTarget struct {
 }
 
 // TokenScope narrows what an API token may do, on top of its user's rights.
-// Metrics is evaluated by the API layer, not by Clamp.
+// Metrics and Admin are evaluated by the API layer, not by Clamp.
+//
+// Admin is an explicit opt-in right (default false, so stored scopes
+// without the field stay as they were): the token may use the
+// administration endpoints while its user is an administrator. It cannot
+// be combined with Targets (administration cannot be narrowed to targets);
+// with ReadOnly it admits only safe methods there.
 type TokenScope struct {
 	ReadOnly bool          `json:"read_only"`
 	Targets  []ScopeTarget `json:"targets"`
 	Metrics  bool          `json:"metrics"`
+	Admin    bool          `json:"admin"`
 }
 
 // Clamp reduces l according to the scope. Empty Targets means no target

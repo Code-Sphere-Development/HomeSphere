@@ -14,6 +14,7 @@
   import type { Floor } from '$lib/floors';
   import OneTimeSecret from '$lib/components/admin/OneTimeSecret.svelte';
   import { displayName } from '$lib/text';
+  import { session } from '$lib/stores/session';
 
   interface Target {
     kind: 'area' | 'device' | 'capability';
@@ -23,7 +24,7 @@
     id: string;
     user_id: string;
     name: string;
-    scope: { read_only: boolean; targets: Target[]; metrics: boolean };
+    scope: { read_only: boolean; targets: Target[]; metrics: boolean; admin?: boolean };
     scope_invalid: boolean;
     expires_at: string | null;
     created_at: string;
@@ -66,6 +67,7 @@
     if (tk.scope_invalid) return t('admin.tokens.scope_invalid');
     const parts: string[] = [tk.scope.read_only ? t('admin.tokens.read_only') : t('admin.tokens.read_write')];
     if (tk.scope.metrics) parts.push(t('admin.tokens.metrics'));
+    if (tk.scope.admin) parts.push(t('admin.tokens.admin_badge'));
     parts.push(tk.scope.targets.length === 0 ? t('admin.tokens.all_targets') : tk.scope.targets.map((x) => `${label('admin.grants.targets', x.kind)}: ${targetName(x)}`).join(', '));
     return parts.join(' · ');
   }
@@ -80,7 +82,12 @@
     { key: 'used', label: t('admin.tokens.last_used'), value: (x: TokenRow) => fmt(x.last_used_at) }
   ];
 
-  let form = $state<null | { name: string; user_id: string; read_only: boolean; metrics: boolean; targets: Target[]; add: string; expires: string }>(null);
+  let form = $state<null | { name: string; user_id: string; read_only: boolean; metrics: boolean; admin: boolean; targets: Target[]; add: string; expires: string }>(null);
+
+  // Administration access is for administrators to grant, needs an
+  // administrator as the token's user and cannot be limited to targets.
+  const canGrantAdmin = $derived(!!$session.state?.user?.is_admin);
+  const adminUser = (id: string) => users.find((u) => u.id === id)?.is_admin === true;
 
   function addTarget() {
     const f = form;
@@ -101,7 +108,7 @@
       const res = await request<{ token: string }>('POST', '/admin/tokens', {
         name: f.name,
         user_id: f.user_id,
-        scope: { read_only: f.read_only, metrics: f.metrics, targets: f.targets },
+        scope: { read_only: f.read_only, metrics: f.metrics, admin: f.admin, targets: f.targets },
         expires_at: expires
       });
       token = res.token;
@@ -123,7 +130,7 @@
 <div class="page-head">
   <h1 class="page-title">{t('admin.tokens.title')}</h1>
   <div class="actions">
-    <button type="button" onclick={() => ((act.error = ''), (form = { name: '', user_id: '', read_only: true, metrics: false, targets: [], add: '', expires: '' }))}>{t('admin.tokens.create')}</button>
+    <button type="button" onclick={() => ((act.error = ''), (form = { name: '', user_id: '', read_only: true, metrics: false, admin: false, targets: [], add: '', expires: '' }))}>{t('admin.tokens.create')}</button>
   </div>
 </div>
 {#if loadError}<p class="error" role="alert">{loadError}</p>{/if}
@@ -152,6 +159,14 @@
       </label>
       <label class="field inline"><input type="checkbox" bind:checked={form.read_only} /> {t('admin.tokens.read_only')}</label>
       <label class="field inline"><input type="checkbox" bind:checked={form.metrics} /> {t('admin.tokens.metrics')}</label>
+      {#if canGrantAdmin}
+        <label class="field inline">
+          <input type="checkbox" bind:checked={form.admin} disabled={form.targets.length > 0 || !adminUser(form.user_id)} />
+          {t('admin.tokens.admin')}
+        </label>
+        {#if form.admin}<p class="warnbox" role="note">{t('admin.tokens.admin_warning')}</p>{/if}
+        {#if form.targets.length > 0 || (form.user_id && !adminUser(form.user_id))}<p class="meta">{t('admin.tokens.admin_requires')}</p>{/if}
+      {/if}
       <fieldset class="choices">
         <legend>{t('admin.tokens.targets')}</legend>
         {#each form.targets as x, i (`${x.kind}:${x.id}`)}
@@ -163,13 +178,13 @@
           <span class="meta">{t('admin.tokens.all_targets')}</span>
         {/each}
         <div class="row">
-          <select bind:value={form.add} aria-label={t('admin.tokens.add_target')}>
+          <select bind:value={form.add} disabled={form.admin} aria-label={t('admin.tokens.add_target')}>
             <option value=""></option>
             <AreaOptions {areas} {floors} prefix="area:" label={t('admin.grants.targets.area') + ': '} />
             {#each devices.filter((d) => !d.is_group) as d (d.id)}<option value={`device:${d.id}`}>{t('admin.grants.targets.device')}: {displayName(d.name)}</option>{/each}
             {#each caps as c (c.id)}<option value={`capability:${c.id}`}>{t('admin.grants.targets.capability')}: {c.text}</option>{/each}
           </select>
-          <button type="button" class="secondary" onclick={addTarget}>{t('admin.add')}</button>
+          <button type="button" class="secondary" onclick={addTarget} disabled={form.admin}>{t('admin.add')}</button>
         </div>
       </fieldset>
       <label class="field"><span>{t('admin.tokens.expires')}</span><input type="datetime-local" bind:value={form.expires} /></label>
@@ -187,3 +202,12 @@
 {/if}
 
 <ConfirmHost c={confirm} />
+
+<style>
+  .warnbox {
+    border: 2px solid var(--color-warn);
+    border-radius: 0.6rem;
+    padding: 0.5rem 0.9rem;
+    margin: 0.6rem 0;
+  }
+</style>

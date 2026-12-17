@@ -71,7 +71,7 @@ func (s *server) mapConfig(w http.ResponseWriter, r *http.Request) {
 		Zones       []mapZoneView `json:"zones"`
 	}{Enabled: cfg.Enabled, Vector: cfg.VectorEnabled(), Tiles: mapTilePath, Attribution: cfg.Attribution, MaxZoom: maptiles.MaxZoom, Zones: []mapZoneView{}}
 	a := authFrom(ctx)
-	admin := a != nil && a.actor.Kind == policy.ActorUser && a.user.IsAdmin
+	admin := a.isAdmin()
 	allowed := admin
 	if !allowed {
 		list, ok := s.visibleDevices(w, r)
