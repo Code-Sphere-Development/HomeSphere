@@ -59,6 +59,9 @@ const PROP_KEYS = ['config', 'bound', 'size', 'formFactor', 'readOnly'] as const
 export function applyTheme(doc: Document, theme: unknown, lang?: unknown): void {
   const root = doc.documentElement;
   if (typeof lang === 'string' && /^[a-zA-Z-]{1,16}$/.test(lang)) root.lang = lang;
+  // Pages and widgets write "font-family: inherit": without this they would
+  // inherit the browser's default (serif) font instead of the platform's.
+  root.style.fontFamily = 'var(--font-family, system-ui, sans-serif)';
   if (typeof theme !== 'object' || theme === null) return;
   const { vars, scheme } = theme as Partial<ThemeData>;
   if (scheme === 'light' || scheme === 'dark') root.style.colorScheme = scheme;

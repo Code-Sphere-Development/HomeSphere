@@ -128,6 +128,8 @@ test('runtime applies theme vars', async () => {
   const root = document.documentElement;
   expect(root.style.getPropertyValue('--color-bg')).toBe('#101010');
   expect(root.lang).toBe('en');
+  // "font-family: inherit" in a page resolves to the platform's font.
+  expect(root.style.fontFamily).toContain('--font-family');
   push('theme', { vars: { '--color-bg': '#fafafa', 'color': 'red', '--x;y': '1' }, scheme: 'light', lang: 'de' });
   await vi.waitFor(() => expect(root.style.getPropertyValue('--color-bg')).toBe('#fafafa'));
   expect(root.lang).toBe('de');
