@@ -327,7 +327,7 @@ func (s *server) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
-	if !a.isAdmin() {
+	if !a.canAdminister() {
 		writeError(w, http.StatusForbidden, CodeForbidden, "administrators only")
 		return
 	}

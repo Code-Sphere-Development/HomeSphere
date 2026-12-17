@@ -514,8 +514,11 @@ func (s *server) adminRoutes(r chi.Router) {
 	if s.deps.Notify != nil {
 		s.notifyGroupRoutes(r)
 	}
-	// API tokens are managed with a signed-in session only: a token (even
-	// one with the Admin right) can neither create nor revoke tokens.
+	// API tokens are managed with a signed-in session only: a token cannot
+	// mint or revoke tokens directly. This is not a security boundary
+	// against a token with the Admin right: such a token equals an
+	// administrator session without a second factor (it may create users
+	// and install plugins), which the form that grants it says.
 	r.With(requireSession).Get("/tokens", s.listTokens)
 	r.With(requireSession).Post("/tokens", s.createToken)
 	r.With(requireSession).Delete("/tokens/{id}", s.deleteToken)

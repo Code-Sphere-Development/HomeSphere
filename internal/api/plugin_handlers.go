@@ -78,7 +78,9 @@ func (s *server) pluginStatus(ctx context.Context, id string) (plugins.PluginSta
 func (s *server) pluginRightsOf(r *http.Request, id string) (pluginRights, error) {
 	ctx := r.Context()
 	a := authFrom(ctx)
-	rights := pluginRights{admin: a.isAdmin()}
+	// Plugin actions are not split into reading and changing ones, so a
+	// read-only token is never the plugin's administrator.
+	rights := pluginRights{admin: a.canAdminister()}
 	if !rights.admin {
 		lv, err := s.deps.Devices.PluginLevel(ctx, a.actor, id)
 		if err != nil {

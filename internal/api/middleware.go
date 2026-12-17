@@ -790,6 +790,16 @@ func (a *authInfo) isAdmin() bool {
 	return false
 }
 
+// readOnlyToken reports whether the request uses a read-only API token.
+func (a *authInfo) readOnlyToken() bool {
+	return a != nil && a.actor.Kind == policy.ActorToken && a.actor.Scope != nil && a.actor.Scope.ReadOnly
+}
+
+// canAdminister is isAdmin for decisions that let the request change
+// something outside requireAdmin (plugin actions, OAuth): a read-only
+// token never passes.
+func (a *authInfo) canAdminister() bool { return a.isAdmin() && !a.readOnlyToken() }
+
 // requireAdmin admits signed-in administrators and API tokens with the
 // Admin right (see isAdmin). A read-only token passes for GET and HEAD
 // only. Personal and token management stay behind requireSession.
@@ -804,7 +814,7 @@ func requireAdmin(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, CodeForbidden, "administrators only")
 			return
 		}
-		if a.actor.Kind == policy.ActorToken && a.actor.Scope.ReadOnly &&
+		if a.readOnlyToken() &&
 			r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeError(w, http.StatusForbidden, CodeForbidden, "this API token is read-only")
 			return

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"smarthome/internal/plugins"
 	"sort"
 	"strings"
 	"testing"
@@ -190,5 +191,26 @@ func TestAdminTokenSweep(t *testing.T) {
 		case !sessionOnly && (strings.Contains(string(r.raw), "administrators only") || strings.Contains(string(r.raw), "signed-in session is required")):
 			t.Errorf("%s refused an administration token: %d %s", rt, r.status, r.raw)
 		}
+	}
+}
+
+// TestAdminTokenPluginActions: plugin actions are not split into reading
+// and changing ones, so only a full admin token may run a plugin's admin
+// actions; a read-only one may not.
+func TestAdminTokenPluginActions(t *testing.T) {
+	t.Parallel()
+	x := newAdminTokenEnv(t)
+	x.e.plugins.addPlugin(plugins.PluginStatus{ID: "sim", Name: simManifest().Name, Manifest: simManifest()})
+	act := func(tok string) result {
+		return x.api.do("POST", "/api/v1/plugins/sim/actions/trigger_event", map[string]any{"x": 1}, bearer(tok)...)
+	}
+	if r := act(x.token(t, map[string]any{"admin": true})); r.status != 200 {
+		t.Fatalf("admin token: %d %s", r.status, r.raw)
+	}
+	if r := act(x.token(t, map[string]any{"admin": true, "read_only": true})); r.status != 403 {
+		t.Fatalf("read-only admin token: %d %s", r.status, r.raw)
+	}
+	if r := act(x.token(t, map[string]any{})); r.status != 403 {
+		t.Fatalf("token without the right: %d %s", r.status, r.raw)
 	}
 }
