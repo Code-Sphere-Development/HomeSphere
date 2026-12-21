@@ -310,6 +310,11 @@
     th {
       padding-block: 0;
     }
+    /* A link in a cell (the name that opens the detail page) keeps its large tap area. */
+    td :global(a:not(.btn)) {
+      padding-block: 0.75rem;
+      margin-block: -0.75rem;
+    }
   }
   /* Same buttons as everywhere; they wrap instead of being cut off. */
   .acts-row {

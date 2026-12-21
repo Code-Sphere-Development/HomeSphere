@@ -316,6 +316,12 @@
     min-height: var(--control-height);
     box-sizing: border-box;
   }
+  /* A select is as wide as its longest option. Inside a grid or flex column that
+     would push the whole page wider than a phone, so it may shrink instead. */
+  :global(select) {
+    min-width: 0;
+    max-width: 100%;
+  }
   :global(input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:disabled)) {
     border-color: color-mix(in srgb, var(--color-text) 30%, var(--color-border));
   }
@@ -405,9 +411,12 @@
     }
   }
   /* Touch: inline links, <summary> and checkbox labels get a 40px hit area
-     (padding grows the tap area of inline links without moving the text). */
+     (padding grows the tap area of inline links without moving the text).
+     Only plain text links: a link a component styles itself (a list row, a tab,
+     a card) carries a class, and the negative margin would pull such rows into
+     each other. */
   @media (pointer: coarse) {
-    :global(a:not(.btn)) {
+    :global(a:not([class])) {
       padding-block: 0.75rem;
       margin-block: -0.75rem;
     }
