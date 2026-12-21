@@ -427,6 +427,9 @@
       letter-spacing: 0.04em;
       text-transform: uppercase;
       color: var(--color-text-muted);
+      /* A long label breaks at a syllable, not after an arbitrary letter. */
+      overflow-wrap: break-word;
+      hyphens: auto;
     }
     td.acts {
       display: block;

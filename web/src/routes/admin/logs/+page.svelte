@@ -197,6 +197,8 @@
     border-radius: 999px;
     font-size: 0.8rem;
     border: 1px solid currentColor;
+    /* In the phone card the cell is a grid: the badge keeps its own width. */
+    justify-self: start;
   }
   .level.error {
     color: var(--color-problem);

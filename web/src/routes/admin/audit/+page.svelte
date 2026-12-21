@@ -138,10 +138,16 @@
 {/if}
 
 <style>
+  /* Long JSON wraps instead of being cut off at the edge of a phone card. */
+  details {
+    min-width: 0;
+  }
   pre {
     margin: 0.3rem 0 0;
     max-width: 28rem;
     overflow-x: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     font-size: 0.8rem;
   }
 </style>
