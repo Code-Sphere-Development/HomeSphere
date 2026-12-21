@@ -207,7 +207,8 @@ export function notificationTarget(e: NotificationEntry, isAdmin: boolean): Targ
   if (isTaskNotification(e.key)) return 'tasks';
   // The management pages are for administrators only.
   if (!isAdmin) return null;
-  if (e.capability_ids.length > 0) return 'device';
+  // An entry without a device may arrive as null from an older core.
+  if ((e.capability_ids ?? []).length > 0) return 'device';
   if (HEALTH_KEYS.has(e.key.replace(/#flapping$/, ''))) return 'health';
   return null;
 }
@@ -217,7 +218,7 @@ export async function targetPath(e: NotificationEntry, target: Target): Promise<
   try {
     if (target === 'tasks') return await taskDashboardPath();
     if (target === 'device') {
-      const ids = new Set(e.capability_ids);
+      const ids = new Set(e.capability_ids ?? []);
       const d = (await loadDevices()).find((x) => x.capabilities.some((c) => ids.has(c.id)));
       return d ? `/admin/devices/${encodeURIComponent(d.id)}` : null;
     }

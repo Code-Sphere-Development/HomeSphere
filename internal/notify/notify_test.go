@@ -2,9 +2,12 @@ package notify
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -865,4 +868,32 @@ func TestOccurrenceAfterDeleteCreatesNewEntry(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("critical entries %d", n)
 	}
+}
+
+// A notification without a device is a list on the wire, never null: the
+// notification centre reads its length. Rows written before the fix hold "null".
+func TestEntryWithoutCapabilitiesIsEmptyList(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	anna := f.user(t, "anna")
+	f.send(t, Notification{Title: "ohne Gerät", Recipients: to(anna)})
+	check := func(when string) {
+		t.Helper()
+		es := f.list(t, anna)
+		if len(es) != 1 || es[0].CapabilityIDs == nil {
+			t.Fatalf("%s: %+v", when, es)
+		}
+		raw, err := json.Marshal(es[0])
+		if err != nil || !strings.Contains(string(raw), `"capability_ids":[]`) {
+			t.Fatalf("%s: %s %v", when, raw, err)
+		}
+	}
+	check("new entry")
+	if err := f.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE notifications SET capability_ids_json = 'null'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("old row")
 }

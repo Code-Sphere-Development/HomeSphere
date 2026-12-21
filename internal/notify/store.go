@@ -53,6 +53,10 @@ func scanEntry(r rowScanner) (Entry, error) {
 	if err := json.Unmarshal([]byte(caps), &e.CapabilityIDs); err != nil {
 		return Entry{}, err
 	}
+	// A row written before the fix holds "null", which resets the slice to nil.
+	if e.CapabilityIDs == nil {
+		e.CapabilityIDs = []string{}
+	}
 	var err error
 	if e.CreatedAt, err = store.ParseTime(created); err != nil {
 		return Entry{}, err
@@ -88,6 +92,10 @@ func nullTime(t *time.Time) any {
 // only while unacknowledged) and counts it, else it creates an entry. A
 // merged entry is unread again. First reports a new entry.
 func (s *db) upsert(ctx context.Context, userID string, level, title, body, key string, caps, channels []string, now time.Time, window time.Duration, firstRepeat *time.Time) (e Entry, first bool, err error) {
+	// Never "null": the clients read a list.
+	if caps == nil {
+		caps = []string{}
+	}
 	capsJSON, err := json.Marshal(caps)
 	if err != nil {
 		return Entry{}, false, err

@@ -272,6 +272,11 @@ test('targets: tasks for everyone, device and health only for administrators', (
   expect(list.map((e) => notificationTarget(e, true))).toEqual(['tasks', 'device', 'health', null]);
 });
 
+test('an entry without a capability list (null from an older core) has no target and does not throw', () => {
+  const e = entry({ key: 'x', capability_ids: null as unknown as string[] });
+  expect(notificationTarget(e, true)).toBeNull();
+});
+
 test('a row is deleted with its button', async () => {
   server = [entry({ id: 'i', title: 'Info', last_at: iso(90) }), entry({ id: 'j', title: 'Zwei', last_at: iso(100) })];
   render(Center);
