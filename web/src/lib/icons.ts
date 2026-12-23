@@ -369,6 +369,7 @@ const named: Record<string, string> = {
 
 /** The icon of each display type (internal/devices displayCompat). */
 const byDisplayType: Record<string, string> = {
+  printer: mdiPrinter3d,
   light: mdiLightbulb,
   outlet: mdiPowerSocketEu,
   door: mdiDoor,

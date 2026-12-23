@@ -125,6 +125,10 @@
 //     main function ("Error  Mop pad too wet"). Batteries (sensor with
 //     DisplayHint "battery") are shown there without it. The capability stays
 //     a row in its box.
+//   - "device_type" (text): names what the device is where no capability
+//     says so (a 3D printer has a lamp, a camera and many readings, but is
+//     none of them). Known: "printer". Set it on one capability; without it
+//     the device type follows the main capability.
 //
 // A chip is highlighted as a warning when the reported state of its
 // capability contains "problem": true. The plugin sets the key when the

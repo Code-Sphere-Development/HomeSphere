@@ -8,7 +8,7 @@
   import { request } from '$lib/api';
   import { label } from '$lib/admin/format';
   import type { FilterChip } from '$lib/admin/table';
-  import { isMobile, listAreasWithFloors, listDevices, listSuggestions, type AdminArea, type AdminDevice, type Suggestion } from '$lib/admin/types';
+  import { autoDeviceType, isMobile, listAreasWithFloors, listDevices, listSuggestions, type AdminArea, type AdminDevice, type Suggestion } from '$lib/admin/types';
   import { areaRanker, areaWithFloor, type Floor } from '$lib/floors';
   import { iconPath } from '$lib/icons';
   import { localized, type LocalizedText } from '$lib/plugins';
@@ -220,7 +220,7 @@
   <div class="dcard">
     <div class="dhead">
       <span class="dmain">
-        <Icon path={iconPath(null, d.capabilities[0]?.display_type)} size="1.5rem" />
+        <Icon path={iconPath(null, autoDeviceType(d.capabilities))} size="1.5rem" />
         <a class="dname" href={href(d)}>{displayName(d.name)}</a>
         {#if d.disabled}<Badge text={t('admin.devices.disabled_badge')} />{/if}
       </span>
@@ -243,7 +243,7 @@
     {#snippet cell(d, col, text)}
       {#if col.key === 'name'}
         <span class="name">
-          <Icon path={iconPath(null, d.capabilities[0]?.display_type)} size="1.25rem" />
+          <Icon path={iconPath(null, autoDeviceType(d.capabilities))} size="1.25rem" />
           <a href={href(d)}>{text}</a>
           {#if d.disabled}<Badge text={t('admin.devices.disabled_badge')} />{/if}
           {#if suggested.has(d.id)}<span class="meta">· {t('admin.devices.has_suggestion')}</span>{/if}

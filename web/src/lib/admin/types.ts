@@ -102,6 +102,8 @@ export interface AdminCapability {
   offline_windows: OfflineWindow[];
   stale_after_seconds: number | null;
   position: number;
+  /** Type-specific details from the plugin (unit, options, group, featured, device_type …). */
+  attributes?: Record<string, unknown> | null;
   /** available | unavailable | unknown (groups: unknown). */
   availability: string;
 }
@@ -218,8 +220,24 @@ const SIDE_TYPES = new Set(['sensor', 'binary_sensor', 'button', 'number', 'sele
  * or a setting (a plug with a battery sensor is an outlet), else the first
  * capability at all. '' for a device without capabilities.
  */
-export function autoDeviceType(capabilities: { type: string; display_type: string; disabled?: boolean }[]): string {
-  return mainCapability(capabilities)?.display_type ?? '';
+export function autoDeviceType(capabilities: { type: string; display_type: string; disabled?: boolean; attributes?: Record<string, unknown> | null }[]): string {
+  return declaredDeviceType(capabilities) || (mainCapability(capabilities)?.display_type ?? '');
+}
+
+/** Device types a plugin may name itself, where no capability says what the device is. */
+const DECLARED_DEVICE_TYPES = new Set(['printer']);
+
+/**
+ * The device type a plugin declares through the capability attribute
+ * "device_type" (a 3D printer has a lamp, a camera and many readings, but is
+ * none of them). The first known value wins; '' without one.
+ */
+export function declaredDeviceType(capabilities: { attributes?: Record<string, unknown> | null }[]): string {
+  for (const c of capabilities) {
+    const v = c.attributes?.device_type;
+    if (typeof v === 'string' && DECLARED_DEVICE_TYPES.has(v)) return v;
+  }
+  return '';
 }
 
 /** The main capability of a device (the one autoDeviceType names); undefined without capabilities. */
