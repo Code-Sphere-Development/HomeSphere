@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/Code-Sphere-Development/HomeSphere/sdk/go v0.0.0
-	github.com/coder/websocket v1.8.16
+	github.com/coder/websocket v1.8.17
 	github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287
 	github.com/eclipse/paho.mqtt.golang v1.5.2
 	github.com/go-chi/chi/v5 v5.5.0
