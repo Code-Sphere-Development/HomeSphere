@@ -24,7 +24,7 @@ COPY plugins-src/matter/ plugins-src/matter/
 RUN cd plugins-src/matter && npm test && npm run build && npm run build:test
 
 # --- Go test core ------------------------------------------------------------
-FROM golang:1.27-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
+FROM golang:1.27-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY third_party/ ./third_party/
